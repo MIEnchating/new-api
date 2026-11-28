@@ -56,8 +56,19 @@ func GroupRequestPrices(model string) map[string]float64 {
 }
 
 func GroupRequestPrice(prices map[string]float64, group string) (float64, bool) {
-	return common.LookupGroup(group, func(name string) (float64, bool) {
-		price, ok := prices[name]
-		return price, ok
-	})
+	if len(prices) > 0 {
+		// A live name wins if an administrator restored it. Otherwise the
+		// newest historical name supplies the override to a stale route.
+		if _, active := GetGroupRatioCopy()[group]; active {
+			if price, ok := prices[group]; ok {
+				return price, true
+			}
+		}
+		for _, name := range common.GroupNames(group) {
+			if price, ok := prices[name]; ok {
+				return price, true
+			}
+		}
+	}
+	return 0, false
 }

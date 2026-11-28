@@ -61,11 +61,12 @@ func TestImageExpressionUsesCompletedCountAndProtectsAbortedStreams(t *testing.T
 		require.NoError(t, ratio_setting.UpdateGroupRequestPrices(savedOverrides))
 	})
 	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
-		"billing_setting.billing_mode":    `{"image-test":"tiered_expr"}`,
-		"billing_setting.billing_expr":    `{"image-test":"tier(\"image\", fixed(0.08)) * image_count"}`,
-		"group_ratio_setting.group_ratio": `{"discount":2}`,
+		"billing_setting.billing_mode":                `{"image-test":"tiered_expr"}`,
+		"billing_setting.billing_expr":                `{"image-test":"tier(\"image\", fixed(0.08)) * image_count"}`,
+		"group_ratio_setting.group_ratio":             `{"discount":2,"free":2}`,
+		"quota_setting.enable_free_model_pre_consume": "false",
 	}))
-	require.NoError(t, ratio_setting.UpdateGroupRequestPrices(`{"image-test":{"discount":0.04}}`))
+	require.NoError(t, ratio_setting.UpdateGroupRequestPrices(`{"image-test":{"discount":0.04,"free":0}}`))
 	for _, tc := range []struct {
 		name, body      string
 		stream, abort   bool
@@ -94,6 +95,7 @@ func TestImageExpressionUsesCompletedCountAndProtectsAbortedStreams(t *testing.T
 			priceData, err := helper.ModelPriceHelper(c, info, 0, &types.TokenCountMeta{})
 			require.NoError(t, err)
 			assert.Equal(t, 20_000*tc.requested, priceData.QuotaToPreConsume)
+			assert.True(t, info.ForcePreConsume)
 			if tc.stream {
 				_, err := OpenaiImageStreamHandler(c, info, resp)
 				require.Nil(t, err)
@@ -115,6 +117,27 @@ func TestImageExpressionUsesCompletedCountAndProtectsAbortedStreams(t *testing.T
 			assert.Empty(t, info.PriceData.OtherRatios(), "expression quantities must not add a legacy multiplier")
 		})
 	}
+
+	t.Run("zero-price group skips reservation initially and on retry", func(t *testing.T) {
+		const body = `{"data":[{"b64_json":"first"}]}`
+		for _, initialGroup := range []string{"free", "discount"} {
+			c, _, _, info := newImageTestContext(t, body, "application/json", false)
+			info.OriginModelName = "image-test"
+			info.UsingGroup = initialGroup
+			info.Request = &dto.ImageRequest{Model: "image-test", N: common.GetPointer(uint(2))}
+			price, err := helper.ModelPriceHelper(c, info, 0, &types.TokenCountMeta{})
+			require.NoError(t, err)
+			assert.Equal(t, initialGroup == "free", price.FreeModel)
+
+			info.UsingGroup = "free"
+			require.Nil(t, service.PrepareBillingForSelectedGroup(c, info))
+			assert.Nil(t, info.Billing)
+			assert.True(t, info.PriceData.FreeModel)
+			ok, quota, _ := service.TryTieredSettle(info, billingexpr.TokenParams{})
+			assert.True(t, ok)
+			assert.Zero(t, quota)
+		}
+	})
 }
 
 func TestImageCacheUsageAcrossResponseFormats(t *testing.T) {

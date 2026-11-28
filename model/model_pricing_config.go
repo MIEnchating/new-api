@@ -596,11 +596,17 @@ func validateModelPricing(name string, values, previous PricingValues) error {
 			if !ok || groups == nil {
 				return errors.New("group request prices must be an object")
 			}
+			identities := make(map[string]string, len(groups))
 			for group, value := range groups {
 				price, ok := value.(float64)
 				if !ok || !ratio_setting.ValidGroupRequestPrice(group, price) {
 					return fmt.Errorf("invalid request price for group %q", group)
 				}
+				identity := common.GroupIdentity(group)
+				if other, exists := identities[identity]; exists {
+					return common.NewMessage("Duplicate group names: {{names}}", map[string]any{"names": fmt.Sprintf("%q, %q", other, group)})
+				}
+				identities[identity] = group
 			}
 			continue
 		}

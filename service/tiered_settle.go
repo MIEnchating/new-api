@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -288,6 +289,12 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 		// Paid-to-free keeps FreeModel as-is: FreeModel means "pre-consume was
 		// skipped", which is not true once a session exists, and settlement
 		// already yields 0 for a zero group ratio.
+		return nil
+	}
+	if input := relayInfo.BillingRequestInput; snap.EstimatedImageCount != nil && input != nil && input.ImageCount != nil &&
+		input.FixedPriceOverride != nil && *input.FixedPriceOverride == 0 &&
+		!operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
+		relayInfo.PriceData.FreeModel = relayInfo.Billing == nil
 		return nil
 	}
 

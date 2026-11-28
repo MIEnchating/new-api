@@ -155,7 +155,31 @@ func TestGroupRequestPricePersistence(t *testing.T) {
 			assert.Equal(t, change.Pricing, saved.Entries[0].Configured)
 			assert.Equal(t, map[string]float64{"a": 0.15, "b": 0.04, "c": 0.015, "free": 0}, ratio_setting.GroupRequestPrices(name))
 
+			previousAliases := common.GetGroupAliases()
+			t.Cleanup(func() { require.NoError(t, common.SetGroupAliases(previousAliases)) })
+			previousRatios := ratio_setting.GroupRatio2JSONString()
+			t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios)) })
+			require.NoError(t, common.SetGroupAliases(map[string]string{"a": "renamed-a"}))
+			price, found := ratio_setting.GroupRequestPrice(ratio_setting.GroupRequestPrices(name), "renamed-a")
+			require.True(t, found)
+			assert.Equal(t, 0.15, price)
+			for _, group := range []string{"a", "renamed-a"} {
+				price, found := ratio_setting.GroupRequestPrice(map[string]float64{"a": 0.15, "renamed-a": 0.04}, group)
+				require.True(t, found)
+				assert.Equal(t, 0.04, price)
+			}
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"renamed-a":1}`))
+			price, found = ratio_setting.GroupRequestPrice(map[string]float64{"a": 0.15, "renamed-a": 0.04}, "renamed-a")
+			require.True(t, found)
+			assert.Equal(t, 0.04, price)
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"a":1}`))
+			price, found = ratio_setting.GroupRequestPrice(map[string]float64{"a": 0.15, "renamed-a": 0.04}, "a")
+			require.True(t, found)
+			assert.Equal(t, 0.15, price)
+
 			change.ExpectedVersion = saved.Entries[0].Version
+			change.Pricing[ratio_setting.GroupRequestPricesOption] = map[string]any{"a": 0.15, "renamed-a": 0.04}
+			require.ErrorContains(t, UpdateModelPricing([]ModelPricingChange{change}), "Duplicate group names")
 			change.Pricing[ratio_setting.GroupRequestPricesOption] = map[string]any{"a": -1.0}
 			require.Error(t, UpdateModelPricing([]ModelPricingChange{change}))
 			change.Pricing[ratio_setting.GroupRequestPricesOption] = map[string]any{}

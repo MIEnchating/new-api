@@ -25,6 +25,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -81,6 +82,7 @@ const originalPointerMethods = pointerMethods.map(
     ] as const
 )
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   for (const [name, descriptor] of originalPointerMethods) {
     if (descriptor) {
@@ -568,36 +570,41 @@ test('a quick card pointer drag saves even when released before an animation fra
 test('Escape cancels a card drag without saving and removes its ghost', async () => {
   await mount()
   pointerGeometry()
+  vi.useFakeTimers({
+    toFake: ['requestAnimationFrame', 'cancelAnimationFrame'],
+  })
   const scope = screen.getByRole('region', { name: 'Channels' })
   fireEvent.pointerDown(
     screen.getByRole('button', { name: 'Reorder channel 3' }),
     { pointerId: 1, button: 0, clientX: 660, clientY: 130 }
   )
   fireEvent.pointerMove(scope, { pointerId: 1, clientX: 340, clientY: 150 })
-  await waitFor(() =>
-    expect(document.querySelector('[data-origin-x]')).toBeInTheDocument()
-  )
+  act(() => {
+    vi.advanceTimersToNextFrame()
+  })
+  expect(document.querySelector('[data-origin-x]')).toBeInTheDocument()
   fireEvent.keyDown(window, { key: 'Escape' })
-  await waitFor(() =>
-    expect(document.querySelector('[data-origin-x]')).not.toBeInTheDocument()
-  )
+  expect(document.querySelector('[data-origin-x]')).not.toBeInTheDocument()
   expect(requests.filter((request) => !request.preview)).toEqual([])
   expect(orderInView()).toEqual(['channel:1', 'channel:2', 'channel:3'])
-  vi.unstubAllGlobals()
 })
 
 test('moving from a card edge to its center joins the tier despite the moving placeholder', async () => {
   await mount()
   pointerGeometry()
+  vi.useFakeTimers({
+    toFake: ['requestAnimationFrame', 'cancelAnimationFrame'],
+  })
   const scope = screen.getByRole('region', { name: 'Channels' })
   fireEvent.pointerDown(
     screen.getByRole('button', { name: 'Reorder channel 3' }),
     { pointerId: 1, button: 0, clientX: 660, clientY: 130 }
   )
   fireEvent.pointerMove(scope, { pointerId: 1, clientX: 340, clientY: 150 })
-  await waitFor(() =>
-    expect(document.querySelector('[data-origin-x]')).toBeInTheDocument()
-  )
+  act(() => {
+    vi.advanceTimersToNextFrame()
+  })
+  expect(document.querySelector('[data-origin-x]')).toBeInTheDocument()
   expect(orderInView()).toEqual(['channel:1', 'channel:2', 'channel:3'])
   expect(requests.every((request) => request.preview)).toBe(true)
   fireEvent.pointerMove(scope, { pointerId: 1, clientX: 470, clientY: 150 })
@@ -606,10 +613,7 @@ test('moving from a card edge to its center joins the tier despite the moving pl
   expect(requests.filter((request) => !request.preview)).toEqual([
     { id: 3, target_id: 2, position: 'same', revision: 'initial' },
   ])
-  await waitFor(() =>
-    expect(document.querySelector('[data-origin-x]')).not.toBeInTheDocument()
-  )
-  vi.unstubAllGlobals()
+  expect(document.querySelector('[data-origin-x]')).not.toBeInTheDocument()
 })
 
 test('tag grouping disables reorder mode', async () => {

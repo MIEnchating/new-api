@@ -115,6 +115,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.resetAllMocks()
 })
+
+async function selectMarketplaceVersion(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string
+) {
+  const selector = screen.getByRole('combobox', { name: 'Select version' })
+  await user.click(selector)
+  const option = await waitFor(() => {
+    expect(selector).toHaveAttribute('aria-expanded', 'true')
+    const option = screen.getByRole('option', { name })
+    // A closing Base UI popup can still expose options while blocking clicks.
+    expect(window.getComputedStyle(option).pointerEvents).not.toBe('none')
+    return option
+  })
+  await user.click(option)
+}
+
 test('loading keeps installation disabled and footer outside the bounded scroll body', () => {
   vi.stubGlobal(
     'fetch',
@@ -599,11 +616,9 @@ test.each(['0.9', '1.1', '1.0'])(
       installedVersion
     )
     const selector = screen.getByRole('combobox', { name: 'Select version' })
-    await user.click(selector)
-    await user.click(
-      screen.getByRole('option', {
-        name: installedVersion === '1.0' ? '1.0 · Active version' : '1.0',
-      })
+    await selectMarketplaceVersion(
+      user,
+      installedVersion === '1.0' ? '1.0 · Active version' : '1.0'
     )
     if (installedVersion === '1.0') {
       await user.click(screen.getByRole('tab', { name: 'Version differences' }))
@@ -818,9 +833,9 @@ test('a factory plugin uses its built-in source as the diff baseline and install
     'aria-selected',
     'true'
   )
-  await user.click(screen.getByRole('combobox', { name: 'Select version' }))
-  await user.click(screen.getByRole('option', { name: '1.0' }))
-  expect(await screen.findByText('- const factory = 1')).toBeVisible()
+  await selectMarketplaceVersion(user, '1.0')
+  const dialog = within(screen.getByRole('dialog'))
+  expect(await dialog.findByText('- const factory = 1')).toBeVisible()
   expect(screen.getByText('+ const old = 0')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Install and enable' }))
   expect(api.installMarketplacePlugin).toHaveBeenCalledWith({
@@ -845,17 +860,18 @@ test('changelog is fetched only after opening its tab and a missing log does not
   })
   vi.stubGlobal('fetch', fetchMock)
   renderDialog()
-  const install = screen.getByRole('button', { name: 'Install and enable' })
+  const dialog = within(screen.getByRole('dialog'))
+  const install = dialog.getByRole('button', { name: 'Install and enable' })
   await waitFor(() => expect(install).toBeEnabled())
   expect(
     fetchMock.mock.calls.some(([url]) => url.endsWith('CHANGELOG.md'))
   ).toBe(false)
-  const changelog = screen.getByRole('tab', { name: 'Changelog' })
+  const changelog = dialog.getByRole('tab', { name: 'Changelog' })
   changelog.focus()
   await user.keyboard('{Enter}')
   expect(changelog).toHaveAttribute('aria-selected', 'true')
   expect(
-    await screen.findByText('No changelog for this version.')
+    await dialog.findByText('No changelog for this version.')
   ).toBeVisible()
   expect(install).toBeEnabled()
   expect(api.installMarketplacePlugin).not.toHaveBeenCalled()
@@ -874,16 +890,16 @@ test('changing the selected version while reading changelog keeps that tab open'
   )
   api.getTaskPlugin.mockResolvedValue({ meta: { version: '1.0' }, source })
   renderDialog(true, undefined, true)
-  const changelog = screen.getByRole('tab', { name: 'Changelog' })
+  const dialog = within(screen.getByRole('dialog'))
+  const changelog = dialog.getByRole('tab', { name: 'Changelog' })
   await user.click(changelog)
   expect(
-    await screen.findByText('No changelog for this version.')
+    await dialog.findByText('No changelog for this version.')
   ).toBeVisible()
-  await user.click(screen.getByRole('combobox', { name: 'Select version' }))
-  await user.click(screen.getByRole('option', { name: '1.0 · Active version' }))
+  await selectMarketplaceVersion(user, '1.0 · Active version')
   expect(changelog).toHaveAttribute('aria-selected', 'true')
   expect(
-    await screen.findByText('No changelog for this version.')
+    await dialog.findByText('No changelog for this version.')
   ).toBeVisible()
   expect(
     screen.queryByRole('button', { name: 'Retry' })

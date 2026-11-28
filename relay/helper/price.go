@@ -82,6 +82,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	if usePrice {
 		info.GroupRequestPrices = ratio_setting.GroupRequestPrices(billingModelName)
 		if len(info.GroupRequestPrices) > 0 {
+			info.ForcePreConsume = true
 			info.LegacyRequestPrice = common.GetPointer(modelPrice)
 			info.LegacyRequestPriceFactor = 1
 			if meta.ImagePriceRatio != 0 {
@@ -424,6 +425,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 	if len(prices) > 0 {
 		if _, flat := billingexpr.FlatFixedPrice(exprStr); flat {
 			info.GroupRequestPrices = prices
+			info.ForcePreConsume = true
 			if price, exists := ratio_setting.GroupRequestPrice(prices, info.UsingGroup); exists {
 				requestInput.FixedPriceOverride = common.GetPointer(price)
 				groupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 1, GroupSpecialRatio: -1}
@@ -454,7 +456,9 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 
 	freeModel := false
 	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
-		if groupRatioInfo.GroupRatio == 0 {
+		freeImage := trace.ImageCount != nil && requestInput.ImageCount != nil &&
+			requestInput.FixedPriceOverride != nil && *requestInput.FixedPriceOverride == 0
+		if groupRatioInfo.GroupRatio == 0 || freeImage {
 			preConsumedQuota = 0
 			freeModel = true
 		}
