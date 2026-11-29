@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -346,6 +347,9 @@ func (s *recordingBillingSettler) ReserveBeforeSubmit(targetQuota int) error {
 
 func TestGroupRequestPriceOnRetry(t *testing.T) {
 	const expr = `tier("standard", fixed(0.06))`
+	const tool = "group_price_retry_tool"
+	operation_setting.SetToolPriceForTest(tool, 4)
+	t.Cleanup(func() { operation_setting.DeleteToolPriceForTest(tool) })
 	for _, mode := range []string{"legacy", "expression"} {
 		t.Run(mode, func(t *testing.T) {
 			billing := &recordingBillingSettler{preConsumedQuota: 7500}
@@ -363,15 +367,25 @@ func TestGroupRequestPriceOnRetry(t *testing.T) {
 					GroupRatio: 1, QuotaPerUnit: testQuotaPerUnit, EstimatedQuotaBeforeGroup: 7500, EstimatedQuotaAfterGroup: 7500,
 				}
 			}
+			info.ResponsesUsageInfo = &relaycommon.ResponsesUsageInfo{
+				BuiltInTools: map[string]*relaycommon.BuildInToolInfo{tool: {CallCount: 1}},
+			}
 			for _, tc := range []struct {
 				group string
+				ratio float64
 				quota int
 			}{
-				{"a", 75000}, {"b", 20000}, {"c", 7500}, {"free", 0}, {"default", 60000},
+				{"a", 2, 75000}, {"b", 0.5, 20000}, {"c", 0, 7500}, {"free", 3, 0}, {"default", 2, 60000},
 			} {
 				info.UsingGroup = tc.group
-				info.PriceData.GroupRatioInfo = types.GroupRatioInfo{GroupRatio: 2}
+				info.ToolSurchargeGroupRatio = nil
+				info.PriceData.GroupRatioInfo = types.GroupRatioInfo{GroupRatio: tc.ratio}
 				require.Nil(t, PrepareBillingForSelectedGroup(nil, info))
+				// The same-channel retry keeps the ratio from the first attempt.
+				require.Nil(t, PrepareBillingForSelectedGroup(nil, info))
+				summary := &textQuotaSummary{GroupRatio: info.PriceData.GroupRatioInfo.GroupRatio}
+				surcharge := calculateTextToolCallSurcharge(nil, info, summary)
+				assert.Equal(t, common.QuotaFromFloat(0.004*tc.ratio*common.QuotaPerUnit), common.QuotaFromDecimal(surcharge), tc.group)
 				if mode == "expression" {
 					ok, quota, result := TryTieredSettle(info, billingexpr.TokenParams{P: 10, C: 20})
 					require.True(t, ok)

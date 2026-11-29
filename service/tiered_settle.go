@@ -191,7 +191,7 @@ func refreshTieredBillingContext(c *gin.Context, relayInfo *relaycommon.RelayInf
 		input := *relayInfo.BillingRequestInput
 		price, exists := ratio_setting.GroupRequestPrice(relayInfo.GroupRequestPrices, relayInfo.UsingGroup)
 		if exists {
-			relayInfo.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 1, GroupSpecialRatio: -1}
+			relayInfo.PriceData.GroupRatioInfo = relayInfo.ApplyGroupRequestPriceOverride(relayInfo.PriceData.GroupRatioInfo)
 		}
 		previous := input.FixedPriceOverride
 		if (previous != nil) != exists || (previous != nil && *previous != price) {
@@ -328,7 +328,7 @@ func PrepareBillingForSelectedGroup(c *gin.Context, info *relaycommon.RelayInfo)
 	}
 	price, exists := ratio_setting.GroupRequestPrice(info.GroupRequestPrices, info.UsingGroup)
 	if exists {
-		info.PriceData.GroupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 1, GroupSpecialRatio: -1}
+		info.PriceData.GroupRatioInfo = info.ApplyGroupRequestPriceOverride(info.PriceData.GroupRatioInfo)
 	} else {
 		price = *info.LegacyRequestPrice
 	}

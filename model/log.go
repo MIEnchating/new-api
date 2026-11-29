@@ -2,6 +2,9 @@ package model
 
 import (
 	"context"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -869,14 +872,61 @@ func GetUserConsumptionForPeriod(ctx context.Context, userID int, start, end int
 	query := LOG_DB.WithContext(ctx).Model(&Log{}).
 		Where("logs.user_id = ? AND logs.type = ? AND logs.created_at >= ? AND logs.created_at <= ?", userID, LogTypeConsume, start, end)
 	query = applyUserVisibleLogFilter(query, "logs.other")
-	// Consume logs store billing_source in compact JSON. Records without it
-	// predate subscription billing and count toward the wallet.
+	// Count submissions once and include later debits in their own period.
+	// Task adjustment logs have no request path. Refunds are separate events.
+	const taskAdjustment = `logs.other NOT LIKE '%"request_path":%'
+		AND logs.other LIKE '%"task_id":%' AND logs.other LIKE '%"pre_consumed_quota":%'
+		AND logs.other LIKE '%"actual_quota":%'`
+	const legacyTaskCharge = `logs.quota <> 0 AND logs.other LIKE '%"task_id":%'
+		AND logs.other NOT LIKE '%"billing_source":%'
+		AND (logs.other LIKE '%"is_task":true%' OR (` + taskAdjustment + `))`
 	subscription := `%"billing_source":"subscription"%`
-	err := query.Select(`
-		COALESCE(SUM(CASE WHEN logs.other LIKE ? THEN 0 ELSE logs.quota END), 0) AS wallet_quota,
+	err := query.Session(&gorm.Session{}).Select(`
+		COALESCE(SUM(CASE WHEN (`+legacyTaskCharge+`) OR logs.other LIKE ? THEN 0 ELSE logs.quota END), 0) AS wallet_quota,
 		COALESCE(SUM(CASE WHEN logs.other LIKE ? THEN logs.quota ELSE 0 END), 0) AS subscription_quota,
-		COUNT(*) AS count`, subscription, subscription).Scan(&usage).Error
-	return usage, err
+		COALESCE(SUM(CASE WHEN `+taskAdjustment+` THEN 0 ELSE 1 END), 0) AS count`, subscription, subscription).Scan(&usage).Error
+	if err != nil {
+		return UserConsumption{}, err
+	}
+
+	// Older task logs omitted billing_source. A separate log database
+	// cannot join the task table, so look up the source by owner and task ID.
+	var taskCharges []Log
+	if err := query.Select("logs.quota", "logs.other").Where(legacyTaskCharge).Find(&taskCharges).Error; err != nil {
+		return UserConsumption{}, err
+	}
+	legacyQuotas := make(map[string]int)
+	for _, log := range taskCharges {
+		var other struct {
+			TaskID string `json:"task_id"`
+		}
+		if err := common.UnmarshalJsonStr(log.Other, &other); err != nil || other.TaskID == "" {
+			return UserConsumption{}, fmt.Errorf("task billing log has no readable task ID")
+		}
+		legacyQuotas[other.TaskID] += log.Quota
+	}
+	for ids := range slices.Chunk(slices.Collect(maps.Keys(legacyQuotas)), 500) {
+		var tasks []Task
+		if err := DB.WithContext(ctx).Select("task_id", "private_data").Where("user_id = ? AND task_id IN ?", userID, ids).Find(&tasks).Error; err != nil {
+			return UserConsumption{}, err
+		}
+		for _, task := range tasks {
+			quota, found := legacyQuotas[task.TaskID]
+			if !found {
+				continue
+			}
+			if task.PrivateData.BillingSource == "subscription" {
+				usage.SubscriptionQuota += quota
+			} else {
+				usage.WalletQuota += quota
+			}
+			delete(legacyQuotas, task.TaskID)
+		}
+	}
+	if len(legacyQuotas) > 0 {
+		return UserConsumption{}, fmt.Errorf("billing sources of %d tasks could not be recovered", len(legacyQuotas))
+	}
+	return usage, nil
 }
 
 func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*Log, total int64, err error) {

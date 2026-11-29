@@ -185,6 +185,8 @@ type RelayInfo struct {
 	GroupRequestPrices       map[string]float64
 	LegacyRequestPrice       *float64
 	LegacyRequestPriceFactor float64
+	// The effective group ratio for separate tool charges when the model price is overridden.
+	ToolSurchargeGroupRatio *float64
 
 	// QuotaClamp is set (non-nil) when a quota conversion saturated at the
 	// supported single-request bound (or NaN fallback) while computing this request's charge.
@@ -258,6 +260,14 @@ type RelayInfo struct {
 	*ResponsesUsageInfo
 	*ChannelMeta
 	*TaskRelayInfo
+}
+
+// ApplyGroupRequestPriceOverride keeps the selected group's multiplier for tool charges.
+func (info *RelayInfo) ApplyGroupRequestPriceOverride(groupRatio hosttypes.GroupRatioInfo) hosttypes.GroupRatioInfo {
+	if info.ToolSurchargeGroupRatio == nil {
+		info.ToolSurchargeGroupRatio = common.GetPointer(groupRatio.GroupRatio)
+	}
+	return hosttypes.GroupRatioInfo{GroupRatio: 1, GroupSpecialRatio: -1}
 }
 
 // UpdateImageCount replaces the billable quantity without changing the frozen

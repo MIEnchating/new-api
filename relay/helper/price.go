@@ -37,6 +37,7 @@ func modelPriceNotConfiguredError(c *gin.Context, modelName string, userId int) 
 
 // HandleGroupRatio checks for "auto_group" in the context and updates the group ratio and relayInfo.UsingGroup if present
 func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hosttypes.GroupRatioInfo {
+	relayInfo.ToolSurchargeGroupRatio = nil
 	groupRatioInfo := hosttypes.GroupRatioInfo{
 		GroupRatio:        1.0, // default ratio
 		GroupSpecialRatio: -1,
@@ -90,7 +91,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 			}
 			if price, exists := ratio_setting.GroupRequestPrice(info.GroupRequestPrices, info.UsingGroup); exists {
 				modelPrice = price
-				groupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 1, GroupSpecialRatio: -1}
+				groupRatioInfo = info.ApplyGroupRequestPriceOverride(groupRatioInfo)
 			}
 		}
 	}
@@ -428,7 +429,7 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, billing
 			info.ForcePreConsume = true
 			if price, exists := ratio_setting.GroupRequestPrice(prices, info.UsingGroup); exists {
 				requestInput.FixedPriceOverride = common.GetPointer(price)
-				groupRatioInfo = hosttypes.GroupRatioInfo{GroupRatio: 1, GroupSpecialRatio: -1}
+				groupRatioInfo = info.ApplyGroupRequestPriceOverride(groupRatioInfo)
 			}
 		}
 	}

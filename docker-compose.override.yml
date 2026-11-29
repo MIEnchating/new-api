@@ -1,4 +1,0 @@
-services:
-  new-api:
-    profiles: [manual]
-    restart: "no"

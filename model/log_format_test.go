@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/internal/testdb"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -208,6 +209,62 @@ func TestUserLogQueriesExcludeAdminOnlyRetryFailures(t *testing.T) {
 	adminInfo, ok := adminOther["admin_info"].(map[string]interface{})
 	require.True(t, ok)
 	require.Equal(t, true, adminInfo["retry_intermediate"])
+}
+
+func TestUserConsumptionSeparatesTaskBillingSources(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			open := func(env string, isLog bool) (*gorm.DB, common.DatabaseType) {
+				dsn := testdb.IsolatedDSN(t, dialect)
+				if dialect == "sqlite" {
+					db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+					require.NoError(t, err)
+					sqlDB, err := db.DB()
+					require.NoError(t, err)
+					sqlDB.SetMaxOpenConns(1)
+					t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
+					return db, common.DatabaseTypeSQLite
+				}
+				t.Setenv(env, dsn)
+				db, dbType, err := chooseDB(env, isLog)
+				require.NoError(t, err)
+				sqlDB, err := db.DB()
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
+				return db, dbType
+			}
+			db, mainType := open("USAGE_TEST_DSN", false)
+			logDB, logType := open("USAGE_TEST_LOG_DSN", true)
+			previousDB, previousLogDB := DB, LOG_DB
+			previousMainType, previousLogType := common.MainDatabaseType(), common.LogDatabaseType()
+			DB, LOG_DB = db, logDB
+			common.SetDatabaseTypes(mainType, logType)
+			t.Cleanup(func() {
+				DB, LOG_DB = previousDB, previousLogDB
+				common.SetDatabaseTypes(previousMainType, previousLogType)
+			})
+			require.NoError(t, DB.AutoMigrate(&Task{}))
+			require.NoError(t, LOG_DB.AutoMigrate(&Log{}))
+			require.NoError(t, DB.Create(&[]Task{
+				{UserId: 8, TaskID: "older-task", PrivateData: TaskPrivateData{BillingSource: "wallet"}},
+				{UserId: 7, TaskID: "older-task", PrivateData: TaskPrivateData{BillingSource: "subscription"}},
+			}).Error)
+			require.NoError(t, LOG_DB.Create(&[]Log{
+				{UserId: 7, CreatedAt: 10, Type: LogTypeConsume, Quota: 50},
+				{UserId: 7, CreatedAt: 11, Type: LogTypeConsume, Quota: 20, Other: `{"billing_source":"subscription"}`},
+				{UserId: 7, CreatedAt: 11, Type: LogTypeConsume, Quota: 25, Other: `{"is_task":true,"request_path":"/v1/videos","task_id":"older-task"}`},
+				{UserId: 7, CreatedAt: 12, Type: LogTypeConsume, Quota: 5, RequestId: "legacy-adjustment", Other: `{"is_task":true,"task_id":"older-task","pre_consumed_quota":25,"actual_quota":30}`},
+				{UserId: 7, CreatedAt: 13, Type: LogTypeConsume, Quota: 9, RequestId: "new-adjustment", Other: `{"billing_source":"wallet","is_task":true,"task_id":"new-task","pre_consumed_quota":25,"actual_quota":34}`},
+				{UserId: 7, CreatedAt: 13, Type: LogTypeRefund, Quota: 4, Other: `{"billing_source":"subscription"}`},
+				{UserId: 7, CreatedAt: 14, Type: LogTypeConsume, Quota: 100, Other: `{"user_visible":false}`},
+				{UserId: 8, CreatedAt: 14, Type: LogTypeConsume, Quota: 100},
+				{UserId: 7, CreatedAt: 15, Type: LogTypeConsume, Quota: 100},
+			}).Error)
+			usage, err := GetUserConsumptionForPeriod(t.Context(), 7, 10, 14)
+			require.NoError(t, err)
+			assert.Equal(t, UserConsumption{WalletQuota: 59, SubscriptionQuota: 50, Count: 3}, usage)
+		})
+	}
 }
 
 func TestSanitizeErrorLogContentsPreservesAdminUpstreamField(t *testing.T) {
