@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"sort"
 	"strings"
@@ -792,6 +793,35 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 }
 
 func taskCompletionAdjustment(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) (*taskQuotaAdjustment, bool) {
+	if billing := task.PrivateData.BillingContext; billing != nil && billing.TieredSnapshot == nil && billing.BillingMode == "per_second" {
+		if task.Status == model.TaskStatusFailure {
+			return nil, false
+		}
+		seconds, ok := taskResult.UsageFacts["seconds"].(float64)
+		if !ok || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 0 || seconds > relaycommon.MaxTaskDurationSeconds {
+			return nil, true
+		}
+		resolution := ""
+		price := billing.ModelPrice
+		if billing.SecondPriceSnapshot != nil {
+			resolution = billing.SecondPriceSnapshot.Resolution
+			if actual, ok := taskResult.UsageFacts["resolution"].(string); ok && strings.TrimSpace(actual) != "" {
+				resolution = actual
+			}
+			price = billing.SecondPriceSnapshot.PriceFor(resolution)
+		}
+		if math.IsNaN(price) || math.IsInf(price, 0) || price < 0 ||
+			math.IsNaN(billing.GroupRatio) || math.IsInf(billing.GroupRatio, 0) || billing.GroupRatio < 0 {
+			return nil, true
+		}
+		quota, clamp := common.QuotaFromFloatChecked(price * common.QuotaPerUnit * billing.GroupRatio * seconds)
+		billing.ModelPrice = price
+		billing.OtherRatios = map[string]float64{"seconds": seconds}
+		if billing.SecondPriceSnapshot != nil {
+			billing.SecondPriceSnapshot.Resolution = resolution
+		}
+		return &taskQuotaAdjustment{quota: quota, reason: common.NewMessage("Adjusted by the channel adaptor"), clamp: clamp}, true
+	}
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.TieredSnapshot != nil {
 		// 用量表达式结算只适用于成功任务；失败任务由调用方全额退款。
 		if task.Status == model.TaskStatusFailure {

@@ -121,7 +121,7 @@ export function QQBotBindingCard() {
       description={
         binding.enabled
           ? t(
-              'In a QQ group, send /bind followed by your registered email and enter the code from your inbox here. For private chat, send /bind to the bot.'
+              'Send /bind to the QQ bot in a private chat to get a one-time code.'
             )
           : undefined
       }

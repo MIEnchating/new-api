@@ -90,6 +90,9 @@ func (t builtinChatTransport) RoundTrip(req *http.Request) (*http.Response, erro
 	if err != nil || token.Key == "" {
 		return nil, errors.New("selected API key no longer exists")
 	}
+	if token.UnlimitedQuota || token.RemainQuota <= 0 {
+		return nil, errors.New("QQ bot chat requires an API key with available limited quota")
+	}
 	local := req.Clone(middleware.WithQQBotTokenGroup(req.Context(), t.tokenID, t.group))
 	local.RemoteAddr = "127.0.0.1:0"
 	local.RequestURI = req.URL.RequestURI()
@@ -140,16 +143,29 @@ func (w *gatewayResponseWriter) Write(data []byte) (int, error) {
 func (w *gatewayResponseWriter) Flush() { w.WriteHeader(http.StatusOK) }
 
 func (b *Bot) chat(ctx context.Context, text string) (string, error) {
+	if b.chatSource == ChatSourceBuiltin && b.chatTokenID == 0 {
+		key := strings.TrimPrefix(b.chatKey, "sk-")
+		token, err := model.GetTokenByKey(key, true)
+		if err != nil || token.Key != key || token.IsManxueTestToken() || token.UnlimitedQuota || token.RemainQuota <= 0 {
+			return "", errors.New("QQ bot chat requires an API key with available limited quota")
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 28*time.Second)
 	defer cancel()
+	const maxOutputTokens = 1024
 	request := map[string]any{"model": b.chatModel}
 	if b.chatProtocol == ChatProtocolResponses {
 		request["input"] = text
 	} else {
 		request["messages"] = []map[string]string{{"role": "user", "content": text}}
 	}
-	if b.chatProtocol == ChatProtocolMessages {
-		request["max_tokens"] = 1024
+	switch b.chatProtocol {
+	case ChatProtocolResponses:
+		request["max_output_tokens"] = maxOutputTokens
+	case ChatProtocolMessages:
+		request["max_tokens"] = maxOutputTokens
+	default:
+		request["max_completion_tokens"] = maxOutputTokens
 	}
 	type textPart struct {
 		Type string `json:"type"`

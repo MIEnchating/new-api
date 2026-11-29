@@ -64,45 +64,6 @@ type ModelPricingSnapshot struct {
 
 var ErrModelPricingConflict = errors.New("model pricing changed; reload before saving")
 
-// ensureTaskBillingCutover is a one-time boundary for the retired task meters.
-// Drain old tasks and replace old prices using the previous release before
-// starting this version. Never reinterpret their frozen billing contracts.
-func ensureTaskBillingCutover(db *gorm.DB) error {
-	const marker = "migration.task_usage_cutover_v1"
-	return db.Transaction(func(tx *gorm.DB) error {
-		var modes []Option
-		if err := tx.Where(clause.Eq{Column: "key", Value: "billing_setting.billing_mode"}).Find(&modes).Error; err != nil {
-			return err
-		}
-		for _, row := range modes {
-			var values map[string]string
-			if err := common.UnmarshalJsonStr(row.Value, &values); err != nil {
-				return fmt.Errorf("validate task pricing before upgrade: %w", err)
-			}
-			for _, mode := range values {
-				if mode == "per_second" {
-					return errors.New("task billing upgrade requires replacing retired per_second prices with current provider usage expressions on the previous release; no prices or tasks were converted")
-				}
-			}
-		}
-		var done Option
-		if err := tx.Where(clause.Eq{Column: "key", Value: marker}).Find(&done).Error; err != nil {
-			return err
-		}
-		if done.Value == "1" {
-			return nil
-		}
-		var pending int64
-		if err := tx.Model(&Task{}).Where("status NOT IN ? OR status IS NULL", []string{TaskStatusSuccess, TaskStatusFailure}).Count(&pending).Error; err != nil {
-			return err
-		}
-		if pending > 0 {
-			return fmt.Errorf("task billing upgrade requires draining %d unfinished tasks on the previous release before upgrading all nodes together; historical billing snapshots remain unchanged", pending)
-		}
-		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "key"}}, DoNothing: true}).Create(&Option{Key: marker, Value: "1"}).Error
-	})
-}
-
 // Lock order is stable across instances. Creating missing option rows inside
 // the transaction also serializes the first write to an unconfigured database.
 var modelPricingOptionKeys = []string{

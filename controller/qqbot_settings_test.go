@@ -186,12 +186,16 @@ func TestQQBotSettingsSaveAndApply(t *testing.T) {
 	require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.Ability{}, &model.Channel{}))
 	key := model.Token{
 		UserId: user.Id, Key: "qbotfixtureinternalkey", Name: "Bot key",
-		Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true,
+		Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 100_000,
 		GroupRouteConfig:   `[{"group":"default","priority":2,"cooldown_seconds":1},{"group":"vip","priority":1,"cooldown_seconds":1}]`,
 		ModelLimitsEnabled: true, ModelLimits: "available-text",
 	}
+	unlimitedKey := key
+	unlimitedKey.Key = "qbotfixtureunlimitedkey"
+	unlimitedKey.UnlimitedQuota = true
 	otherKey := model.Token{UserId: user.Id + 1000, Key: "qbotfixtureotherkey", Status: common.TokenStatusEnabled, ExpiredTime: -1}
 	require.NoError(t, model.DB.Create(&key).Error)
+	require.NoError(t, model.DB.Create(&unlimitedKey).Error)
 	require.NoError(t, model.DB.Create(&otherKey).Error)
 	channel := model.Channel{Type: constant.ChannelTypeOpenAI, Key: "fixture", Name: "Fixture", Status: common.ChannelStatusEnabled}
 	require.NoError(t, model.DB.Create(&channel).Error)
@@ -207,11 +211,14 @@ func TestQQBotSettingsSaveAndApply(t *testing.T) {
 	assert.NotContains(t, got.Body.String(), "excluded-text")
 	assert.NotContains(t, got.Body.String(), key.Key)
 	assert.Equal(t, http.StatusBadRequest, request(http.MethodGet, optionPath+strconv.Itoa(otherKey.Id), "", nil).Code)
+	assert.Equal(t, http.StatusBadRequest, request(http.MethodGet, optionPath+strconv.Itoa(unlimitedKey.Id), "", nil).Code)
 	assert.NotContains(t, request(http.MethodGet, strings.Replace(optionPath, "group=vip", "group=outside", 1)+strconv.Itoa(key.Id), "", nil).Body.String(), "available-text")
 
 	input.ChatSource, input.ChatProtocol = qqbot.ChatSourceBuiltin, qqbot.ChatProtocolCompletions
-	input.ChatTokenID, input.ChatGroup, input.ChatModel = key.Id, "vip", "excluded-text"
+	input.ChatTokenID, input.ChatGroup, input.ChatModel = unlimitedKey.Id, "vip", "available-text"
 	proof3 := issueSecurityEnrollmentProof(t, identity, operation, service.VerificationMethodPassword)
+	assert.Equal(t, http.StatusBadRequest, request(http.MethodPut, "/settings", proof3, input).Code)
+	input.ChatTokenID, input.ChatModel = key.Id, "excluded-text"
 	assert.Equal(t, http.StatusBadRequest, request(http.MethodPut, "/settings", proof3, input).Code)
 	input.ChatModel = "available-text"
 	got = request(http.MethodPut, "/settings", proof3, input)

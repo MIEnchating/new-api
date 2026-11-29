@@ -154,7 +154,7 @@ func (h QQBotSettings) ExternalModels(c *gin.Context) {
 func qqBotTokenGroups(ownerID, tokenID int) (*model.Token, []string, error) {
 	unavailable := common.NewMessage("The selected API key is unavailable.")
 	token, err := model.GetTokenByIds(tokenID, ownerID)
-	if err != nil || token.Status != common.TokenStatusEnabled ||
+	if err != nil || token.Status != common.TokenStatusEnabled || token.UnlimitedQuota || token.RemainQuota <= 0 ||
 		(token.ExpiredTime != -1 && token.ExpiredTime < common.GetTimestamp()) {
 		return nil, nil, unavailable
 	}

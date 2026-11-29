@@ -158,6 +158,9 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 	other.SetPublic("is_task", true)
 	if bc := task.PrivateData.BillingContext; bc != nil {
 		other.SetPublic("model_price", bc.ModelPrice)
+		if bc.BillingMode != "" {
+			other.SetPublic("billing_mode", bc.BillingMode)
+		}
 		if bc.ModelRatio > 0 {
 			other.SetPublic("model_ratio", bc.ModelRatio)
 		}

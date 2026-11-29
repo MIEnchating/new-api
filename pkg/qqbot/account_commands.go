@@ -3,7 +3,6 @@ package qqbot
 import (
 	"context"
 	"errors"
-	"net/mail"
 	"strings"
 	"time"
 
@@ -40,40 +39,10 @@ func accountCommand(text string) (string, string) {
 	return "", ""
 }
 
-func (b *Bot) emailGroupBinding(ctx context.Context, event groupMessage, argument string) {
-	email := model.NormalizeEmail(argument)
-	address, err := mail.ParseAddress(email)
-	if err != nil || address.Address != email || len(email) > 254 || strings.ContainsAny(email, ";,\r\n") {
-		b.reply(ctx, event, botText(i18n.MsgQQBotGroupBindingRequired))
-		return
-	}
-	b.reply(ctx, event, botText(i18n.MsgQQBotGroupBindingAccepted))
-	allowed, err := b.claim(ctx, "group-bind:"+event.GroupID+":"+event.Author.OpenID, time.Minute)
-	if err != nil || !allowed {
-		return
-	}
-	recipientKey := common.GenerateHMACWithKey([]byte(common.SessionSecret), email)
-	allowed, err = b.claim(ctx, "group-bind-email:"+recipientKey, 5*time.Minute)
-	if err != nil || !allowed {
-		return
-	}
-	user, err := model.GetUniqueUserByEmail(email)
-	if err != nil || user.Status != common.UserStatusEnabled {
-		return
-	}
-	code, err := model.CreateQQBotGroupBindingCode(b.appID, event.GroupID, event.Author.OpenID, user)
-	if err == nil {
-		err = common.SendEmail(botText(i18n.MsgQQBotGroupBindingSubject), strings.TrimSpace(user.Email),
-			botText(i18n.MsgQQBotGroupBindingEmail, map[string]any{
-				"Code": code, "Group": event.GroupID, "Member": event.Author.OpenID,
-			}))
-	}
-	if err != nil {
-		logger.LogWarn(ctx, common.LogText("QQ bot group binding email could not be delivered"))
-	}
-}
-
 func (b *Bot) accountReply(ctx context.Context, event groupMessage, command, argument string) string {
+	if !event.Private && (command == "bind" || command == "balance" || command == "usage" || command == "today") {
+		return botText(i18n.MsgQQBotGroupBindingRequired)
+	}
 	if command != "bind" && argument != "" {
 		return botText(i18n.MsgQQBotUnknownCommand)
 	}

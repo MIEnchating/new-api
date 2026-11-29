@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -1987,9 +1986,7 @@ func TestModelSquareOrderFollowsSavedSetting(t *testing.T) {
 				t.Skip("set " + dialect.env + " to run this database")
 			}
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
-			require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.Log{}))
-			// The service caches usage across databases, so usage ordering is
-			// covered in the service tests and the query is checked directly below.
+			require.NoError(t, db.AutoMigrate(&model.SystemTask{}, &model.QuotaData{}))
 			common.DataExportEnabled = false
 			require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public"}`))
 			vendor := model.Vendor{Name: "Acme", Icon: "Acme.Color"}
@@ -2055,11 +2052,21 @@ func TestModelSquareOrderFollowsSavedSetting(t *testing.T) {
 				{ModelName: "vip-only", Icon: "Vip.Color", VendorName: "Acme", VendorIcon: "Acme.Color"},
 			}, modelSquareData[[]modelSquareUsage](t, GetModelSquareUsage, "/api/models/square_usage?days=7", ""))
 
-			// The manual picker can load every model even if the log DB is unavailable.
+			// Usage preview comes from dashboard totals even if the log DB is unavailable.
+			require.NoError(t, db.Create(&model.QuotaData{
+				ModelName: "alpha", Count: 2, TokenUsed: 100, CreatedAt: common.GetTimestamp() - 3600,
+			}).Error)
 			common.DataExportEnabled = true
 			logDB := model.LOG_DB
 			model.LOG_DB = db.Session(&gorm.Session{NewDB: true}).WithContext(t.Context())
 			_ = model.LOG_DB.AddError(errors.New("log database unavailable"))
+			// Each dialect uses its own database, so query a distinct cache window.
+			days := map[string]string{"sqlite": "1", "mysql": "7", "postgres": "30"}[dialect.kind]
+			assert.ElementsMatch(t, []modelSquareUsage{
+				{ModelName: "alpha", Requests: 2, Tokens: 100},
+				{ModelName: "gamma"},
+				{ModelName: "vip-only", Icon: "Vip.Color", VendorName: "Acme", VendorIcon: "Acme.Color"},
+			}, modelSquareData[[]modelSquareUsage](t, GetModelSquareUsage, "/api/models/square_usage?days="+days, ""))
 			assert.ElementsMatch(t, []modelSquareUsage{
 				{ModelName: "alpha"},
 				{ModelName: "gamma"},
@@ -2067,22 +2074,6 @@ func TestModelSquareOrderFollowsSavedSetting(t *testing.T) {
 			}, modelSquareData[[]modelSquareUsage](t, GetModelSquareUsage, "/api/models/square_usage?include_usage=false", ""))
 			model.LOG_DB = logDB
 			common.DataExportEnabled = false
-
-			now := time.Now().Unix()
-			require.NoError(t, db.Create(&[]model.Log{
-				{UserId: 1, ModelName: "alpha", Group: "default", CreatedAt: now - 3600, Type: model.LogTypeConsume, PromptTokens: 70, CompletionTokens: 30},
-				{UserId: 2, ModelName: "alpha", Group: "default", CreatedAt: now - 7200, Type: model.LogTypeConsume},
-				{UserId: 1, ModelName: "alpha", Group: "Default", CreatedAt: now - 3600, Type: model.LogTypeConsume},
-				{UserId: 1, ModelName: "alpha", Group: "default", CreatedAt: now - 1800, Type: model.LogTypeConsume, Other: `{"task_id":"task_123","pre_consumed_quota":10,"actual_quota":20}`},
-				{UserId: 1, ModelName: "gamma", CreatedAt: now - 8*24*3600, Type: model.LogTypeConsume, PromptTokens: 900},
-				{UserId: 1, CreatedAt: now - 3600, Type: model.LogTypeConsume, PromptTokens: 40},
-			}).Error)
-			totals, err := model.GetGroupModelUsageTotals(t.Context(), now-7*24*3600, now)
-			require.NoError(t, err)
-			assert.ElementsMatch(t, []model.GroupModelUsageTotal{
-				{UseGroup: "default", ModelUsageTotal: model.ModelUsageTotal{ModelName: "alpha", Requests: 2, Tokens: 100}},
-				{UseGroup: "Default", ModelUsageTotal: model.ModelUsageTotal{ModelName: "alpha", Requests: 1}},
-			}, totals)
 		})
 	}
 }

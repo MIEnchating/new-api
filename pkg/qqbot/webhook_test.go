@@ -18,7 +18,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/internal/testdb"
-	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -231,6 +230,7 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"chat","group_openid":"allowed","author":{"member_openid":"member"},"content":"<@!bot> hello"}}`},
 				{duplicateBot, `{"id":"retried-event","op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"chat","group_openid":"allowed","author":{"member_openid":"member"},"content":"<@!bot> hello"}}`},
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"cooldown","group_openid":"allowed","author":{"member_openid":"member"},"content":"another question"}}`},
+				{duplicateBot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"group-cooldown","group_openid":"allowed","author":{"member_openid":"second-member"},"content":"different member"}}`},
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"other","group_openid":"blocked","author":{"member_openid":"member"},"content":"no reply"}}`},
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"bot","group_openid":"allowed","author":{"member_openid":"member","bot":true},"content":"no reply"}}`},
 				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"regular","group_openid":"allowed","content":"no reply"}}`},
@@ -244,9 +244,13 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			require.Len(t, replies, 4)
+			require.Len(t, replies, 5)
 			assert.Equal(t, []string{"hello"}, prompts)
-			assert.Equal(t, 1, tokenRequests)
+			expectedTokenRequests := 1
+			if duplicateBot != bot {
+				expectedTokenRequests++
+			}
+			assert.Equal(t, expectedTokenRequests, tokenRequests)
 			assert.Equal(t, outboundReply{
 				MsgID: "help", MsgSeq: 1, Content: i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotHelp) + "\n" +
 					i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotHelpSite) + "\n" + i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotHelpChat) + "\n" +
@@ -255,6 +259,7 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 			assert.Equal(t, outboundReply{MsgID: "site", MsgSeq: 1, Content: "https://example.com"}, replies[1])
 			assert.Equal(t, outboundReply{MsgID: "chat", MsgSeq: 1, Content: "AI reply"}, replies[2])
 			assert.Equal(t, outboundReply{MsgID: "cooldown", MsgSeq: 1, Content: i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotChatCooldown)}, replies[3])
+			assert.Equal(t, outboundReply{MsgID: "group-cooldown", MsgSeq: 1, Content: i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotChatCooldown)}, replies[4])
 		})
 	}
 }
@@ -393,7 +398,7 @@ func TestQQBotPersonalRepliesAndNotificationsUseSeparateTargets(t *testing.T) {
 	t.Cleanup(bot.Close)
 	bot.now, bot.qqAPI = func() time.Time { return testTime }, server.URL
 	for _, body := range []string{
-		`{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"group","group_openid":"allowed","content":"/绑定","author":{"member_openid":"member"}}}`,
+		`{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"group","group_openid":"allowed","content":"/绑定 test@example.com","author":{"member_openid":"member"}}}`,
 		`{"op":0,"t":"C2C_MESSAGE_CREATE","d":{"id":"private","content":"/帮助","author":{"user_openid":"private-user"}}}`,
 	} {
 		ts, sig := signCallback(body, testTime)
@@ -548,15 +553,11 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 			send(body(groupMessageCreate, "allowed", "alice-member", "lottery", "抽奖"))
 			send(body(groupAtMessageCreate, "allowed", "alice-member", "lottery", "抽奖"))
 			require.Len(t, replies, 6)
-			assert.Contains(t, (<-replies).text, "钱包余额")
-			usage := <-replies
-			assert.Equal(t, "/v2/groups/allowed/messages", usage.path)
-			assert.Equal(t, "usage", usage.messageID)
-			assert.Contains(t, usage.text, "共 2 次请求")
-			assert.Contains(t, usage.text, "钱包扣费 "+logger.FormatQuota(300))
-			assert.Contains(t, usage.text, "套餐消耗 "+logger.FormatQuota(200))
+			privateHelp := i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotGroupBindingRequired)
+			assert.Equal(t, privateHelp, (<-replies).text)
+			assert.Equal(t, privateHelp, (<-replies).text)
 			for range 2 {
-				assert.Contains(t, (<-replies).text, "/绑定 <注册邮箱>")
+				assert.Equal(t, privateHelp, (<-replies).text)
 			}
 			assert.Contains(t, (<-replies).text, "签到成功")
 			assert.Contains(t, (<-replies).text, "剩余 1 次")
@@ -611,11 +612,12 @@ func TestQQBotChatProtocolsAndExternalDestination(t *testing.T) {
 	for _, tc := range []struct {
 		protocol string
 		path     string
+		limitKey string
 		response string
 	}{
-		{ChatProtocolCompletions, "/v1/chat/completions", `{"choices":[{"message":{"content":"hello"}}]}`},
-		{ChatProtocolResponses, "/v1/responses", `{"output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}]}`},
-		{ChatProtocolMessages, "/v1/messages", `{"content":[{"type":"text","text":"hello"}]}`},
+		{ChatProtocolCompletions, "/v1/chat/completions", "max_completion_tokens", `{"choices":[{"message":{"content":"hello"}}]}`},
+		{ChatProtocolResponses, "/v1/responses", "max_output_tokens", `{"output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}]}`},
+		{ChatProtocolMessages, "/v1/messages", "max_tokens", `{"content":[{"type":"text","text":"hello"}]}`},
 	} {
 		t.Run(tc.protocol, func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -626,6 +628,10 @@ func TestQQBotChatProtocolsAndExternalDestination(t *testing.T) {
 				} else {
 					assert.Equal(t, "Bearer external-test-key", req.Header.Get("Authorization"))
 					assert.Empty(t, req.Header.Get("x-api-key"))
+				}
+				var payload map[string]common.RawMessage
+				if assert.NoError(t, common.DecodeJsonBody(req.Body, &payload)) {
+					assert.Equal(t, "1024", string(payload[tc.limitKey]))
 				}
 				_, _ = io.WriteString(w, tc.response)
 			}))

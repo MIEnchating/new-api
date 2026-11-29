@@ -168,10 +168,6 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		}
 	}
 	if command, argument := accountCommand(text); command != "" {
-		if command == "bind" {
-			b.emailGroupBinding(ctx, event, argument)
-			return
-		}
 		b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
 		return
 	}
@@ -212,6 +208,15 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			return
 		}
 		allowed, err := b.claim(ctx, "chat:"+event.GroupID+":"+event.Author.OpenID, 8*time.Second)
+		if err != nil {
+			b.reply(ctx, event, botText(i18n.MsgQQBotChatUnavailable))
+			return
+		}
+		if !allowed {
+			b.reply(ctx, event, botText(i18n.MsgQQBotChatCooldown))
+			return
+		}
+		allowed, err = b.claim(ctx, "chat-group:"+event.GroupID, 8*time.Second)
 		if err != nil {
 			b.reply(ctx, event, botText(i18n.MsgQQBotChatUnavailable))
 			return

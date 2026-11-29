@@ -36,40 +36,29 @@ func TestTaskBillingCutoverAcrossDatabases(t *testing.T) {
 			require.NoError(t, db.Migrator().DropTable(&Task{}, &Option{}))
 			t.Cleanup(func() { assert.NoError(t, db.Migrator().DropTable(&Task{}, &Option{})) })
 			require.NoError(t, db.AutoMigrate(&Task{}, &Option{}))
-			// Fresh installs and repeated startup are safe.
-			require.NoError(t, ensureTaskBillingCutover(db))
-			require.NoError(t, ensureTaskBillingCutover(db))
-			require.NoError(t, db.Where("1 = 1").Delete(&Option{}).Error)
-			// Released-version rows stay byte-for-byte intact on rejected upgrade.
 			legacy := Task{TaskID: "legacy-billing", Status: TaskStatusInProgress, Quota: 12345}
 			require.NoError(t, db.Create(&legacy).Error)
-			raw := `{"billing_context":{"billing_mode":"per_second","second_price_snapshot":{"base_price":0.4,"seconds":5}}}`
+			raw := `{"billing_context":{"billing_mode":"per_second","model_price":0.4,"group_ratio":1,"other_ratios":{"seconds":5},"second_price_snapshot":{"base_price":0.4,"prices":{"720p":0.8},"resolution":"720p"}}}`
 			require.NoError(t, db.Model(&Task{}).Where("id = ?", legacy.ID).Update("private_data", raw).Error)
-			require.ErrorContains(t, ensureTaskBillingCutover(db), "draining 1 unfinished tasks")
-			var stored struct {
-				PrivateData string
-				Quota       int
-			}
-			require.NoError(t, db.Model(&Task{}).Select("private_data", "quota").Where("id = ?", legacy.ID).Scan(&stored).Error)
-			assert.JSONEq(t, raw, stored.PrivateData)
-			assert.Equal(t, legacy.Quota, stored.Quota)
-			require.NoError(t, db.Model(&Task{}).Where("id = ?", legacy.ID).Update("status", TaskStatusSuccess).Error)
-			mode := Option{Key: "billing_setting.billing_mode", Value: `{"video":"per_second"}`}
-			require.NoError(t, db.Create(&mode).Error)
-			require.ErrorContains(t, ensureTaskBillingCutover(db), "replacing retired per_second prices")
-			require.NoError(t, db.Model(&Option{}).Where(clause.Eq{Column: "key", Value: mode.Key}).Update("value", `{"video":"tiered_expr"}`).Error)
-			require.NoError(t, ensureTaskBillingCutover(db))
-			// New-version tasks must survive ordinary restarts after cutover.
-			require.NoError(t, db.Create(&Task{TaskID: "modern-task", Status: TaskStatusQueued}).Error)
+			require.NoError(t, db.Create(&[]Option{
+				{Key: "billing_setting.billing_mode", Value: `{"video":"per_second"}`},
+				{Key: "ModelPrice", Value: `{"video":0.4}`},
+				{Key: "ModelSecondPrice", Value: `{"video":{"prices":{"720p":0.8}}}`},
+			}).Error)
 			for range 2 {
 				require.NoError(t, db.AutoMigrate(&Task{}, &Option{}))
-				require.NoError(t, ensureTaskBillingCutover(db))
 			}
-			var markers int64
-			require.NoError(t, db.Model(&Option{}).Where(clause.Eq{Column: "key", Value: "migration.task_usage_cutover_v1"}).Count(&markers).Error)
-			assert.EqualValues(t, 1, markers)
-			require.NoError(t, db.Model(&Option{}).Where(clause.Eq{Column: "key", Value: mode.Key}).Update("value", "invalid JSON").Error)
-			require.ErrorContains(t, ensureTaskBillingCutover(db), "validate task pricing")
+			var mode Option
+			require.NoError(t, db.Where(clause.Eq{Column: "key", Value: "billing_setting.billing_mode"}).First(&mode).Error)
+			assert.JSONEq(t, `{"video":"per_second"}`, mode.Value)
+			var stored Task
+			require.NoError(t, db.First(&stored, legacy.ID).Error)
+			assert.Equal(t, legacy.Status, stored.Status)
+			assert.Equal(t, legacy.Quota, stored.Quota)
+			require.NotNil(t, stored.PrivateData.BillingContext)
+			require.NotNil(t, stored.PrivateData.BillingContext.SecondPriceSnapshot)
+			assert.Equal(t, "per_second", stored.PrivateData.BillingContext.BillingMode)
+			assert.Equal(t, 0.8, stored.PrivateData.BillingContext.SecondPriceSnapshot.PriceFor("720P"))
 		})
 	}
 }

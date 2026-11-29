@@ -29,6 +29,42 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestLegacyPerSecondTaskCompletionUsesFrozenPrice(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     model.TaskStatus
+		usage      map[string]any
+		wantCharge bool
+		wantQuota  int
+	}{
+		{"bill actual resolution", model.TaskStatusSuccess, map[string]any{"seconds": float64(3), "resolution": "720P"}, true, 3 * 800},
+		{"bill zero duration", model.TaskStatusSuccess, map[string]any{"seconds": float64(0)}, true, 0},
+		{"missing duration keeps pre-charge", model.TaskStatusSuccess, nil, true, -1},
+		{"failure uses refund path", model.TaskStatusFailure, nil, false, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			oldUnit := common.QuotaPerUnit
+			common.QuotaPerUnit = 1000
+			t.Cleanup(func() { common.QuotaPerUnit = oldUnit })
+			task := &model.Task{
+				Status: tc.status,
+				PrivateData: model.TaskPrivateData{BillingContext: &model.TaskBillingContext{
+					BillingMode: "per_second", ModelPrice: 0.4, GroupRatio: 1,
+					SecondPriceSnapshot: &model.TaskSecondPriceSnapshot{BasePrice: 0.4, Prices: map[string]float64{"720p": 0.8}},
+				}},
+			}
+			adjustment, handled := taskCompletionAdjustment(t.Context(), nil, task, &relaycommon.TaskInfo{UsageFacts: tc.usage})
+			assert.Equal(t, tc.wantCharge, handled)
+			if tc.wantQuota < 0 {
+				assert.Nil(t, adjustment)
+				return
+			}
+			require.NotNil(t, adjustment)
+			assert.Equal(t, tc.wantQuota, adjustment.quota)
+		})
+	}
+}
+
 func TestMain(m *testing.M) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	if err != nil {
