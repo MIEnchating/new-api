@@ -238,4 +238,6 @@ export interface CheckinStatusResponse {
 export interface CheckinResponse {
   /** Quota awarded for this check-in */
   quota_awarded: number
+  /** Lottery chances awarded for a fully checked-in calendar month */
+  lottery_chances_awarded?: number
 }

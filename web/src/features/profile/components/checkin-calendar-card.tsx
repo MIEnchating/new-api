@@ -146,9 +146,15 @@ export function CheckinCalendarCard({
       try {
         const res = await performCheckin(token)
         if (res.success && res.data) {
-          toast.success(
-            `${t('Check-in successful! Received')} ${formatQuotaWithCurrency(res.data.quota_awarded)}`
-          )
+          const successMessage = `${t('Check-in successful! Received')} ${formatQuotaWithCurrency(res.data.quota_awarded)}`
+          const lotteryChances = res.data.lottery_chances_awarded ?? 0
+          if (lotteryChances > 0) {
+            toast.success(
+              `${successMessage} · ${t('Monthly check-in reward: {{count}} lottery chances', { count: lotteryChances })}`
+            )
+          } else {
+            toast.success(successMessage)
+          }
           refetch()
           setTurnstileModalVisible(false)
         } else {
@@ -320,7 +326,9 @@ export function CheckinCalendarCard({
                 <p className='text-muted-foreground mt-1 line-clamp-2 text-xs sm:text-sm'>
                   {checkedToday && todayAward !== undefined
                     ? `${t('Today')} +${formatQuotaWithCurrency(todayAward)}`
-                    : t('Check in daily to receive random quota rewards')}
+                    : t(
+                        'Daily check-ins earn random quota rewards. A full calendar month also earns 10 lottery chances.'
+                      )}
                 </p>
               </div>
             </button>

@@ -159,6 +159,7 @@ func TestMain(m *testing.M) {
 		&LotteryDailyActivity{},
 		&LotteryChanceGrant{},
 		&LotteryDraw{},
+		&Checkin{},
 		&SubscriptionPlan{},
 		&SubscriptionOrder{},
 		&UserSubscription{},
@@ -202,6 +203,7 @@ func truncateTables(t *testing.T) {
 		DB.Exec("DELETE FROM lottery_daily_activities")
 		DB.Exec("DELETE FROM lottery_profiles")
 		DB.Exec("DELETE FROM lottery_campaigns")
+		DB.Exec("DELETE FROM checkins")
 		DB.Exec("DELETE FROM subscription_orders")
 		DB.Exec("DELETE FROM subscription_plans")
 		DB.Exec("DELETE FROM user_subscriptions")

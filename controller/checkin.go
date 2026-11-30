@@ -55,7 +55,8 @@ func DoCheckin(c *gin.Context) {
 		return
 	}
 	common.ApiSuccessT(c, "Check-in successful", gin.H{
-		"quota_awarded": checkin.QuotaAwarded,
-		"checkin_date":  checkin.CheckinDate,
+		"quota_awarded":           checkin.QuotaAwarded,
+		"checkin_date":            checkin.CheckinDate,
+		"lottery_chances_awarded": checkin.LotteryChancesAwarded,
 	})
 }

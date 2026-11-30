@@ -24,9 +24,11 @@ const (
 	LotteryDailyActiveAmount    = 20
 	defaultLotteryPityDrawLimit = 10
 
-	LotteryGrantTypeWeeklySpend = "weekly_spend"
-	LotteryGrantTypeStreak3     = "streak_3"
-	LotteryGrantTypeStreak7     = "streak_7"
+	LotteryGrantTypeWeeklySpend  = "weekly_spend"
+	LotteryGrantTypeStreak3      = "streak_3"
+	LotteryGrantTypeStreak7      = "streak_7"
+	LotteryGrantTypeCheckinMonth = "streak_checkin_month"
+	LotteryCheckinRewardChances  = 10
 
 	LotteryPrizeOne   = "quota_1"
 	LotteryPrizeFive  = "quota_5"

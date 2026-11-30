@@ -231,6 +231,9 @@ function grantSourceLabel(
   if (grant.type === 'manual') return t('Manual grant')
   if (grant.source_name) return grant.source_name
   if (grant.type === 'weekly_spend') return t('Weekly usage reward')
+  if (grant.type === 'streak_checkin_month') {
+    return t('Monthly check-in reward')
+  }
   if (grant.type.startsWith('streak_')) return t('Activity streak reward')
   if (grant.type.startsWith('recharge_')) return t('Recharge grant')
   if (grant.type.startsWith('campaign_')) return t('Event grant')
