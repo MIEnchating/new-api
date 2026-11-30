@@ -42,6 +42,7 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { taskUsageUnitLabel } from '@/features/pricing/lib/task-price-display'
 import type { BillingUsageSchema } from '@/features/pricing/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
@@ -52,6 +53,7 @@ import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
   formatAuditParamValue,
+  formatCacheRate,
   formatModelName,
   getSecondFactorMethodLabel,
   decodeBillingExprB64,
@@ -372,7 +374,8 @@ export function useCommonLogsColumns(
   isRoot: boolean,
   showBillingSource = false
 ): ColumnDef<UsageLog>[] {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const currency = useSystemConfigStore((state) => state.config.currency)
   // Keep the stateful cell mounted when translated headers or currency change.
   const detailsCell = useMemo(
@@ -865,10 +868,6 @@ export function useCommonLogsColumns(
 
           const promptTokens = log.prompt_tokens || 0
           const completionTokens = log.completion_tokens || 0
-          if (promptTokens === 0 && completionTokens === 0) {
-            return <span className='text-muted-foreground text-xs'>-</span>
-          }
-
           const cacheReadTokens = other?.cache_tokens || 0
           const cacheWrite5m = other?.cache_creation_tokens_5m || 0
           const cacheWrite1h = other?.cache_creation_tokens_1h || 0
@@ -876,6 +875,17 @@ export function useCommonLogsColumns(
           const cacheWriteTokens = hasSplitCache
             ? cacheWrite5m + cacheWrite1h
             : other?.cache_creation_tokens || 0
+          const cacheRate =
+            cacheReadTokens > 0 || cacheWriteTokens > 0
+              ? formatCacheRate(promptTokens, other, locale)
+              : null
+          if (
+            promptTokens === 0 &&
+            completionTokens === 0 &&
+            cacheRate == null
+          ) {
+            return <span className='text-muted-foreground text-xs'>-</span>
+          }
 
           return (
             <div className='flex flex-col gap-0.5'>
@@ -883,18 +893,31 @@ export function useCommonLogsColumns(
                 {promptTokens.toLocaleString()} /{' '}
                 {completionTokens.toLocaleString()}
               </span>
-              {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
+              {(cacheReadTokens > 0 ||
+                cacheWriteTokens > 0 ||
+                cacheRate != null) && (
                 <div className='flex items-center gap-1 text-[11px]'>
                   {cacheReadTokens > 0 && (
                     <span className='text-muted-foreground/60'>
-                      {t('Cache')}↓ {cacheReadTokens.toLocaleString()}
+                      {t('Cache')}↓{cacheReadTokens.toLocaleString()}
+                      {cacheRate != null && ` ${cacheRate}`}
                     </span>
                   )}
                   {cacheWriteTokens > 0 && (
                     <span className='text-muted-foreground/60'>
                       ↑ {cacheWriteTokens.toLocaleString()}
+                      {cacheReadTokens === 0 &&
+                        cacheRate != null &&
+                        ` ${t('Cache')} ${cacheRate}`}
                     </span>
                   )}
+                  {cacheReadTokens === 0 &&
+                    cacheWriteTokens === 0 &&
+                    cacheRate != null && (
+                      <span className='text-muted-foreground/60'>
+                        {t('Cache')} {cacheRate}
+                      </span>
+                    )}
                 </div>
               )}
             </div>
@@ -953,5 +976,5 @@ export function useCommonLogsColumns(
     return columns
     // Currency formatters read the store internally; invalidate cells when it changes.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, isAdmin, isRoot, showBillingSource, currency, detailsCell])
+  }, [t, locale, isAdmin, isRoot, showBillingSource, currency, detailsCell])
 }

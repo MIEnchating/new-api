@@ -187,6 +187,15 @@ test('keeps one cache write row and no cache prices for OpenAI logs without 12-h
   queryClient.clear()
 })
 
+test('shows the cache percentage beside its count when all Claude input was cached', () => {
+  const queryClient = renderDetails({
+    usage_semantic: 'anthropic',
+    cache_tokens: 2000,
+  })
+  expect(rowValue('Cache')).toBe('2,000 (100%)')
+  queryClient.clear()
+})
+
 test('shows matching GPT cache duration labels in billing details and the tier table', () => {
   const queryClient = renderDetails(
     {
@@ -297,11 +306,7 @@ describe('usage facts billing details', () => {
     expect(
       screen.getByText('Input Tokens').nextElementSibling
     ).toHaveTextContent('1,000')
-    expect(
-      screen
-        .getAllByText('Cache Read')
-        .some((label) => label.nextElementSibling?.textContent === '300')
-    ).toBe(true)
+    expect(rowValue('Cache')).toBe('300 (30%)')
   })
 
   beforeAll(() => {

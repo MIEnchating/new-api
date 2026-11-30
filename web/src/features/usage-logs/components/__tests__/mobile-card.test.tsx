@@ -22,9 +22,13 @@ import {
   useReactTable,
   type VisibilityState,
 } from '@tanstack/react-table'
-import { render, screen, within, waitFor } from '@testing-library/react'
+import { act, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { expect, it, vi } from 'vitest'
+
+import { DataTableView } from '@/components/data-table'
+import fr from '@/i18n/locales/fr.json'
 
 import { usageLogSchema, type UsageLog } from '../../data/schema'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
@@ -60,6 +64,7 @@ function Fixture(props: {
   visibility?: VisibilityState
   logs?: UsageLog[]
   loading?: boolean
+  desktop?: boolean
 }) {
   const columns = useCommonLogsColumns(props.admin ?? true, false)
   const context = useUsageLogsContext()
@@ -74,11 +79,15 @@ function Fixture(props: {
       <button type='button' onClick={() => context.setSensitiveVisible(false)}>
         Hide sensitive data
       </button>
-      <UsageLogsMobileList
-        table={table}
-        logCategory='common'
-        isLoading={props.loading}
-      />
+      {props.desktop ? (
+        <DataTableView table={table} isLoading={props.loading} />
+      ) : (
+        <UsageLogsMobileList
+          table={table}
+          logCategory='common'
+          isLoading={props.loading}
+        />
+      )}
     </>
   )
 }
@@ -224,6 +233,54 @@ it('keeps input, output and cache quantities readable without empty metric cells
   expect(screen.getByText('Output')).toBeVisible()
   expect(screen.getByText(/300/)).toBeVisible()
   expect(screen.getByText('Cache ↑ 200')).toBeVisible()
+})
+
+it.each(['desktop', 'mobile'])(
+  'keeps the cache percentage beside its count and localizes it on %s',
+  async (view) => {
+    const originalLanguage = i18next.language
+    i18next.addResourceBundle('fr', 'translation', fr.translation)
+    try {
+      renderLogs({
+        desktop: view === 'desktop',
+        logs: [
+          {
+            ...log,
+            prompt_tokens: 200,
+            other: JSON.stringify({
+              cache_tokens: 100,
+              input_tokens_total: 800,
+            }),
+          },
+        ],
+      })
+      expect(screen.getByText('Cache↓100 12.5%')).toBeVisible()
+      await act(() => i18next.changeLanguage('fr'))
+      expect(
+        screen
+          .getAllByText(
+            (_, element) =>
+              element?.textContent?.replaceAll(/\s/g, '') === 'Cache↓10012,5%'
+          )
+          .some((element) => element.tagName === 'SPAN')
+      ).toBe(true)
+    } finally {
+      await act(() => i18next.changeLanguage(originalLanguage))
+      i18next.removeResourceBundle('fr', 'translation')
+    }
+  }
+)
+
+it('hides the mobile cache percentage with the token column', () => {
+  renderLogs({ visibility: { prompt_tokens: false } })
+  expect(screen.queryByText(/Cache/)).not.toBeInTheDocument()
+})
+
+it('does not add a cache line when the request has no cache tokens', () => {
+  renderLogs({
+    logs: [{ ...log, other: JSON.stringify({ model_ratio: 1 }) }],
+  })
+  expect(screen.queryByText(/Cache/)).not.toBeInTheDocument()
 })
 
 it('shows the established empty state when no logs exist', () => {

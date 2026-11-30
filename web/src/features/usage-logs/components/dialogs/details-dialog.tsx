@@ -52,6 +52,7 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { PolicyDecisionRecord } from '@/features/system-settings/request-policies/decision-record'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import {
   formatLogQuota,
@@ -70,6 +71,7 @@ import {
   getParamOverrideActionLabel,
   parseAuditLine,
   decodeBillingExprB64,
+  formatCacheRate,
   getTieredBillingSummary,
   hasAnyCacheTokens,
   isViolationFeeLog,
@@ -467,11 +469,13 @@ function BillingBreakdown(props: {
 }
 
 function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { log, other } = props
 
   const promptTokens = log.prompt_tokens || 0
   const completionTokens = log.completion_tokens || 0
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const cacheRate = formatCacheRate(promptTokens, other, locale)
   const cacheRead = other.cache_tokens || 0
   const cacheWrite = other.cache_creation_tokens || 0
   const cacheWrite5m = other.cache_creation_tokens_5m || 0
@@ -480,7 +484,13 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
   // cache_creation_tokens counts OpenAI 30-minute and 12-hour writes together.
   const cacheWrite30m =
     cacheWrite12h > 0 ? Math.max(cacheWrite - cacheWrite12h, 0) : 0
-  const hasTokens = promptTokens > 0 || completionTokens > 0
+  let cacheValue = cacheRate ?? ''
+  if (cacheRead > 0) {
+    cacheValue = cacheRead.toLocaleString()
+    if (cacheRate != null) cacheValue += ` (${cacheRate})`
+  }
+  const hasTokens =
+    promptTokens > 0 || completionTokens > 0 || cacheRate != null
 
   if (!hasTokens) return null
 
@@ -500,10 +510,10 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
     value: completionTokens.toLocaleString(),
   })
 
-  if (cacheRead > 0) {
+  if (cacheRead > 0 || cacheRate != null) {
     rows.push({
-      label: t('Cache Read'),
-      value: cacheRead.toLocaleString(),
+      label: t('Cache'),
+      value: cacheValue,
     })
   }
 

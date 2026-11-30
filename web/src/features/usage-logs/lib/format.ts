@@ -172,6 +172,48 @@ export function parseLogOther(other: string): LogOtherData | null {
   }
 }
 
+export function formatCacheRate(
+  promptTokens: number,
+  other: LogOtherData | null,
+  locale: string | undefined
+): string | null {
+  if (!other) return null
+  const cacheRead = other.cache_tokens ?? 0
+  let totalInput = other.input_tokens_total ?? promptTokens
+
+  if (other.input_tokens_total == null) {
+    // Claude records uncached input separately. Older Claude-derived logs
+    // may only identify this format through the split cache-write fields.
+    const splitWrites =
+      (other.cache_creation_tokens_5m ?? 0) +
+      (other.cache_creation_tokens_1h ?? 0)
+    const separateCache =
+      other.usage_semantic === 'anthropic' ||
+      (other.usage_semantic == null && (other.claude || splitWrites > 0))
+    if (separateCache) {
+      const cacheWrite =
+        other.cache_write_tokens ??
+        Math.max(other.cache_creation_tokens ?? 0, splitWrites)
+      totalInput += cacheRead + cacheWrite
+    }
+  }
+
+  if (
+    !Number.isFinite(totalInput) ||
+    totalInput <= 0 ||
+    !Number.isFinite(cacheRead) ||
+    cacheRead < 0 ||
+    cacheRead > totalInput
+  ) {
+    return null
+  }
+
+  return new Intl.NumberFormat(locale, {
+    style: 'percent',
+    maximumFractionDigits: 1,
+  }).format(cacheRead / totalInput)
+}
+
 function normalizeLogDiagnosticMessage(message: unknown): string {
   if (typeof message !== 'string') return ''
   return message

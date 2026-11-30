@@ -27,6 +27,7 @@ import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import dayjs from '@/lib/dayjs'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
@@ -34,6 +35,7 @@ import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
 import {
+  formatCacheRate,
   formatModelName,
   logTokenName,
   parseLogOther,
@@ -71,7 +73,7 @@ export function CommonLogMobileCard<TData>(props: {
   log: UsageLog
   cells: Map<string, Cell<TData, unknown>>
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const context = useUsageLogsContext()
   const [selectedField, setSelectedField] = useState<FieldName | null>(null)
   const log = props.log
@@ -142,13 +144,19 @@ export function CommonLogMobileCard<TData>(props: {
       (other?.cache_creation_tokens_1h || 0) ||
     other?.cache_creation_tokens ||
     0
+  const showTokenColumn = displayable && props.cells.has('prompt_tokens')
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const cacheRate =
+    showTokenColumn && (cacheRead > 0 || cacheWrite > 0)
+      ? formatCacheRate(log.prompt_tokens, other, locale)
+      : null
   const showTokens =
-    displayable &&
-    props.cells.has('prompt_tokens') &&
+    showTokenColumn &&
     (log.prompt_tokens > 0 ||
       log.completion_tokens > 0 ||
       cacheRead > 0 ||
-      cacheWrite > 0)
+      cacheWrite > 0 ||
+      cacheRate != null)
 
   const auditStatus = other?.audit_info?.status
   const auditSuccess =
@@ -353,12 +361,21 @@ export function CommonLogMobileCard<TData>(props: {
           </span>
           {cacheRead > 0 && (
             <span>
-              {t('Cache')} ↓ {cacheRead.toLocaleString()}
+              {t('Cache')}↓{cacheRead.toLocaleString()}
+              {cacheRate != null && ` ${cacheRate}`}
             </span>
           )}
           {cacheWrite > 0 && (
             <span>
               {t('Cache')} ↑ {cacheWrite.toLocaleString()}
+              {cacheRead === 0 &&
+                cacheRate != null &&
+                ` ${t('Cache')} ${cacheRate}`}
+            </span>
+          )}
+          {cacheRead === 0 && cacheWrite === 0 && cacheRate != null && (
+            <span className='tabular-nums'>
+              {t('Cache')} {cacheRate}
             </span>
           )}
         </div>

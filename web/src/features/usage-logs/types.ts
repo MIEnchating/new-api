@@ -291,7 +291,10 @@ export interface LogOtherData {
   audio_output?: number
   text_input?: number
   text_output?: number
+  input_tokens_total?: number
+  usage_semantic?: string
   cache_tokens?: number
+  cache_write_tokens?: number
   image_cache_tokens?: number
   billing_tokens?: Record<string, number>
   cache_creation_tokens?: number

@@ -18,10 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
 
-import { describe, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
+
+import { toIntlLocale } from '@/i18n/languages'
 
 import type { LogOtherData } from '../types'
 import {
+  formatCacheRate,
   getAuditParamEntries,
   getLoginMethodLabel,
   getOptionKeyLabel,
@@ -32,6 +35,83 @@ import {
   renderAuditContent,
   uniqueLogDiagnosticMessages,
 } from './format'
+
+describe('usage log cache rate', () => {
+  const tokenCases: Array<
+    [string, number, LogOtherData | null, string | null]
+  > = [
+    [
+      'input already includes cache',
+      800,
+      { cache_tokens: 200, cache_creation_tokens: 500 },
+      '25%',
+    ],
+    [
+      'normalized input total is recorded',
+      200,
+      {
+        input_tokens_total: 800,
+        cache_tokens: 400,
+        usage_semantic: 'anthropic',
+      },
+      '50%',
+    ],
+    [
+      'Claude records separate cache reads and writes',
+      200,
+      {
+        claude: true,
+        cache_tokens: 200,
+        cache_write_tokens: 100,
+        cache_creation_tokens: 100,
+      },
+      '40%',
+    ],
+    [
+      'legacy Claude-derived log has split cache writes',
+      200,
+      {
+        cache_tokens: 200,
+        cache_creation_tokens: 100,
+        cache_creation_tokens_5m: 60,
+        cache_creation_tokens_1h: 40,
+      },
+      '40%',
+    ],
+    ['input was uncached', 200, { cache_tokens: 0 }, '0%'],
+    ['input usage is missing', 0, {}, null],
+    ['cache metadata is missing', 200, null, null],
+    ['cache reads exceed total input', 200, { cache_tokens: 300 }, null],
+  ]
+
+  test.each(tokenCases)(
+    'calculates the display value when %s',
+    (_name, input, other, expected) => {
+      expect(formatCacheRate(input, other, 'en')).toBe(expected)
+    }
+  )
+
+  test.each([
+    ['en', '12.5%'],
+    ['zhCN', '12.5%'],
+    ['zhTW', '12.5%'],
+    ['fr', '12,5\u00a0%'],
+    ['ja', '12.5%'],
+    ['ru', '12,5\u00a0%'],
+    ['vi', '12,5%'],
+    [
+      'invalid locale',
+      new Intl.NumberFormat(undefined, {
+        style: 'percent',
+        maximumFractionDigits: 1,
+      }).format(0.125),
+    ],
+  ])('formats a fractional percentage for %s', (language, expected) => {
+    expect(
+      formatCacheRate(800, { cache_tokens: 100 }, toIntlLocale(language))
+    ).toBe(expected)
+  })
+})
 
 const t = (key: string, opts: Record<string, unknown> = {}) =>
   key.replaceAll(/\{\{(\w+)\}\}/g, (match, name: string) =>
