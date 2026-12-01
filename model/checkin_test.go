@@ -194,34 +194,55 @@ func TestCheckinMonthlyLotteryGrantDatabaseMatrix(t *testing.T) {
 			*checkinSetting = operation_setting.CheckinSetting{Enabled: true, MinQuota: 1, MaxQuota: 1}
 			t.Cleanup(func() { *checkinSetting = previousSetting })
 
-			user := User{
-				Username: "checkin-" + common.GetUUID(), AffCode: common.GetUUID(),
-				Status: common.UserStatusEnabled, Quota: 100,
+			for _, quota := range []int{1, 0} {
+				t.Run(fmt.Sprintf("quota_%d", quota), func(t *testing.T) {
+					checkinSetting.MinQuota, checkinSetting.MaxQuota = quota, quota
+					user := User{
+						Username: "checkin-" + common.GetUUID(), AffCode: common.GetUUID(),
+						Status: common.UserStatusEnabled, Quota: 100,
+					}
+					require.NoError(t, DB.Create(&user).Error)
+					t.Cleanup(func() {
+						DB.Where("user_id = ?", user.Id).Delete(&Checkin{})
+						DB.Where("user_id = ?", user.Id).Delete(&LotteryChanceGrant{})
+						DB.Delete(&user)
+					})
+
+					month := time.Date(2025, time.February, 1, 0, 0, 0, 0, time.Local)
+					for day := 1; day < 28; day++ {
+						date := time.Date(month.Year(), month.Month(), day, 0, 0, 0, 0, month.Location())
+						require.NoError(t, DB.Create(&Checkin{
+							UserId: user.Id, CheckinDate: date.Format("2006-01-02"),
+							QuotaAwarded: 1, CreatedAt: date.Unix(),
+						}).Error)
+					}
+
+					checkin, err := userCheckinAt(user.Id, time.Date(2025, time.February, 28, 12, 0, 0, 0, time.Local))
+					require.NoError(t, err)
+					assert.Equal(t, quota, checkin.QuotaAwarded)
+					assert.Equal(t, LotteryCheckinRewardChances, checkin.LotteryChancesAwarded)
+					require.NoError(t, DB.First(&user, user.Id).Error)
+					assert.Equal(t, 100+quota, user.Quota)
+					_, err = userCheckinAt(user.Id, time.Date(2025, time.February, 28, 12, 0, 0, 0, time.Local))
+					require.Error(t, err, "duplicate check-in must not award again")
+
+					var grant LotteryChanceGrant
+					require.NoError(t, DB.Where("user_id = ?", user.Id).First(&grant).Error)
+					assert.Equal(t, LotteryGrantTypeCheckinMonth, grant.Type)
+					assert.Equal(t, LotteryCheckinRewardChances, grant.Chances)
+					var grants int64
+					require.NoError(t, DB.Model(&LotteryChanceGrant{}).Where("user_id = ?", user.Id).Count(&grants).Error)
+					assert.EqualValues(t, 1, grants)
+
+					require.NoError(t, DB.Delete(&user).Error)
+					_, err = userCheckinAt(user.Id, time.Date(2025, time.March, 1, 12, 0, 0, 0, time.Local))
+					require.Error(t, err, "a missing user must fail even when the reward is zero")
+					var checkins int64
+					require.NoError(t, DB.Model(&Checkin{}).
+						Where("user_id = ? AND checkin_date = ?", user.Id, "2025-03-01").Count(&checkins).Error)
+					assert.Zero(t, checkins, "a failed quota update must roll back the check-in")
+				})
 			}
-			require.NoError(t, DB.Create(&user).Error)
-			t.Cleanup(func() {
-				DB.Where("user_id = ?", user.Id).Delete(&Checkin{})
-				DB.Where("user_id = ?", user.Id).Delete(&LotteryChanceGrant{})
-				DB.Delete(&user)
-			})
-
-			month := time.Date(2025, time.February, 1, 0, 0, 0, 0, time.Local)
-			for day := 1; day < 28; day++ {
-				date := time.Date(month.Year(), month.Month(), day, 0, 0, 0, 0, month.Location())
-				require.NoError(t, DB.Create(&Checkin{
-					UserId: user.Id, CheckinDate: date.Format("2006-01-02"),
-					QuotaAwarded: 1, CreatedAt: date.Unix(),
-				}).Error)
-			}
-
-			checkin, err := userCheckinAt(user.Id, time.Date(2025, time.February, 28, 12, 0, 0, 0, time.Local))
-			require.NoError(t, err)
-			assert.Equal(t, LotteryCheckinRewardChances, checkin.LotteryChancesAwarded)
-
-			var grant LotteryChanceGrant
-			require.NoError(t, DB.Where("user_id = ?", user.Id).First(&grant).Error)
-			assert.Equal(t, LotteryGrantTypeCheckinMonth, grant.Type)
-			assert.Equal(t, LotteryCheckinRewardChances, grant.Chances)
 		})
 	}
 }

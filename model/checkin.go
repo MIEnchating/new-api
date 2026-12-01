@@ -100,7 +100,17 @@ func userCheckinAt(userId int, now time.Time) (*Checkin, error) {
 			return common.NewMessage("Check-in failed: quota update error")
 		}
 		if result.RowsAffected != 1 {
-			return common.NewMessage("Check-in failed: quota update error")
+			if quotaAwarded != 0 {
+				return common.NewMessage("Check-in failed: quota update error")
+			}
+			// MySQL reports changed rows by default, so a zero reward can
+			// match an eligible user without changing their quota.
+			var eligibleUsers int64
+			if err := tx.Model(&User{}).
+				Where("id = ? AND quota <= ?", userId, common.MaxWalletQuota).
+				Count(&eligibleUsers).Error; err != nil || eligibleUsers != 1 {
+				return common.NewMessage("Check-in failed: quota update error")
+			}
 		}
 
 		monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
