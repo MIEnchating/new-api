@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -19,8 +20,9 @@ import (
 )
 
 type epayRefundResponse struct {
-	Code *int   `json:"code"`
-	Msg  string `json:"msg"`
+	Code  *int        `json:"code"`
+	Msg   string      `json:"msg"`
+	Money json.Number `json:"money"`
 }
 
 func AdminRefundTopUp(c *gin.Context) {
@@ -29,7 +31,13 @@ func AdminRefundTopUp(c *gin.Context) {
 		common.ApiErrorMsg(c, "Invalid order")
 		return
 	}
-	topUp, err := model.StartTopUpRefund(id)
+	queryOnly := c.Query("sync") == "true"
+	var topUp *model.TopUp
+	if queryOnly {
+		topUp, err = model.GetTopUpRefund(id)
+	} else {
+		topUp, err = model.StartTopUpRefund(id)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -45,7 +53,11 @@ func AdminRefundTopUp(c *gin.Context) {
 		case model.PaymentProviderStripe:
 			err = refundStripeTopUp(c, id, topUp)
 		case model.PaymentProviderEpay:
-			retryAfterFailure, err = refundEpayTopUp(c, topUp)
+			if queryOnly {
+				err = queryEpayTopUpRefund(c, topUp)
+			} else {
+				retryAfterFailure, err = refundEpayTopUp(c, topUp)
+			}
 		default:
 			err = model.ErrTopUpRefundUnsupported
 		}
@@ -77,28 +89,118 @@ func AdminRefundTopUp(c *gin.Context) {
 }
 
 func refundEpayTopUp(c *gin.Context, topUp *model.TopUp) (bool, error) {
+	response, retry, err := requestEpayTopUp(c, topUp, "refund")
+	if err != nil {
+		return retry, err
+	}
+	defer response.Body.Close()
+	var result epayRefundResponse
+	if err := common.DecodeJson(io.LimitReader(response.Body, 1<<20), &result); err != nil {
+		logger.LogError(c.Request.Context(), common.LogText("Epay refund response invalid order_id=%d error=%q", topUp.Id, err.Error()))
+		return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+	}
+	if result.Code == nil {
+		return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+	}
+	if *result.Code != 0 && *result.Code != 1 {
+		return true, common.NewMessage("Epay refund was rejected")
+	}
+	if result.Money != "" {
+		money, err := decimal.NewFromString(result.Money.String())
+		if err != nil || !money.Equal(decimal.NewFromFloat(topUp.Money)) {
+			return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+		}
+	}
+	message := strings.ToLower(strings.Trim(strings.TrimSpace(result.Msg), "。.!！"))
+	// Legacy Epay appends the completed refund amount to its success message.
+	if amount, ok := strings.CutPrefix(message, "退款成功！退款金额￥"); ok {
+		refunded, err := decimal.NewFromString(amount)
+		if err == nil && refunded.Equal(decimal.NewFromFloat(topUp.Money)) {
+			return false, nil
+		}
+		return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+	}
+	switch message {
+	case "退款成功", "success", "ok", "refund success", "refund successful", "refund succeeded":
+		return false, nil
+	case "退款失败", "退款不成功", "refund failed":
+		return true, common.NewMessage("Epay refund was rejected")
+	default:
+		if err := queryEpayTopUpRefund(c, topUp); err == nil {
+			return false, nil
+		}
+		return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+	}
+}
+
+// Query the original order; never submit another non-idempotent refund.
+func queryEpayTopUpRefund(c *gin.Context, topUp *model.TopUp) error {
+	response, _, err := requestEpayTopUp(c, topUp, "order")
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	var result struct {
+		Code        int         `json:"code"`
+		Status      json.Number `json:"status"`
+		MerchantID  json.Number `json:"pid"`
+		TradeNo     string      `json:"out_trade_no"`
+		Money       json.Number `json:"money"`
+		RefundMoney json.Number `json:"refundmoney"`
+	}
+	if err := common.DecodeJson(io.LimitReader(response.Body, 1<<20), &result); err != nil {
+		return common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+	}
+	money, err := decimal.NewFromString(result.Money.String())
+	if err != nil || result.Code != 1 || result.Status.String() != "2" ||
+		result.TradeNo != topUp.TradeNo || result.MerchantID.String() != operation_setting.EpayId ||
+		!money.Equal(decimal.NewFromFloat(topUp.Money)) {
+		return common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+	}
+	// Rainbow omits refundmoney for full refunds and returns it for partial
+	// refunds. Require any reported refunded amount to cover the full order.
+	if result.RefundMoney != "" {
+		refunded, err := decimal.NewFromString(result.RefundMoney.String())
+		if err != nil || !refunded.Equal(money) {
+			return common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+		}
+	}
+	return nil
+}
+
+func requestEpayTopUp(c *gin.Context, topUp *model.TopUp, action string) (*http.Response, bool, error) {
 	baseURL, err := url.Parse(strings.TrimSpace(operation_setting.PayAddress))
 	if err != nil || baseURL.Host == "" || (baseURL.Scheme != "http" && baseURL.Scheme != "https") ||
 		strings.TrimSpace(operation_setting.EpayId) == "" || strings.TrimSpace(operation_setting.EpayKey) == "" {
-		return true, common.NewMessage("Epay is not configured")
+		return nil, true, common.NewMessage("Epay is not configured")
 	}
 	if baseURL.Scheme != "https" && !isLoopbackEpayHost(baseURL.Hostname()) {
-		return true, common.NewMessage("Epay refund endpoint must use HTTPS")
+		return nil, true, common.NewMessage("Epay refund endpoint must use HTTPS")
 	}
 	baseURL.Path = path.Join(baseURL.Path, "api.php")
 	query := baseURL.Query()
-	query.Set("act", "refund")
-	baseURL.RawQuery = query.Encode()
-
+	query.Set("act", action)
 	form := url.Values{
 		"pid":          {operation_setting.EpayId},
 		"key":          {operation_setting.EpayKey},
 		"out_trade_no": {topUp.TradeNo},
-		"money":        {decimal.NewFromFloat(topUp.Money).StringFixed(2)},
 	}
-	request, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, baseURL.String(), strings.NewReader(form.Encode()))
+	method := http.MethodPost
+	var body io.Reader
+	if action == "order" {
+		// Legacy Epay reads order-query credentials exclusively from GET.
+		method = http.MethodGet
+		for key, values := range form {
+			query.Set(key, values[0])
+		}
+	} else {
+		form.Set("money", decimal.NewFromFloat(topUp.Money).StringFixed(2))
+		body = strings.NewReader(form.Encode())
+	}
+	baseURL.RawQuery = query.Encode()
+	request, err := http.NewRequestWithContext(c.Request.Context(), method, baseURL.String(), body)
 	if err != nil {
-		return true, common.NewMessage("Failed to submit Epay refund")
+		return nil, true, common.NewMessage("Failed to submit Epay refund")
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	client := &http.Client{
@@ -109,37 +211,16 @@ func refundEpayTopUp(c *gin.Context, topUp *model.TopUp) (bool, error) {
 	}
 	response, err := client.Do(request)
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Epay refund request failed order_id=%d error=%q", topUp.Id, err.Error()))
-		return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+		logger.LogError(c.Request.Context(), common.LogText("Epay refund request failed order_id=%d", topUp.Id))
+		return nil, false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
 	}
-	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		response.Body.Close()
 		logger.LogWarn(c.Request.Context(), common.LogText("Epay refund rejected order_id=%d http_status=%d", topUp.Id, response.StatusCode))
-		return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
+		return nil, false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
 	}
 
-	var result epayRefundResponse
-	if err := common.DecodeJson(io.LimitReader(response.Body, 1<<20), &result); err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Epay refund response invalid order_id=%d error=%q", topUp.Id, err.Error()))
-		return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
-	}
-	if result.Code == nil {
-		return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
-	}
-	if *result.Code != 0 && *result.Code != 1 {
-		logger.LogWarn(c.Request.Context(), common.LogText("Epay refund rejected order_id=%d response_code=%d", topUp.Id, *result.Code))
-		return true, common.NewMessage("Epay refund was rejected")
-	}
-	// Compatible gateways use either 0 or 1 for success. Require an explicit
-	// completion message; an accepted application is not a completed refund.
-	switch strings.ToLower(strings.Trim(strings.TrimSpace(result.Msg), "。.!！")) {
-	case "退款成功", "success", "ok", "refund success", "refund successful", "refund succeeded":
-		return false, nil
-	case "退款失败", "退款不成功", "refund failed":
-		return true, common.NewMessage("Epay refund was rejected")
-	default:
-		return false, common.NewMessage("Epay refund result is unconfirmed; verify it in the payment provider dashboard")
-	}
+	return response, false, nil
 }
 
 func isLoopbackEpayHost(host string) bool {

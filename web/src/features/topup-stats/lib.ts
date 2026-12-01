@@ -69,6 +69,13 @@ export function getBillingTypeConfig(type: BillingRecordType, t: Translate) {
 
 type BillingTypeQuotas = Record<BillingRecordType, number>
 
+export const DEFAULT_ORDER_STATUSES = [
+  'success',
+  'refund_pending',
+  'refund_confirmed',
+  'refunded',
+] as const
+
 const SELECTABLE_ORDER_TYPES: BillingRecordType[] = [
   'online_topup',
   'redemption',

@@ -21,6 +21,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'vitest'
 
 import {
+  DEFAULT_ORDER_STATUSES,
   getLotteryNetQuota,
   getOrderManagementTotalQuota,
   getOrderManagementTypes,
@@ -44,6 +45,14 @@ describe('order management quota summaries', () => {
 })
 
 describe('order management type filters', () => {
+  test('includes completed and unresolved refunds in the default order view', () => {
+    assert.deepEqual(DEFAULT_ORDER_STATUSES, [
+      'success',
+      'refund_pending',
+      'refund_confirmed',
+      'refunded',
+    ])
+  })
   test('keeps lottery records opt-in through the type filter', () => {
     assert.deepEqual(getOrderManagementTypes(['online_topup', 'redemption']), [
       'online_topup',

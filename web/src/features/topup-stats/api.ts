@@ -56,7 +56,12 @@ export async function updateTopUpInvoices(
   return response.data
 }
 
-export async function refundTopUp(id: number): Promise<TopUpInvoiceResponse> {
-  const response = await api.post(`/api/user/topup/${id}/refund`)
+export async function refundTopUp(
+  id: number,
+  sync = false
+): Promise<TopUpInvoiceResponse> {
+  const response = await api.post(`/api/user/topup/${id}/refund`, undefined, {
+    params: sync ? { sync: true } : undefined,
+  })
   return response.data
 }

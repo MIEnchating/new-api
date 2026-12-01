@@ -252,7 +252,7 @@ export function useTopUpStatsColumns({
                   disabled={updatingKey === item.id}
                 >
                   <Wallet data-icon='inline-start' />
-                  {t('Refund')}
+                  {item.status === 'success' ? t('Refund') : t('Sync status')}
                 </Button>
               )}
             </div>

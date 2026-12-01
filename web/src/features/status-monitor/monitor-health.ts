@@ -28,7 +28,7 @@ export function formatMonitorLatency(value: number | null | undefined) {
 
 export function monitorScoreColor(score: number | null | undefined) {
   if (score == null || !Number.isFinite(score)) {
-    return 'color-mix(in srgb, var(--muted-foreground) 25%, transparent)'
+    return 'color-mix(in srgb, var(--success) 25%, transparent)'
   }
   if (score >= 80) return 'var(--success)'
   if (score >= 50) {

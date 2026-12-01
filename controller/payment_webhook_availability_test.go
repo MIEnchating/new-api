@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -17,11 +18,9 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stripe/stripe-go/v81"
-	"gorm.io/gorm"
 )
 
 type refundTestTransport func(*http.Request) (*http.Response, error)
@@ -95,6 +94,52 @@ func TestStripeRefundRequiresCompletedProviderRefund(t *testing.T) {
 				assert.Zero(t, lookups)
 			} else {
 				assert.Equal(t, 1, lookups)
+			}
+		})
+	}
+}
+
+func TestStripeRefundSyncOnlyAcceptsFullCompletedRefunds(t *testing.T) {
+	previousBackend, previousKey, previousSecret := stripe.GetBackend(stripe.APIBackend), stripe.Key, setting.StripeApiSecret
+	t.Cleanup(func() {
+		stripe.SetBackend(stripe.APIBackend, previousBackend)
+		stripe.Key, setting.StripeApiSecret = previousKey, previousSecret
+	})
+	setting.StripeApiSecret = "sk_test_refund"
+	for _, tc := range []struct {
+		name, refunds string
+		completed     bool
+	}{
+		{name: "completed", refunds: `[{"id":"re_1","amount":200,"status":"succeeded"}]`, completed: true},
+		{name: "partial", refunds: `[{"id":"re_1","amount":100,"status":"succeeded"}]`},
+		{name: "pending", refunds: `[{"id":"re_1","amount":200,"status":"pending"}]`},
+		{name: "absent", refunds: `[]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			transport := refundTestTransport(func(request *http.Request) (*http.Response, error) {
+				assert.Equal(t, http.MethodGet, request.Method, "synchronization must not create a refund")
+				body := ""
+				switch request.URL.Path {
+				case "/v1/checkout/sessions":
+					body = `{"object":"list","data":[{"id":"cs_refund","client_reference_id":"refund-order","payment_status":"paid","amount_total":200,"payment_intent":"pi_refund"}],"has_more":false}`
+				case "/v1/refunds":
+					assert.Equal(t, "pi_refund", request.URL.Query().Get("payment_intent"))
+					body = `{"object":"list","data":` + tc.refunds + `,"has_more":false}`
+				default:
+					t.Errorf("unexpected Stripe request: %s", request.URL.Path)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: request}, nil
+			})
+			stripe.SetBackend(stripe.APIBackend, stripe.GetBackendWithConfig(stripe.APIBackend, &stripe.BackendConfig{
+				HTTPClient: &http.Client{Transport: transport}, MaxNetworkRetries: stripe.Int64(0),
+			}))
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/refund?sync=true", nil)
+			err := refundStripeTopUp(ctx, 42, &model.TopUp{Id: 42, TradeNo: "refund-order", Money: 2, CreateTime: 1000})
+			if tc.completed {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
 			}
 		})
 	}
@@ -386,6 +431,9 @@ func TestRefundEpayTopUpUsesConfiguredRefundEndpoint(t *testing.T) {
 	}{
 		{name: "legacy success response", body: `{"code":0,"msg":"退款成功"}`, want: true},
 		{name: "compatible success response", body: `{"code":1,"msg":"退款成功"}`, want: true},
+		{name: "legacy success with refunded amount", body: `{"code":0,"msg":"退款成功！退款金额￥12.34","money":"12.34"}`, want: true},
+		{name: "legacy partial refund", body: `{"code":0,"msg":"退款成功！退款金额￥1.00","money":"1.00"}`},
+		{name: "success with mismatched amount", body: `{"code":0,"msg":"退款成功","money":"1.00"}`},
 		{name: "rejected response", body: `{"code":1,"msg":"退款失败"}`, retry: true},
 		{name: "negative success wording", body: `{"code":0,"msg":"退款不成功"}`, retry: true},
 		{name: "rejected code", body: `{"code":-1,"msg":"余额不足"}`, retry: true},
@@ -398,9 +446,14 @@ func TestRefundEpayTopUpUsesConfiguredRefundEndpoint(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				assert.Equal(t, http.MethodPost, r.Method)
 				assert.Equal(t, "/gateway/api.php", r.URL.Path)
+				if r.URL.Query().Get("act") == "order" {
+					assert.Equal(t, http.MethodGet, r.Method)
+					_, _ = io.WriteString(w, `{"code":1,"status":1}`)
+					return
+				}
 				assert.Equal(t, "refund", r.URL.Query().Get("act"))
+				assert.Equal(t, http.MethodPost, r.Method)
 				assert.Empty(t, r.URL.Query().Get("key"))
 				if !assert.NoError(t, r.ParseForm()) {
 					return
@@ -445,66 +498,153 @@ func TestRefundEpayTopUpUsesConfiguredRefundEndpoint(t *testing.T) {
 }
 
 func TestAdminEpayRefundDoesNotRepeatRemotePayment(t *testing.T) {
-	previousDB, previousType := model.DB, common.MainDatabaseType()
-	previousRedis := common.RedisEnabled
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			previousDB, previousType := model.DB, common.MainDatabaseType()
+			previousRedis := common.RedisEnabled
+			previousAddress, previousID, previousKey := operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey
+			dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+			if dialect != "sqlite" && dsn == "" {
+				t.Skip("database DSN is not configured")
+			}
+			db, _ := newAuditTestDatabase(t, dialect, dsn)
+			versionQuery := "SELECT version()"
+			if dialect == "sqlite" {
+				versionQuery = "SELECT sqlite_version()"
+			}
+			var version string
+			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+			t.Logf("database version: %s", version)
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			model.DB = db
+			databaseType := common.DatabaseTypeSQLite
+			if dialect == "mysql" {
+				databaseType = common.DatabaseTypeMySQL
+			} else if dialect == "postgres" {
+				databaseType = common.DatabaseTypePostgreSQL
+			}
+			common.SetMainDatabaseType(databaseType)
+			common.RedisEnabled = false
+			operation_setting.EpayId, operation_setting.EpayKey = "1001", "test-key"
+			t.Cleanup(func() {
+				model.DB = previousDB
+				common.SetMainDatabaseType(previousType)
+				common.RedisEnabled = previousRedis
+				operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey = previousAddress, previousID, previousKey
+				assert.NoError(t, sqlDB.Close())
+			})
+			require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.BillingTransaction{}))
+			for index, tc := range []struct {
+				name   string
+				body   string
+				status string
+				quota  int
+				sync   bool
+			}{
+				{name: "sync completed refund", body: `{"code":1,"status":2,"pid":"1001","out_trade_no":"sync completed refund","money":"2.00"}`, status: model.TopUpStatusRefunded, quota: 1000, sync: true},
+				{name: "sync unconfirmed refund", body: `{"code":1,"status":1,"pid":"1001","out_trade_no":"sync unconfirmed refund","money":"2.00"}`, status: model.TopUpStatusRefundPending, quota: int(20*common.QuotaPerUnit) + 1000, sync: true},
+				{name: "accepted refund confirmed by query", body: `{"code":0,"msg":"退款申请成功"}`, status: model.TopUpStatusRefunded, quota: 1000},
+				{name: "completed refund", body: `{"code":0,"msg":"退款成功"}`, status: model.TopUpStatusRefunded, quota: 1000},
+				{name: "ambiguous response", body: `{"code":0,"msg":"退款申请成功"}`, status: model.TopUpStatusRefundPending, quota: int(20*common.QuotaPerUnit) + 1000},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					user := &model.User{Username: fmt.Sprintf("refund-%d", index), Quota: int(20*common.QuotaPerUnit) + 1000, AffCode: fmt.Sprintf("rf%02d", index)}
+					require.NoError(t, db.Create(user).Error)
+					topUp := &model.TopUp{UserId: user.Id, Amount: 20, Money: 2, TradeNo: tc.name, PaymentProvider: model.PaymentProviderEpay, PaymentMethod: "alipay", Status: common.TopUpStatusSuccess}
+					if tc.sync {
+						topUp.Status = model.TopUpStatusRefundPending
+					}
+					require.NoError(t, db.Create(topUp).Error)
+					var calls atomic.Int32
+					server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Query().Get("act") == "refund" {
+							calls.Add(1)
+							assert.False(t, tc.sync, "status synchronization must never submit a refund")
+						}
+						if r.URL.Query().Get("act") == "order" && tc.name == "accepted refund confirmed by query" {
+							_, _ = io.WriteString(w, `{"code":1,"status":2,"pid":1001,"out_trade_no":"accepted refund confirmed by query","money":"2.00"}`)
+							return
+						}
+						_, _ = io.WriteString(w, tc.body)
+					}))
+					defer server.Close()
+					operation_setting.PayAddress = server.URL
+					for range 2 {
+						recorder := httptest.NewRecorder()
+						ctx, _ := gin.CreateTestContext(recorder)
+						requestURL := "/refund"
+						if tc.sync {
+							requestURL += "?sync=true"
+						}
+						ctx.Request = httptest.NewRequest(http.MethodPost, requestURL, nil)
+						ctx.Params = gin.Params{{Key: "id", Value: fmt.Sprint(topUp.Id)}}
+						ctx.Set("id", 99)
+						AdminRefundTopUp(ctx)
+						assert.Equal(t, http.StatusOK, recorder.Code)
+						var result struct {
+							Success bool `json:"success"`
+						}
+						require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+						assert.Equal(t, tc.status == model.TopUpStatusRefunded, result.Success)
+					}
+					if tc.sync {
+						assert.Zero(t, calls.Load())
+					} else {
+						assert.EqualValues(t, 1, calls.Load())
+					}
+					require.NoError(t, db.First(topUp, topUp.Id).Error)
+					assert.Equal(t, tc.status, topUp.Status)
+					require.NoError(t, db.First(user, user.Id).Error)
+					assert.Equal(t, tc.quota, user.Quota)
+				})
+			}
+		})
+	}
+}
+
+func TestQueryEpayRefundRequiresMatchingCompletedOrder(t *testing.T) {
 	previousAddress, previousID, previousKey := operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
-	model.DB = db
-	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
-	common.RedisEnabled = false
-	operation_setting.EpayId, operation_setting.EpayKey = "test-id", "test-key"
 	t.Cleanup(func() {
-		model.DB = previousDB
-		common.SetMainDatabaseType(previousType)
-		common.RedisEnabled = previousRedis
 		operation_setting.PayAddress, operation_setting.EpayId, operation_setting.EpayKey = previousAddress, previousID, previousKey
-		assert.NoError(t, sqlDB.Close())
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.TopUp{}, &model.BillingTransaction{}))
+	operation_setting.EpayId, operation_setting.EpayKey = "1001", "query-test-key"
 	for _, tc := range []struct {
-		name   string
-		body   string
-		status string
-		quota  int
+		name string
+		body string
+		ok   bool
 	}{
-		{name: "completed refund", body: `{"code":0,"msg":"退款成功"}`, status: model.TopUpStatusRefunded, quota: 1000},
-		{name: "ambiguous response", body: `{"code":0,"msg":"退款申请成功"}`, status: model.TopUpStatusRefundPending, quota: int(20*common.QuotaPerUnit) + 1000},
+		{name: "confirmed", body: `{"code":1,"status":2,"pid":1001,"out_trade_no":"order-1","money":"2.00","refundmoney":"2.00"}`, ok: true},
+		{name: "numeric strings", body: `{"code":1,"status":"2","pid":"1001","out_trade_no":"order-1","money":2,"refundmoney":2}`, ok: true},
+		{name: "still paid", body: `{"code":1,"status":1,"pid":1001,"out_trade_no":"order-1","money":"2.00"}`},
+		{name: "wrong order", body: `{"code":1,"status":2,"pid":1001,"out_trade_no":"other","money":"2.00"}`},
+		{name: "wrong merchant", body: `{"code":1,"status":2,"pid":1002,"out_trade_no":"order-1","money":"2.00"}`},
+		{name: "wrong amount", body: `{"code":1,"status":2,"pid":1001,"out_trade_no":"order-1","money":"1.00"}`},
+		{name: "partial refund", body: `{"code":1,"status":2,"pid":1001,"out_trade_no":"order-1","money":"2.00","refundmoney":"1.00"}`},
+		{name: "Rainbow full refund omits partial refund amount", body: `{"code":1,"status":2,"pid":1001,"out_trade_no":"order-1","money":"2.00"}`, ok: true},
+		{name: "missing confirmation", body: `{"code":1,"msg":"success"}`},
+		{name: "failed query", body: `{"code":-1,"status":2,"pid":1001,"out_trade_no":"order-1","money":"2.00"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			user := &model.User{Username: tc.name, Quota: int(20*common.QuotaPerUnit) + 1000, AffCode: tc.name}
-			require.NoError(t, db.Create(user).Error)
-			topUp := &model.TopUp{UserId: user.Id, Amount: 20, Money: 2, TradeNo: tc.name, PaymentProvider: model.PaymentProviderEpay, PaymentMethod: "alipay", Status: common.TopUpStatusSuccess}
-			require.NoError(t, db.Create(topUp).Error)
-			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				calls.Add(1)
+				assert.Equal(t, http.MethodGet, r.Method)
+				assert.Equal(t, "order", r.URL.Query().Get("act"))
+				assert.Equal(t, "1001", r.URL.Query().Get("pid"))
+				assert.Equal(t, "query-test-key", r.URL.Query().Get("key"))
+				assert.Equal(t, "order-1", r.URL.Query().Get("out_trade_no"))
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer server.Close()
 			operation_setting.PayAddress = server.URL
-			for range 2 {
-				recorder := httptest.NewRecorder()
-				ctx, _ := gin.CreateTestContext(recorder)
-				ctx.Request = httptest.NewRequest(http.MethodPost, "/refund", nil)
-				ctx.Params = gin.Params{{Key: "id", Value: fmt.Sprint(topUp.Id)}}
-				ctx.Set("id", 99)
-				AdminRefundTopUp(ctx)
-				assert.Equal(t, http.StatusOK, recorder.Code)
-				var result struct {
-					Success bool `json:"success"`
-				}
-				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
-				assert.Equal(t, tc.status == model.TopUpStatusRefunded, result.Success)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/refund?sync=true", nil)
+			err := queryEpayTopUpRefund(ctx, &model.TopUp{Id: 1, TradeNo: "order-1", Money: 2})
+			if tc.ok {
+				require.NoError(t, err)
+			} else {
+				require.Error(t, err)
 			}
-			assert.EqualValues(t, 1, calls.Load())
-			require.NoError(t, db.First(topUp, topUp.Id).Error)
-			assert.Equal(t, tc.status, topUp.Status)
-			require.NoError(t, db.First(user, user.Id).Error)
-			assert.Equal(t, tc.quota, user.Quota)
 		})
 	}
 }

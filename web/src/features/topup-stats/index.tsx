@@ -47,6 +47,7 @@ import {
   TopUpStatsSummaryRail,
 } from './components/topup-stats-summary-rail'
 import {
+  DEFAULT_ORDER_STATUSES,
   getLotteryNetQuota,
   getOrderManagementTotalQuota,
   getOrderManagementTypes,
@@ -97,7 +98,6 @@ function areAppliedFiltersEqual(left: AppliedFilters, right: AppliedFilters) {
 }
 
 const DEFAULT_VISIBLE_ORDER_TYPES = ['online_topup', 'redemption'] as const
-const DEFAULT_ORDER_STATUSES = ['success'] as const
 function getDefaultColumnFilters(): ColumnFiltersState {
   return [
     { id: 'type', value: [...DEFAULT_VISIBLE_ORDER_TYPES] },
@@ -159,7 +159,10 @@ export function TopUpStats() {
       if (!item.topup_id || !item.refund_supported) {
         throw new Error(t('This order cannot be refunded'))
       }
-      const response = await refundTopUp(item.topup_id)
+      const response = await refundTopUp(
+        item.topup_id,
+        item.status === 'refund_pending' || item.status === 'refund_confirmed'
+      )
       if (!response.success) {
         throw createServerError(response, t('Failed to refund order'))
       }
@@ -496,7 +499,9 @@ export function TopUpStats() {
                         { label: t('Success'), value: 'success' },
                         { label: t('Refund pending'), value: 'refund_pending' },
                         {
-                          label: t('Refund pending'),
+                          label: t(
+                            'Refund confirmed, quota adjustment pending'
+                          ),
                           value: 'refund_confirmed',
                         },
                         { label: t('Refunded'), value: 'refunded' },
@@ -565,12 +570,22 @@ export function TopUpStats() {
         onOpenChange={(open) => {
           if (!open && !refundMutation.isPending) setRefundTarget(null)
         }}
-        title={t('Refund order')}
-        desc={t(
-          'Refund the full payment for {{tradeNo}} and remove the credited quota from the user account? This action cannot be undone.',
-          { tradeNo: refundTarget?.reference ?? '' }
+        title={t(
+          refundTarget?.status === 'success' ? 'Refund order' : 'Sync status'
         )}
-        confirmText={t('Confirm refund')}
+        desc={
+          refundTarget?.status !== 'success'
+            ? t(
+                'Query the payment provider and complete local refund settlement only after the refund is confirmed. No new refund will be submitted.'
+              )
+            : t(
+                'Refund the full payment for {{tradeNo}} and remove the credited quota from the user account? This action cannot be undone.',
+                { tradeNo: refundTarget?.reference ?? '' }
+              )
+        }
+        confirmText={t(
+          refundTarget?.status === 'success' ? 'Confirm refund' : 'Sync status'
+        )}
         destructive
         isLoading={refundMutation.isPending}
         handleConfirm={() => {

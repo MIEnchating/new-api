@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import assert from 'node:assert/strict'
 
 import { Window } from 'happy-dom'
-import { afterAll, test } from 'vitest'
+import { afterAll, expect, test } from 'vitest'
 
 import type { TopUpStatsItem } from '../../types'
 
@@ -137,6 +137,44 @@ test('shows and invokes refund actions for refundable Stripe and Epay orders', a
 
   await act(async () => root.unmount())
   container.remove()
+})
+
+test('offers status synchronization for an unresolved Epay refund and no refund action after completion', async () => {
+  const { render, within, cleanup } = await import('@testing-library/react')
+  const pendingOrder: TopUpStatsItem = {
+    ...epayRefundOrder,
+    status: 'refund_pending',
+  }
+  const synced: TopUpStatsItem[] = []
+  const view = render(
+    <I18nextProvider i18n={i18n}>
+      <TopUpStatsMobileList
+        rows={[
+          pendingOrder,
+          {
+            ...epayRefundOrder,
+            id: 'topup:3',
+            status: 'refunded',
+            refund_supported: false,
+          },
+        ]}
+        isLoading={false}
+        isFetching={false}
+        emptyTitle='Empty'
+        emptyDescription='No rows'
+        onViewDetails={() => {}}
+        onRefund={(item) => synced.push(item)}
+      />
+    </I18nextProvider>
+  )
+  const list = within(view.container)
+  expect(list.queryByRole('button', { name: 'Refund' })).toBeNull()
+  await act(async () =>
+    list.getByRole('button', { name: 'Sync status' }).click()
+  )
+  expect(synced).toEqual([pendingOrder])
+  expect(list.getByText('Refunded')).toBeTruthy()
+  cleanup()
 })
 
 afterAll(() => domWindow.close())

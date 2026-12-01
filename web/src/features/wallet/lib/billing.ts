@@ -56,7 +56,7 @@ const STATUS_CONFIG: Record<TopupStatus, StatusConfig> = {
   },
   refund_confirmed: {
     variant: 'warning',
-    label: 'Refund pending',
+    label: 'Refund confirmed, quota adjustment pending',
   },
   refunded: {
     variant: 'danger',

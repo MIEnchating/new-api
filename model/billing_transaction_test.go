@@ -139,7 +139,10 @@ func TestCompleteTopUpRefundReversesQuotaOnce(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Len(t, items, 1)
-		assert.Equal(t, provider == PaymentProviderStripe, items[0].RefundSupported)
+		assert.True(t, items[0].RefundSupported, "unresolved refunds must offer status synchronization")
+		pending, err := GetTopUpRefund(topUp.Id)
+		require.NoError(t, err)
+		assert.Equal(t, TopUpStatusRefundPending, pending.Status)
 		_, retryErr := StartTopUpRefund(topUp.Id)
 		if provider == PaymentProviderEpay {
 			require.Error(t, retryErr, "unresolved Epay requests must not be sent again")
@@ -160,6 +163,15 @@ func TestCompleteTopUpRefundReversesQuotaOnce(t *testing.T) {
 		var updated TopUp
 		require.NoError(t, DB.First(&updated, topUp.Id).Error)
 		assert.Equal(t, TopUpStatusRefunded, updated.Status)
+		items, total, err := GetBillingHistory(BillingHistoryFilter{
+			UserId: userId, Types: []string{BillingTypeOnlineTopup},
+			Statuses: []string{common.TopUpStatusSuccess, TopUpStatusRefundPending, TopUpStatusRefundConfirmed, TopUpStatusRefunded},
+		})
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, total)
+		require.Len(t, items, 1)
+		assert.Equal(t, TopUpStatusRefunded, items[0].Status)
+		assert.False(t, items[0].RefundSupported)
 		var refunds int64
 		require.NoError(t, DB.Model(&BillingTransaction{}).Where("event_key = ?", fmt.Sprintf("topup-refund:%d", topUp.Id)).Count(&refunds).Error)
 		assert.EqualValues(t, 1, refunds)

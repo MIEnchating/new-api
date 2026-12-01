@@ -398,6 +398,23 @@ func StartTopUpRefund(id int) (*TopUp, error) {
 	return topUp, err
 }
 
+func GetTopUpRefund(id int) (*TopUp, error) {
+	if id <= 0 {
+		return nil, ErrTopUpNotFound
+	}
+	var topUp TopUp
+	if err := DB.First(&topUp, id).Error; err != nil {
+		return nil, err
+	}
+	if topUp.PaymentProvider != PaymentProviderEpay && topUp.PaymentProvider != PaymentProviderStripe {
+		return nil, ErrTopUpRefundUnsupported
+	}
+	if topUp.Status != TopUpStatusRefundPending && topUp.Status != TopUpStatusRefundConfirmed && topUp.Status != TopUpStatusRefunded {
+		return nil, ErrTopUpRefundStatus
+	}
+	return &topUp, nil
+}
+
 func ConfirmTopUpRefund(id int) error {
 	if id <= 0 {
 		return ErrTopUpNotFound

@@ -20,7 +20,7 @@ import assert from 'node:assert/strict'
 
 import { describe, test } from 'vitest'
 
-import { isLatestBillingRequest } from './billing.ts'
+import { getStatusConfig, isLatestBillingRequest } from './billing.ts'
 
 describe('billing request ordering', () => {
   test('accepts only the latest request sequence', () => {
@@ -28,4 +28,13 @@ describe('billing request ordering', () => {
     assert.equal(isLatestBillingRequest(1, 2), false)
     assert.equal(isLatestBillingRequest(3, 2), false)
   })
+})
+
+test('distinguishes confirmed refunds awaiting local settlement from unconfirmed refunds', () => {
+  assert.equal(
+    getStatusConfig('refund_confirmed').label,
+    'Refund confirmed, quota adjustment pending'
+  )
+  assert.equal(getStatusConfig('refund_pending').label, 'Refund pending')
+  assert.equal(getStatusConfig('refunded').label, 'Refunded')
 })

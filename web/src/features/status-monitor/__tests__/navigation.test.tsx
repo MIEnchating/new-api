@@ -1099,7 +1099,7 @@ describe('user channel monitor', () => {
     expect(within(emptyPulses).getAllByRole('img')).toHaveLength(3)
     expect(
       within(emptyPulses).getAllByRole('img')[0].style.backgroundColor
-    ).toContain('var(--muted-foreground)')
+    ).toBe('color-mix(in srgb, var(--success) 25%, transparent)')
     await user.click(screen.getByRole('button', { name: 'Zoom in' }))
     expect(within(pulses).getAllByRole('img')).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: 'Reset zoom' }))

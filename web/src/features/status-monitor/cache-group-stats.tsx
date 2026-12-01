@@ -541,7 +541,7 @@ export function CacheGroupStats(props: {
                 {t('Unhealthy (<50)')}
               </span>
               <span className='flex items-center gap-1.5'>
-                <i className='bg-muted-foreground/25 size-2 rounded-full' />
+                <i className='bg-success/25 size-2 rounded-full' />
                 {t('No data or insufficient samples')}
               </span>
             </div>

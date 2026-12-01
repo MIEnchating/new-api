@@ -244,7 +244,7 @@ export function TopUpStatsMobileList({
                     disabled={updatingKey === row.id}
                   >
                     <Wallet data-icon='inline-start' />
-                    {t('Refund')}
+                    {row.status === 'success' ? t('Refund') : t('Sync status')}
                   </Button>
                 )}
               </div>

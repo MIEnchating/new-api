@@ -204,6 +204,22 @@ func refundStripeTopUp(c *gin.Context, id int, topUp *model.TopUp) error {
 	if paymentIntentID == "" {
 		return common.NewMessage("Paid Stripe checkout session not found")
 	}
+	if c.Query("sync") == "true" {
+		params := &stripe.RefundListParams{PaymentIntent: stripe.String(paymentIntentID)}
+		params.Context = c.Request.Context()
+		iterator := refund.List(params)
+		refundedAmount := decimal.Zero
+		for iterator.Next() {
+			item := iterator.Refund()
+			if item.Status == stripe.RefundStatusSucceeded && item.Amount > 0 {
+				refundedAmount = refundedAmount.Add(decimal.NewFromInt(item.Amount))
+			}
+		}
+		if iterator.Err() != nil || !refundedAmount.Equal(decimal.NewFromFloat(topUp.Money).Mul(decimal.NewFromInt(100))) {
+			return common.NewMessage("Stripe refund failed")
+		}
+		return nil
+	}
 
 	refundParams := &stripe.RefundParams{
 		PaymentIntent: stripe.String(paymentIntentID),

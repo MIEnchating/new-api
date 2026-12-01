@@ -427,8 +427,7 @@ func queryOnlineTopups(filter BillingHistoryFilter, limit int) ([]BillingHistory
 			InvoiceReturnedBy: topup.InvoiceReturnedBy,
 			InvoiceEligible:   topup.Status == common.TopUpStatusSuccess,
 			RefundSupported: (topup.PaymentProvider == PaymentProviderStripe || topup.PaymentProvider == PaymentProviderEpay) &&
-				(topup.Status == common.TopUpStatusSuccess || topup.Status == TopUpStatusRefundConfirmed ||
-					(topup.PaymentProvider == PaymentProviderStripe && topup.Status == TopUpStatusRefundPending)),
+				(topup.Status == common.TopUpStatusSuccess || topup.Status == TopUpStatusRefundConfirmed || topup.Status == TopUpStatusRefundPending),
 		})
 	}
 	return items, total, quotaTotal, nil
