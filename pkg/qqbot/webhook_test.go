@@ -158,9 +158,26 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 	for _, mode := range []string{"memory", "shared Redis"} {
 		t.Run(mode, func(t *testing.T) {
 			type outboundReply struct {
-				MsgID   string `json:"msg_id"`
-				MsgSeq  int    `json:"msg_seq"`
-				Content string `json:"content"`
+				MsgID    string `json:"msg_id"`
+				MsgSeq   int    `json:"msg_seq"`
+				Content  string `json:"content"`
+				MsgType  int    `json:"msg_type"`
+				Markdown *struct {
+					Content string `json:"content"`
+				} `json:"markdown"`
+				Keyboard *struct {
+					Content struct {
+						Rows []struct {
+							Buttons []struct {
+								Action struct {
+									Type  int
+									Data  string
+									Enter *bool
+								}
+							}
+						}
+					}
+				} `json:"keyboard"`
 			}
 			var mu sync.Mutex
 			var replies []outboundReply
@@ -181,6 +198,10 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 					assert.Equal(t, "QQBot qq-token", r.Header.Get("Authorization"))
 					var reply outboundReply
 					assert.NoError(t, common.DecodeJsonBody(r.Body, &reply))
+					if reply.MsgID == "fallback" && reply.MsgType == 2 {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
 					replies = append(replies, reply)
 					_, _ = io.WriteString(w, `{"id":"qq-reply"}`)
 				case "/v1/chat/completions":
@@ -226,7 +247,7 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 				payload string
 			}{
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"help","group_openid":"allowed","author":{"member_openid":"member"},"content":" /帮助 "}}`},
-				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"site","group_openid":"allowed","author":{"member_openid":"member"},"content":"/官网"}}`},
+				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"site","group_openid":"allowed","author":{"member_openid":"member"},"content":"/官网"}}`},
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"chat","group_openid":"allowed","author":{"member_openid":"member"},"content":"<@!bot> hello"}}`},
 				{duplicateBot, `{"id":"retried-event","op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"chat","group_openid":"allowed","author":{"member_openid":"member"},"content":"<@!bot> hello"}}`},
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"cooldown","group_openid":"allowed","author":{"member_openid":"member"},"content":"another question"}}`},
@@ -234,6 +255,9 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"other","group_openid":"blocked","author":{"member_openid":"member"},"content":"no reply"}}`},
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"bot","group_openid":"allowed","author":{"member_openid":"member","bot":true},"content":"no reply"}}`},
 				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"regular","group_openid":"allowed","content":"no reply"}}`},
+				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"unknown","group_openid":"allowed","author":{"member_openid":"member"},"content":"/other-bot-command"}}`},
+				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"blocked-slash","group_openid":"blocked","author":{"member_openid":"member"},"content":"/状态"}}`},
+				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"fallback","group_openid":"allowed","author":{"member_openid":"member"},"content":"/"}}`},
 			}
 			for _, event := range events {
 				timestamp, signature := signCallback(event.payload, testTime)
@@ -244,18 +268,47 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			require.Len(t, replies, 5)
+			require.Len(t, replies, 6)
 			assert.Equal(t, []string{"hello"}, prompts)
 			expectedTokenRequests := 1
 			if duplicateBot != bot {
 				expectedTokenRequests++
 			}
 			assert.Equal(t, expectedTokenRequests, tokenRequests)
+			help := replies[0]
+			assert.Equal(t, "help", help.MsgID)
+			assert.Equal(t, 1, help.MsgSeq)
+			assert.Equal(t, 2, help.MsgType)
+			assert.Empty(t, help.Content)
+			require.NotNil(t, help.Markdown)
+			assert.Contains(t, help.Markdown.Content, "**常用指令**\n\n- **`/帮助`** · 查看指令菜单")
+			require.NotNil(t, help.Keyboard)
+			var commands []string
+			for _, row := range help.Keyboard.Content.Rows {
+				for _, button := range row.Buttons {
+					commands = append(commands, button.Action.Data)
+					assert.Equal(t, 2, button.Action.Type)
+					require.NotNil(t, button.Action.Enter)
+					assert.False(t, *button.Action.Enter)
+				}
+			}
+			assert.Equal(t, []string{"/状态", "/官网", "/签到", "/抽奖"}, commands)
 			assert.Equal(t, outboundReply{
-				MsgID: "help", MsgSeq: 1, Content: i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotHelp) + "\n" +
-					i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotHelpSite) + "\n" + i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotHelpChat) + "\n" +
-					i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotGroupAccountHelp),
-			}, replies[0])
+				MsgID: "fallback", MsgSeq: 1, Content: `机器人指令
+在群里 @ 我后发送指令。
+
+常用指令
+/帮助 · 查看指令菜单
+/状态 · 查看在线状态
+/官网 · 获取站点地址
+
+活动与绑定
+/签到 · 每日签到
+/抽奖 · 参与抽奖
+/绑定 · 私聊获取绑定码
+
+AI 对话 · @ 我后直接提问`,
+			}, replies[5])
 			assert.Equal(t, outboundReply{MsgID: "site", MsgSeq: 1, Content: "https://example.com"}, replies[1])
 			assert.Equal(t, outboundReply{MsgID: "chat", MsgSeq: 1, Content: "AI reply"}, replies[2])
 			assert.Equal(t, outboundReply{MsgID: "cooldown", MsgSeq: 1, Content: i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotChatCooldown)}, replies[3])
@@ -301,9 +354,12 @@ func TestQQBotPublicSiteCommands(t *testing.T) {
 		case "/app/getAppAccessToken":
 			_, _ = io.WriteString(w, `{"access_token":"qq-token","expires_in":"7200"}`)
 		case "/v2/groups/allowed/messages":
-			var reply struct{ Content string }
+			var reply struct {
+				Content  string
+				Markdown struct{ Content string }
+			}
 			if assert.NoError(t, common.DecodeJsonBody(req.Body, &reply)) {
-				replies <- reply.Content
+				replies <- reply.Content + reply.Markdown.Content
 			}
 			_, _ = io.WriteString(w, `{"id":"reply-id"}`)
 		default:
@@ -322,8 +378,11 @@ func TestQQBotPublicSiteCommands(t *testing.T) {
 		command, policy    string
 		includes, excludes []string
 	}{
-		{"/帮助", "", []string{"在群里 @ 我", "/模型", "/价格", "/渠道状态"}, []string{"Mention me"}},
-		{"状态", "", []string{"机器人在线。"}, []string{"The bot is online."}},
+		{"/帮助", "", []string{
+			"**机器人指令**\n\n在群里 @ 我",
+			"**站点查询**\n\n- **`/模型 [关键词]`** · 查找模型\n- **`/价格 <模型名>`** · 查询模型价格\n- **`/渠道状态 [分组]`** · 查看渠道状态\n\n**活动与绑定**",
+		}, []string{"Mention me", "/官网", "/余额", "/用量"}},
+		{"状态", "", []string{"🟢 机器人在线"}, []string{"Bot online"}},
 		{"/模型　TEXT", "", []string{"找到 2 个公开模型", "text/model", "text-tiers"}, []string{"image-fixed"}},
 		{"/价格 text/model", "", []string{"输入 USD 3", "输出 USD 12", "USD 0.6", "/pricing/text%2Fmodel"}, nil},
 		{"/price image-fixed", "", []string{"每次 USD 0.04"}, nil},
@@ -340,8 +399,12 @@ func TestQQBotPublicSiteCommands(t *testing.T) {
 			common.OptionMapRWMutex.Lock()
 			common.OptionMap["HeaderNavModules"] = tc.policy
 			common.OptionMapRWMutex.Unlock()
+			eventType := groupAtMessageCreate
+			if strings.HasPrefix(tc.command, "/") {
+				eventType = groupMessageCreate
+			}
 			data, err := common.Marshal(map[string]any{
-				"op": 0, "t": groupAtMessageCreate, "d": map[string]any{
+				"op": 0, "t": eventType, "d": map[string]any{
 					"id": strconv.Itoa(i), "group_openid": "allowed", "content": tc.command,
 					"author": map[string]string{"member_openid": "member"},
 				},
@@ -497,14 +560,6 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 			require.NoError(t, db.Create(&model.LotteryChanceGrant{UserId: alice.Id, EventKey: "test-grant", Chances: 2}).Error)
 
 			now := time.Date(2026, 11, 26, 17, 0, 0, 0, time.UTC)
-			require.NoError(t, db.Create(&[]model.Log{
-				{UserId: alice.Id, Quota: 300, CreatedAt: now.Unix() - 3600, Type: model.LogTypeConsume},
-				{UserId: alice.Id, Quota: 200, CreatedAt: now.Unix(), Type: model.LogTypeConsume, Other: `{"billing_source":"subscription"}`},
-				{UserId: alice.Id, Quota: 400, CreatedAt: now.Unix() - 3601, Type: model.LogTypeConsume},
-				{UserId: alice.Id, Quota: 500, CreatedAt: now.Unix(), Type: model.LogTypeConsume, Other: `{"user_visible":false}`},
-				{UserId: bob.Id, Quota: 800, CreatedAt: now.Unix(), Type: model.LogTypeConsume},
-				{UserId: alice.Id, Quota: 900, CreatedAt: now.Unix(), Type: model.LogTypeSystem},
-			}).Error)
 
 			type reply struct{ path, messageID, text string }
 			replies := make(chan reply, 12)
@@ -539,6 +594,18 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 				require.Equal(t, http.StatusOK, performCallback(bot, body, testAppID, ts, sig).Code)
 				bot.jobs.Wait()
 			}
+			send(body(privateMessageCreate, "", "", "private-binding", "/绑定"))
+			require.Len(t, replies, 1)
+			binding := <-replies
+			require.Equal(t, "/v2/users/alice-member/messages", binding.path)
+			_, privateCode, hasCode := strings.Cut(binding.text, "\n")
+			require.True(t, hasCode)
+			require.NoError(t, model.BindQQBotIdentity(privateCode, testAppID, aliceSession))
+			for _, command := range []string{"/余额", "/用量", "今日用量", "/签到", "/抽奖", "/balance", "/checkin", "/lottery"} {
+				send(body(privateMessageCreate, "", "", "private-"+command, command))
+				require.Len(t, replies, 1)
+				assert.Equal(t, "私聊仅支持 /绑定。余额和用量请登录网站查看。", (<-replies).text)
+			}
 			balance := body(groupMessageCreate, "allowed", "alice-member", "balance", "我的余额")
 			assert.Equal(t, http.StatusUnauthorized, performCallback(bot, balance, testAppID, "", "").Code)
 			send(body(groupMessageCreate, "blocked", "alice-member", "blocked", "今日用量"))
@@ -553,11 +620,8 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 			send(body(groupMessageCreate, "allowed", "alice-member", "lottery", "抽奖"))
 			send(body(groupAtMessageCreate, "allowed", "alice-member", "lottery", "抽奖"))
 			require.Len(t, replies, 6)
-			privateHelp := i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotGroupBindingRequired)
-			assert.Equal(t, privateHelp, (<-replies).text)
-			assert.Equal(t, privateHelp, (<-replies).text)
-			for range 2 {
-				assert.Equal(t, privateHelp, (<-replies).text)
+			for range 4 {
+				assert.Equal(t, "请登录网站查看余额和用量。", (<-replies).text)
 			}
 			assert.Contains(t, (<-replies).text, "签到成功")
 			assert.Contains(t, (<-replies).text, "剩余 1 次")

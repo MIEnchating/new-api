@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -121,8 +123,9 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if !event.Author.Bot {
 			command, argument := accountCommand(event.Content)
-			plainAccountCommand := payload.Type == groupMessageCreate && command != "" && (command == "bind" || argument == "")
-			if (payload.Type == groupAtMessageCreate || plainAccountCommand) &&
+			plainCommand := payload.Type == groupMessageCreate &&
+				((command != "" && (command == "bind" || argument == "")) || isGroupSlashCommand(event.Content))
+			if (payload.Type == groupAtMessageCreate || plainCommand) &&
 				(event.ID == "" || len(event.ID) > 512 || !groupOpenID.MatchString(event.Author.OpenID)) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
@@ -131,8 +134,8 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			defer cancel()
 			_, allowed := b.groups[event.GroupID]
 			switch {
-			case payload.Type == groupMessageCreate && (!allowed || !plainAccountCommand):
-				// Plain group messages can trigger only exact account commands.
+			case payload.Type == groupMessageCreate && (!allowed || !plainCommand):
+				// Ordinary chat is handled only when the bot is mentioned.
 			case !allowed:
 				if err := b.discoverGroup(ctx, event.GroupID, now); err != nil {
 					w.WriteHeader(http.StatusServiceUnavailable)
@@ -158,6 +161,25 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = io.WriteString(w, `{"op":12}`)
+}
+
+// isGroupSlashCommand recognizes text entered through QQ's group command panel.
+func isGroupSlashCommand(text string) bool {
+	body, slash := strings.CutPrefix(strings.TrimSpace(text), "/")
+	if !slash {
+		return false
+	}
+	name := body
+	if i := strings.IndexFunc(body, unicode.IsSpace); i >= 0 {
+		name = body[:i]
+	}
+	switch strings.ToLower(name) {
+	case "models", "模型", "price", "价格", "價格", "channels", "渠道状态", "渠道狀態":
+		return true
+	case "", "help", "帮助", "幫助", "菜单", "選單", "status", "状态", "狀態", "site", "官网", "官網":
+		return strings.TrimSpace(body) == name
+	}
+	return false
 }
 
 func freshTimestamp(value string, now time.Time) bool {

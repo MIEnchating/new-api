@@ -96,6 +96,9 @@ it('shows the webhook and saves new credentials only after verification', async 
     expect(
       await screen.findByText('https://gateway.example/api/qqbot/webhook')
     ).toBeTruthy()
+    expect(
+      screen.getByText(/C2C_MESSAGE_CREATE for private account linking/)
+    ).toBeVisible()
     const secret = screen.getByLabelText(
       'QQ Bot App Secret'
     ) as HTMLInputElement

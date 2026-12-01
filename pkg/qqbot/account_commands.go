@@ -39,74 +39,50 @@ func accountCommand(text string) (string, string) {
 	return "", ""
 }
 
-func (b *Bot) accountReply(ctx context.Context, event groupMessage, command, argument string) string {
-	if !event.Private && (command == "bind" || command == "balance" || command == "usage" || command == "today") {
-		return botText(i18n.MsgQQBotGroupBindingRequired)
+func (b *Bot) privateBindingReply(ctx context.Context, openID string) string {
+	allowed, err := b.claim(ctx, "private:bind:"+openID, 30*time.Second)
+	if err != nil {
+		return botText(i18n.MsgQQBotAccountUnavailable)
 	}
-	if command != "bind" && argument != "" {
+	if !allowed {
+		return botText(i18n.MsgQQBotChatCooldown)
+	}
+	code, err := model.CreateQQBotBindingCode(b.appID, openID)
+	if err != nil {
+		return botText(i18n.MsgQQBotAccountUnavailable)
+	}
+	return botText(i18n.MsgQQBotBindingCode, map[string]any{"Code": code})
+}
+
+func (b *Bot) groupAccountReply(ctx context.Context, event groupMessage, command, argument string) string {
+	switch command {
+	case "bind":
+		return botText(i18n.MsgQQBotGroupBindingRequired)
+	case "balance", "usage", "today":
+		return botText(i18n.MsgQQBotQueriesWebsite)
+	}
+	if argument != "" {
 		return botText(i18n.MsgQQBotUnknownCommand)
 	}
 	openID := event.Author.OpenID
 	scope := "group:" + event.GroupID + ":"
 	replayID := scope + openID
-	if event.Private {
-		openID = event.Author.UserOpenID
-		scope = "private:"
-		replayID = openID
-		if command == "bind" && argument != "" {
-			return botText(i18n.MsgQQBotPrivateHelp)
-		}
-	}
 	unavailable := botText(i18n.MsgQQBotAccountUnavailable)
-	cooldown := 3 * time.Second
-	if command == "bind" {
-		cooldown = 30 * time.Second
-	}
-	allowed, err := b.claim(ctx, scope+command+":"+openID, cooldown)
+	allowed, err := b.claim(ctx, scope+command+":"+openID, 3*time.Second)
 	if err != nil {
 		return unavailable
 	}
 	if !allowed {
 		return botText(i18n.MsgQQBotChatCooldown)
 	}
-	if command == "bind" {
-		code, err := model.CreateQQBotBindingCode(b.appID, openID)
-		if err != nil {
-			return unavailable
-		}
-		return botText(i18n.MsgQQBotBindingCode, map[string]any{"Code": code})
-	}
-
-	var user *model.User
-	bindingRequired := i18n.MsgQQBotGroupBindingRequired
-	if event.Private {
-		user, err = model.GetQQBotUser(b.appID, openID)
-		bindingRequired = i18n.MsgQQBotBindingRequired
-	} else {
-		user, err = model.GetQQBotGroupUser(b.appID, event.GroupID, openID)
-	}
+	user, err := model.GetQQBotGroupUser(b.appID, event.GroupID, openID)
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && user.Status != common.UserStatusEnabled) {
-		return botText(bindingRequired)
+		return botText(i18n.MsgQQBotGroupBindingRequired)
 	}
 	if err != nil {
 		return unavailable
 	}
 	switch command {
-	case "balance":
-		return botText(i18n.MsgQQBotBalance, map[string]any{"Balance": logger.FormatQuota(user.Quota)})
-	case "usage":
-		return botText(i18n.MsgQQBotUsage, map[string]any{"Usage": logger.FormatQuota(user.UsedQuota), "Count": user.RequestCount})
-	case "today":
-		zone := time.FixedZone("CST", 8*60*60)
-		now := b.now().In(zone)
-		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, zone)
-		usage, err := model.GetUserConsumptionForPeriod(ctx, user.Id, start.Unix(), now.Unix())
-		if err != nil {
-			return unavailable
-		}
-		return botText(i18n.MsgQQBotTodayUsage, map[string]any{
-			"Wallet": logger.FormatQuota(usage.WalletQuota), "Subscription": logger.FormatQuota(usage.SubscriptionQuota), "Count": usage.Count,
-		})
 	case "checkin":
 		if !operation_setting.GetCheckinSetting().Enabled {
 			return botText(i18n.MsgQQBotCheckinDisabled)

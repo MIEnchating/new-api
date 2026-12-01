@@ -6444,7 +6444,7 @@
     "Register each URL into the matching Test Mode / Production Mode webhook slot in the Pancake dashboard. Separate endpoints prevent test traffic from accidentally crediting production accounts.": "Đăng ký từng URL vào ô webhook Test Mode / Production Mode tương ứng trong bảng điều khiển Pancake. Endpoint riêng biệt giúp tránh việc lưu lượng thử nghiệm vô tình cộng tiền vào tài khoản sản xuất.",
     "Register Passkey": "Đăng ký Passkey",
     "Register the HTTPS webhook in QQ Open Platform and subscribe to GROUP_AT_MESSAGE_CREATE.": "Đăng ký webhook HTTPS trên nền tảng mở QQ và đăng ký nhận sự kiện GROUP_AT_MESSAGE_CREATE.",
-    "Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account commands.": "Đăng ký webhook HTTPS trên nền tảng mở QQ. Đăng ký GROUP_AT_MESSAGE_CREATE cho nhóm và C2C_MESSAGE_CREATE cho lệnh tài khoản trong chat riêng.",
+    "Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.": "Đăng ký webhook HTTPS trên nền tảng mở QQ. Đăng ký GROUP_AT_MESSAGE_CREATE cho tin nhắn nhóm và C2C_MESSAGE_CREATE để liên kết tài khoản qua chat riêng.",
     "Registered": "Đã đăng ký",
     "Registered a passkey": "Đã đăng ký một passkey",
     "Registration Enabled": "Đăng ký đã bật",

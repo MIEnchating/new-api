@@ -154,10 +154,10 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 	text := strings.TrimSpace(event.Content)
 	if event.Private {
 		command, argument := accountCommand(text)
-		if command == "" {
-			b.reply(ctx, event, botText(i18n.MsgQQBotPrivateHelp))
+		if command == "bind" && argument == "" {
+			b.reply(ctx, event, b.privateBindingReply(ctx, event.Author.UserOpenID))
 		} else {
-			b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
+			b.reply(ctx, event, botText(i18n.MsgQQBotPrivateHelp))
 		}
 		return
 	}
@@ -168,24 +168,25 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		}
 	}
 	if command, argument := accountCommand(text); command != "" {
-		b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
+		b.reply(ctx, event, b.groupAccountReply(ctx, event, command, argument))
 		return
 	}
 	command, _ := strings.CutPrefix(text, "/")
 	switch strings.ToLower(command) {
 	case "", "help", "帮助", "幫助", "菜单", "選單":
-		help := botText(i18n.MsgQQBotHelp)
+		basics := botText(i18n.MsgQQBotHelp)
 		if b.siteURL != "" {
-			help += "\n" + botText(i18n.MsgQQBotHelpSite)
+			basics += "\n" + botText(i18n.MsgQQBotHelpSite)
 		}
-		if b.chatModel != "" {
-			help += "\n" + botText(i18n.MsgQQBotHelpChat)
-		}
+		sections := []string{basics}
 		if b.gateway != nil {
-			help += "\n" + botText(i18n.MsgQQBotHelpSiteQueries)
+			sections = append(sections, botText(i18n.MsgQQBotHelpSiteQueries))
 		}
-		help += "\n" + botText(i18n.MsgQQBotGroupAccountHelp)
-		b.reply(ctx, event, help)
+		sections = append(sections, botText(i18n.MsgQQBotGroupAccountHelp))
+		if b.chatModel != "" {
+			sections = append(sections, botText(i18n.MsgQQBotHelpChat))
+		}
+		b.replyGroupHelp(ctx, event, strings.Join(sections, "\n\n"))
 	case "status", "状态", "狀態":
 		b.reply(ctx, event, botText(i18n.MsgQQBotOnline))
 	case "site", "官网", "官網":

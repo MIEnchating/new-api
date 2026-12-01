@@ -6444,7 +6444,7 @@
     "Register each URL into the matching Test Mode / Production Mode webhook slot in the Pancake dashboard. Separate endpoints prevent test traffic from accidentally crediting production accounts.": "Зарегистрируйте каждый URL в соответствующем слоте вебхука Test Mode / Production Mode в панели Pancake. Раздельные конечные точки предотвращают случайное зачисление тестового трафика на производственные аккаунты.",
     "Register Passkey": "Регистрация Passkey",
     "Register the HTTPS webhook in QQ Open Platform and subscribe to GROUP_AT_MESSAGE_CREATE.": "Зарегистрируйте HTTPS-вебхук на открытой платформе QQ и подпишитесь на GROUP_AT_MESSAGE_CREATE.",
-    "Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account commands.": "Зарегистрируйте HTTPS-вебхук на платформе QQ. Подпишитесь на GROUP_AT_MESSAGE_CREATE для групп и C2C_MESSAGE_CREATE для личных команд аккаунта.",
+    "Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.": "Зарегистрируйте HTTPS-вебхук на платформе QQ. Подпишитесь на GROUP_AT_MESSAGE_CREATE для групп и C2C_MESSAGE_CREATE для привязки аккаунта в личном чате.",
     "Registered": "Зарегистрирован",
     "Registered a passkey": "Ключ доступа зарегистрирован",
     "Registration Enabled": "Регистрация включена",

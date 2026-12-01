@@ -6444,7 +6444,7 @@
     "Register each URL into the matching Test Mode / Production Mode webhook slot in the Pancake dashboard. Separate endpoints prevent test traffic from accidentally crediting production accounts.": "Pancake ダッシュボードで、各 URL を対応するテストモードまたは本番モードの Webhook スロットに登録してください。エンドポイントを分けることで、テスト通信が誤って本番アカウントに入金されることを防ぎます。",
     "Register Passkey": "Passkeyの登録",
     "Register the HTTPS webhook in QQ Open Platform and subscribe to GROUP_AT_MESSAGE_CREATE.": "QQ オープンプラットフォームで HTTPS Webhook を登録し、GROUP_AT_MESSAGE_CREATE を購読します。",
-    "Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account commands.": "QQ オープンプラットフォームに HTTPS Webhook を登録してください。グループ用に GROUP_AT_MESSAGE_CREATE、個別アカウント操作用に C2C_MESSAGE_CREATE を購読します。",
+    "Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.": "QQ オープンプラットフォームに HTTPS Webhook を登録してください。グループ用に GROUP_AT_MESSAGE_CREATE、個別チャットでのアカウント連携用に C2C_MESSAGE_CREATE を購読します。",
     "Registered": "登録済み",
     "Registered a passkey": "パスキーを登録しました",
     "Registration Enabled": "登録が有効",

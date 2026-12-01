@@ -173,7 +173,7 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
               </div>
               <p className='text-muted-foreground text-xs'>
                 {t(
-                  'Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account commands.'
+                  'Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.'
                 )}
               </p>
             </div>

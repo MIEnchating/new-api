@@ -6444,7 +6444,7 @@
     "Register each URL into the matching Test Mode / Production Mode webhook slot in the Pancake dashboard. Separate endpoints prevent test traffic from accidentally crediting production accounts.": "請在 Pancake 控制台中將每個 URL 註冊到對應的測試模式/生產模式 webhook 槽位。分離端點可以避免測試流量誤入生產用戶。",
     "Register Passkey": "註冊 Passkey",
     "Register the HTTPS webhook in QQ Open Platform and subscribe to GROUP_AT_MESSAGE_CREATE.": "在 QQ 開放平台登記 HTTPS 回呼並訂閱 GROUP_AT_MESSAGE_CREATE。",
-    "Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account commands.": "在 QQ 開放平台登記 HTTPS 回呼，訂閱 GROUP_AT_MESSAGE_CREATE 接收群組訊息，訂閱 C2C_MESSAGE_CREATE 接收私聊帳號指令。",
+    "Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.": "在 QQ 開放平台登記 HTTPS 回呼，訂閱 GROUP_AT_MESSAGE_CREATE 接收群組訊息，訂閱 C2C_MESSAGE_CREATE 接收私聊綁定請求。",
     "Registered": "已注册",
     "Registered a passkey": "註冊了一個 Passkey",
     "Registration Enabled": "註冊已啟用",
