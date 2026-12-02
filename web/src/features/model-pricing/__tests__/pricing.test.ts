@@ -250,3 +250,75 @@ it('commits source provider edits while preserving target providers during batch
     'beta::target': '2',
   })
 })
+
+it.each([
+  {
+    name: 'legacy per-request pricing',
+    billingMode: 'per-request' as const,
+    price: '0.05',
+  },
+  {
+    name: 'fixed request expression pricing',
+    billingMode: 'tiered_expr' as const,
+    billingExpr: 'tier("request", fixed(0.05))',
+  },
+  {
+    name: 'fixed image expression pricing',
+    billingMode: 'tiered_expr' as const,
+    billingExpr: 'tier("image", fixed(0.05)) * image_count',
+  },
+])('copies group price overrides with $name', ({ name: _name, ...pricing }) => {
+  const options = pricingOptions({
+    ModelGroupRequestPrices: JSON.stringify({
+      source: { trial: 0.01 },
+      target: { old: 0.5 },
+      untouched: { vip: 0.1 },
+    }),
+  })
+  const after = applyPricingDraft(
+    options,
+    {
+      name: 'source',
+      ...pricing,
+      groupRequestPrices: { trial: 0.02, free: 0 },
+    },
+    ['source', 'target', 'new-target']
+  )
+
+  expect(JSON.parse(after.ModelGroupRequestPrices)).toEqual({
+    source: { trial: 0.02, free: 0 },
+    target: { trial: 0.02, free: 0 },
+    'new-target': { trial: 0.02, free: 0 },
+    untouched: { vip: 0.1 },
+  })
+})
+
+it.each([
+  { groupRequestPrices: {}, expected: { untouched: { vip: 0.1 } } },
+  {
+    groupRequestPrices: undefined,
+    expected: { target: { trial: 0.02 }, untouched: { vip: 0.1 } },
+  },
+])(
+  'applies explicit empty group overrides but preserves omitted overrides during copy: $groupRequestPrices',
+  ({ groupRequestPrices, expected }) => {
+    const options = pricingOptions({
+      ModelGroupRequestPrices: JSON.stringify({
+        target: { trial: 0.02 },
+        untouched: { vip: 0.1 },
+      }),
+    })
+    const after = applyPricingDraft(
+      options,
+      {
+        name: 'source',
+        billingMode: 'per-request',
+        price: '0.05',
+        groupRequestPrices,
+      },
+      ['target']
+    )
+
+    expect(JSON.parse(after.ModelGroupRequestPrices)).toEqual(expected)
+  }
+)
