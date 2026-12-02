@@ -26,6 +26,8 @@ import { api } from '@/lib/api'
 
 import { ModelSquareOrderDialog } from '../components/dialogs/model-square-order-dialog'
 
+const clients: QueryClient[] = []
+
 function mockApi(
   saved: Record<string, string> | Promise<Record<string, string>>,
   usage: Record<string, { requests: number; tokens: number }> | Error = {}
@@ -61,6 +63,7 @@ function renderDialog(onOpenChange = vi.fn(), initiallyOpen = true) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
+  clients.push(client)
   const view = render(
     <QueryClientProvider client={client}>
       <ModelSquareOrderDialog
@@ -80,6 +83,8 @@ function renderDialog(onOpenChange = vi.fn(), initiallyOpen = true) {
 }
 
 afterEach(() => {
+  for (const client of clients) client.clear()
+  clients.length = 0
   vi.restoreAllMocks()
 })
 
@@ -133,7 +138,8 @@ describe('model square order dialog', () => {
       'model_square_setting.sort_models': '["beta","alpha"]',
     })
     const user = userEvent.setup()
-    renderDialog()
+    const onOpenChange = vi.fn()
+    renderDialog(onOpenChange)
 
     await user.click(
       await screen.findByRole('button', { name: 'Move alpha up' })
@@ -146,7 +152,8 @@ describe('model square order dialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false))
+    expect(post).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledWith('/api/option/bulk', {
       options: [
         {
@@ -198,7 +205,7 @@ describe('model square order dialog', () => {
 
   it('keeps the dialog and the draft open when saving fails', async () => {
     const post = mockApi({ 'model_square_setting.sort_mode': 'manual' })
-    post.mockResolvedValueOnce({
+    post.mockResolvedValue({
       data: { success: false, message: 'Invalid model square order setting' },
     })
     const success = vi.spyOn(toast, 'success')
@@ -207,11 +214,22 @@ describe('model square order dialog', () => {
     const user = userEvent.setup()
     renderDialog(onOpenChange)
 
-    await user.click(await screen.findByRole('button', { name: 'Most used' }))
+    const usageMode = screen.getByRole('button', { name: 'Most used' })
+    await waitFor(() => expect(usageMode).toBeEnabled())
+    await user.click(usageMode)
     await user.click(screen.getByRole('button', { name: 'Requests' }))
     await user.click(screen.getByRole('button', { name: 'Save' }))
 
-    await waitFor(() => expect(error).toHaveBeenCalledTimes(1))
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
+    )
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/option/bulk', {
+      options: [
+        { key: 'model_square_setting.sort_mode', value: 'usage' },
+        { key: 'model_square_setting.sort_metric', value: 'requests' },
+      ],
+    })
+    expect(error).toHaveBeenCalledTimes(1)
     expect(error).toHaveBeenCalledWith('Invalid model square order setting')
     expect(success).not.toHaveBeenCalled()
     expect(onOpenChange).not.toHaveBeenCalled()

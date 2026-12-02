@@ -17,8 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
+import { webcrypto } from 'node:crypto'
 
-import { describe, test } from 'vitest'
+import { afterEach, beforeEach, describe, test, vi } from 'vitest'
 
 import {
   encodePluginIconFile,
@@ -27,6 +28,15 @@ import {
   PluginIconFileError,
   pluginIconMediaType,
 } from '../lib/plugin-icon-file'
+
+beforeEach(() => {
+  // jsdom does not provide SubtleCrypto; exercise the real digest check.
+  vi.stubGlobal('crypto', webcrypto)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('pluginIconMediaType', () => {
   test('maps svg and png extensions case-insensitively and rejects everything else', () => {

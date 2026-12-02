@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+// @vitest-environment happy-dom
 import assert from 'node:assert/strict'
 
 import { Window } from 'happy-dom'

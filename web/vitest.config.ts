@@ -35,12 +35,14 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
-    // Keep jsdom suites in separate Node.js processes: thread workers can
-    // stall startup and unrelated tests when heavy suites run together.
-    pool: 'forks',
-    // Serialize files on shared runners: concurrent jsdom startup can exceed
-    // the pool's fixed worker-start timeout before any test runs. This also
-    // takes precedence over CLI maxWorkers, while preserving file isolation.
+    // Give each file a fresh VM context while reusing the Node.js process.
+    // Plain forks initialize jsdom within Vitest's fixed worker-start timeout;
+    // vmForks initializes it per file after the worker has started.
+    pool: 'vmForks',
+    // Recycle the process between files before VM module caches grow too large.
+    vmMemoryLimit: '512MB',
+    // Keep heavy jsdom suites serial on shared runners, including when the CLI
+    // supplies maxWorkers. VM contexts still isolate modules and globals.
     fileParallelism: false,
     // Reuse V8 bytecode for jsdom and its dependencies across isolated forks.
     env: {

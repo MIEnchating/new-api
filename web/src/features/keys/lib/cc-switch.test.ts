@@ -418,7 +418,8 @@ describe('CC Switch provider import', () => {
       },
     })
 
-    assert.deepEqual(structuredClone(result), [
+    // The extractor runs in another VM realm; compare its returned values.
+    expect(result).toEqual([
       {
         isValid: true,
         planName: '账户余额',
@@ -498,7 +499,7 @@ describe('CC Switch provider import', () => {
       },
     })
 
-    assert.deepEqual(structuredClone(result), [
+    expect(result).toEqual([
       {
         isValid: true,
         planName: 'Account Balance',
