@@ -331,21 +331,37 @@ func TestWriteRelayErrorResponseUsesSSEAfterHeadersCommitted(t *testing.T) {
 	operation_setting.RefreshErrorResponseSnapshot()
 
 	gin.SetMode(gin.TestMode)
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
-	c.Header("Content-Type", "text/event-stream")
-	c.Status(http.StatusOK)
-	_, _ = c.Writer.Write([]byte(": PING\n\n"))
-	apiErr := types.NewOpenAIError(errors.New("upstream stream failed"), types.ErrorCodeBadResponse, http.StatusBadGateway)
+	for _, format := range []types.RelayFormat{types.RelayFormatClaude, types.RelayFormatOpenAIResponses} {
+		t.Run(string(format), func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/stream", nil)
+			helper.SetEventStreamHeaders(c)
+			require.NoError(t, helper.PingData(c))
+			apiErr := types.NewOpenAIError(errors.New("upstream stream failed"), types.ErrorCodeBadResponse, http.StatusBadGateway)
 
-	writeRelayErrorResponse(c, nil, types.RelayFormatOpenAIResponses, apiErr, "local-id")
+			writeRelayErrorResponse(c, nil, format, apiErr, "local-id")
 
-	assert.Equal(t, http.StatusOK, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), "data: [DONE]")
-	assert.NotContains(t, recorder.Body.String(), "event: error")
-	assert.Contains(t, recorder.Body.String(), "流式服务繁忙")
-	assert.NotContains(t, recorder.Body.String(), "}{")
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
+			assert.Contains(t, recorder.Body.String(), "流式服务繁忙")
+			assert.Contains(t, recorder.Body.String(), "local-id")
+			assert.NotContains(t, recorder.Body.String(), "upstream stream failed")
+			assert.NotContains(t, recorder.Body.String(), "}{")
+			status, ok := common.GetContextKeyType[*relaycommon.StreamStatus](c, constant.ContextKeyResponseStreamStatus)
+			require.True(t, ok)
+			require.NotNil(t, status)
+			assert.True(t, status.ResponseFailed())
+			assert.Equal(t, http.StatusTooManyRequests, status.OutcomeSnapshot().ErrorStatus)
+			if format == types.RelayFormatClaude {
+				assert.Contains(t, recorder.Body.String(), "event: error\n")
+				assert.NotContains(t, recorder.Body.String(), "data: [DONE]")
+			} else {
+				assert.Contains(t, recorder.Body.String(), "data: [DONE]")
+				assert.NotContains(t, recorder.Body.String(), "event: error")
+			}
+		})
+	}
 }
 
 func TestFormatRelayErrorLogContentStripsUpstreamRequestId(t *testing.T) {

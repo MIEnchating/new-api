@@ -143,9 +143,9 @@ func userCheckinAt(userId int, now time.Time) (*Checkin, error) {
 		return nil, err
 	}
 
-	go func() {
-		_ = cacheIncrUserQuota(userId, int64(quotaAwarded))
-	}()
+	// Finish the cache credit before returning so the reward is immediately
+	// available to quota reservations and no cache work outlives this call.
+	_ = cacheIncrUserQuota(userId, int64(quotaAwarded))
 	return checkin, nil
 }
 

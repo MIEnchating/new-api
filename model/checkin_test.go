@@ -138,6 +138,36 @@ func TestUserCheckinAwardsARewardForEachFullMonth(t *testing.T) {
 	assert.Equal(t, "checkin-full-month:806:2025-02", grants[1].EventKey)
 }
 
+func TestUserCheckinCreditsCachedQuotaBeforeReturning(t *testing.T) {
+	truncateTables(t)
+	useUserCacheMiniRedis(t)
+	checkinSetting := operation_setting.GetCheckinSetting()
+	previousSetting := *checkinSetting
+	*checkinSetting = operation_setting.CheckinSetting{Enabled: true, MinQuota: 1000, MaxQuota: 1000}
+	t.Cleanup(func() { *checkinSetting = previousSetting })
+
+	user := createReserveTestUser(t, 2000)
+	cached, err := GetUserCache(user.Id)
+	require.NoError(t, err)
+	require.Equal(t, 2000, cached.Quota)
+
+	date := time.Date(2025, time.January, 15, 12, 0, 0, 0, time.Local)
+	checkin, err := userCheckinAt(user.Id, date)
+	require.NoError(t, err)
+	assert.Equal(t, 1000, checkin.QuotaAwarded)
+	cached, err = cacheGetUserBase(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 3000, cached.Quota, "the committed reward must be available as soon as check-in returns")
+	assert.Equal(t, 3000, getUserQuotaFromDB(t, user.Id))
+
+	_, err = userCheckinAt(user.Id, date)
+	require.Error(t, err)
+	cached, err = cacheGetUserBase(user.Id)
+	require.NoError(t, err)
+	assert.Equal(t, 3000, cached.Quota, "a duplicate check-in must not credit the cache again")
+	assert.Equal(t, 3000, getUserQuotaFromDB(t, user.Id))
+}
+
 func TestCheckinMonthlyLotteryGrantDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {

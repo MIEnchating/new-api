@@ -676,6 +676,7 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	router.GET("/api/undeclared", UserAuth(), ok)
 	router.GET("/api/channel/", AdminAuth(), RequirePermission(authz.ChannelRead), ok)
 	router.GET("/api/pricing", TryUserAuth(), ok)
+	router.GET("/api/token/group-metrics", UserAuth(), ok)
 	router.GET("/api/token/:id/route/status", UserAuth(), ok)
 	router.PUT("/api/token/:id/route", UserAuth(), ok)
 	router.POST("/api/token/batch/keys", UserAuth(), ok)
@@ -683,6 +684,10 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	router.GET("/api/user/billing/self", UserAuth(), ok)
 	router.GET("/api/user/invoices/settings", UserAuth(), ok)
 	router.PUT("/api/user/invoices/settings", AdminAuth(), ok)
+	router.GET("/api/user/invoices/templates", UserAuth(), ok)
+	router.POST("/api/user/invoices/templates", UserAuth(), ok)
+	router.PUT("/api/user/invoices/templates/:template_id", UserAuth(), ok)
+	router.DELETE("/api/user/invoices/templates/:template_id", UserAuth(), ok)
 	router.GET("/api/user/invoices/self", UserAuth(), ok)
 	router.GET("/api/user/invoices/eligible", UserAuth(), ok)
 	router.POST("/api/user/invoices", UserAuth(), ok)
@@ -714,6 +719,9 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 		{name: "legacy token before the deadline", path: "/api/user/self", token: legacy, status: http.StatusOK},
 		{name: "legacy token on a session route", path: "/api/user/access_tokens", token: legacy, status: http.StatusForbidden, code: "AUTH_SESSION_REQUIRED", reason: "session_required"},
 		{name: "read token routing status", path: "/api/token/1/route/status", token: keyReader, status: http.StatusOK},
+		{name: "read token group metrics", path: "/api/token/group-metrics", token: keyReader, status: http.StatusOK},
+		{name: "profile cannot read token group metrics", path: "/api/token/group-metrics", token: profile, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
+		{name: "expired token cannot read group metrics", path: "/api/token/group-metrics", token: expired, status: http.StatusUnauthorized, code: "ACCESS_TOKEN_EXPIRED", reason: "expired"},
 		{name: "read scope cannot change routing", method: http.MethodPut, path: "/api/token/1/route", token: keyReader, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
 		{name: "write token routing", method: http.MethodPut, path: "/api/token/1/route", token: keyWriter, status: http.StatusOK},
 		{name: "read scope cannot reveal batch keys", method: http.MethodPost, path: "/api/token/batch/keys", token: keyReader, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
@@ -723,6 +731,15 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 		{name: "unrelated scope cannot change monitoring", method: http.MethodPut, path: "/api/status-monitor/cache/baseline", token: profile, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
 		{name: "read personal billing", path: "/api/user/billing/self", token: wallet, status: http.StatusOK},
 		{name: "read personal invoices", path: "/api/user/invoices/self", token: wallet, status: http.StatusOK},
+		{name: "read personal invoice templates", path: "/api/user/invoices/templates", token: wallet, status: http.StatusOK},
+		{name: "profile cannot read personal invoice templates", path: "/api/user/invoices/templates", token: profile, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
+		{name: "create personal invoice template", method: http.MethodPost, path: "/api/user/invoices/templates", token: walletWriter, status: http.StatusOK},
+		{name: "read wallet cannot create invoice template", method: http.MethodPost, path: "/api/user/invoices/templates", token: wallet, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
+		{name: "update personal invoice template", method: http.MethodPut, path: "/api/user/invoices/templates/4", token: walletWriter, status: http.StatusOK},
+		{name: "read wallet cannot update invoice template", method: http.MethodPut, path: "/api/user/invoices/templates/4", token: wallet, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
+		{name: "delete personal invoice template", method: http.MethodDelete, path: "/api/user/invoices/templates/4", token: walletWriter, status: http.StatusOK},
+		{name: "read wallet cannot delete invoice template", method: http.MethodDelete, path: "/api/user/invoices/templates/4", token: wallet, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
+		{name: "expired token cannot create invoice template", method: http.MethodPost, path: "/api/user/invoices/templates", token: expired, status: http.StatusUnauthorized, code: "ACCESS_TOKEN_EXPIRED", reason: "expired"},
 		{name: "read eligible invoice orders", path: "/api/user/invoices/eligible", token: wallet, status: http.StatusOK},
 		{name: "profile cannot read invoices", path: "/api/user/invoices/self", token: profile, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},
 		{name: "profile cannot read eligible orders", path: "/api/user/invoices/eligible", token: profile, status: http.StatusForbidden, code: "ACCESS_TOKEN_SCOPE_DENIED", reason: "scope_denied"},

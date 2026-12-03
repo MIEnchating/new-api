@@ -113,6 +113,12 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/oauth/bindings":                 accessTokenScopeRule("account_security:read"),
 	"DELETE /api/user/oauth/bindings/:provider_id": accessTokenScopeRule("account_security:write"),
 
+	// router/api-router.go: /api/user/invoices/templates (self)
+	"GET /api/user/invoices/templates":                 accessTokenScopeRule("wallet:read"),
+	"POST /api/user/invoices/templates":                accessTokenScopeRule("wallet:write"),
+	"PUT /api/user/invoices/templates/:template_id":    accessTokenScopeRule("wallet:write"),
+	"DELETE /api/user/invoices/templates/:template_id": accessTokenScopeRule("wallet:write"),
+
 	// router/api-router.go: /api/user (admin)
 	"GET /api/user/":                                   accessTokenScopeRule("user:read"),
 	"GET /api/user/topup":                              accessTokenScopeRule("billing:read"),
@@ -242,17 +248,18 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/authz/catalog": accessTokenScopeRule("user:read"),
 
 	// router/api-router.go: /api/token
-	"GET /api/token/":            accessTokenScopeRule("api_key:read"),
-	"GET /api/token/search":      accessTokenScopeRule("api_key:read"),
-	"GET /api/token/auto-groups": accessTokenScopeRule("api_key:read"),
-	"GET /api/token/:id":         accessTokenScopeRule("api_key:read"),
-	"POST /api/token/:id/key":    accessTokenScopeRule("api_key:reveal"),
-	"POST /api/token/":           accessTokenScopeRule("api_key:write"),
-	"PUT /api/token/":            accessTokenScopeRule("api_key:write"),
-	"DELETE /api/token/:id":      accessTokenScopeRule("api_key:write"),
-	"POST /api/token/batch":      accessTokenScopeRule("api_key:write"),
-	"PUT /api/token/batch":       accessTokenScopeRule("api_key:write"),
-	"POST /api/token/batch/keys": accessTokenScopeRule("api_key:reveal"),
+	"GET /api/token/":              accessTokenScopeRule("api_key:read"),
+	"GET /api/token/search":        accessTokenScopeRule("api_key:read"),
+	"GET /api/token/auto-groups":   accessTokenScopeRule("api_key:read"),
+	"GET /api/token/group-metrics": accessTokenScopeRule("api_key:read"),
+	"GET /api/token/:id":           accessTokenScopeRule("api_key:read"),
+	"POST /api/token/:id/key":      accessTokenScopeRule("api_key:reveal"),
+	"POST /api/token/":             accessTokenScopeRule("api_key:write"),
+	"PUT /api/token/":              accessTokenScopeRule("api_key:write"),
+	"DELETE /api/token/:id":        accessTokenScopeRule("api_key:write"),
+	"POST /api/token/batch":        accessTokenScopeRule("api_key:write"),
+	"PUT /api/token/batch":         accessTokenScopeRule("api_key:write"),
+	"POST /api/token/batch/keys":   accessTokenScopeRule("api_key:reveal"),
 
 	// router/api-router.go: /api/redemption
 	"GET /api/redemption/":           accessTokenScopeRule("redemption:read"),
