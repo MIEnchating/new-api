@@ -33,6 +33,7 @@ import { InvoiceOrderManagement } from './components/invoice-order-management'
 import { InvoiceNotificationDialog } from './components/notification-settings'
 import { InvoiceRequestList } from './components/request-list'
 import { InvoiceSettingsDialog } from './components/settings'
+import { InvoiceTemplatesDialog } from './components/templates-dialog'
 
 export function InvoicesPage(props: { admin?: boolean }) {
   const { t } = useTranslation()
@@ -55,17 +56,21 @@ export function InvoicesPage(props: { admin?: boolean }) {
           </div>
         )}
         {!props.admin && (
-          <InvoiceApplicationForm
-            open={applying}
-            onOpenChange={setApplying}
-            onSubmitted={() => setApplying(false)}
-            trigger={
-              <Button>
-                <Plus aria-hidden='true' />
-                {t('Request invoice')}
-              </Button>
-            }
-          />
+          <>
+            <InvoiceTemplatesDialog key={`templates-${user?.id ?? 'guest'}`} />
+            <InvoiceApplicationForm
+              key={user?.id ?? 'guest'}
+              open={applying}
+              onOpenChange={setApplying}
+              onSubmitted={() => setApplying(false)}
+              trigger={
+                <Button>
+                  <Plus aria-hidden='true' />
+                  {t('Request invoice')}
+                </Button>
+              }
+            />
+          </>
         )}
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>

@@ -35,6 +35,16 @@ func GetPerfMetricsSummary(c *gin.Context) {
 	getPerfMetricsSummary(c, usablePerfMetricGroups(c), false)
 }
 
+// GetTokenGroupMetrics only exposes groups available to the authenticated user.
+func GetTokenGroupMetrics(c *gin.Context) {
+	result, err := perfmetrics.QueryGroupSummary(24, usablePerfMetricGroups(c))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
 func GetDashboardPerfMetricsSummary(c *gin.Context) {
 	getPerfMetricsSummary(c, append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto"), true)
 }

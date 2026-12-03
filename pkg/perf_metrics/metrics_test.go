@@ -295,6 +295,54 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			assert.Equal(t, 98.04, combined.Summary.SuccessRate)
 			assert.Equal(t, 99.01, combined.Models[0].SuccessRate)
 
+			t.Run("group status uses weighted model outcomes and permitted groups before and after flush", func(t *testing.T) {
+				currentHour := now.Unix() - now.Unix()%3600
+				for _, row := range []model.PerfMetric{
+					{ModelName: "group-status-one", Group: "status-a", BucketTs: hour, RequestCount: 9, SuccessCount: 9},
+					{ModelName: "group-status-two", Group: "status-a", BucketTs: hour, RequestCount: 1},
+					{ModelName: "group-status-one", Group: "status-b", BucketTs: hour, RequestCount: 1},
+					{ModelName: "group-status-one", Group: "Status-A", BucketTs: hour, RequestCount: 100},
+					{ModelName: "group-status-one", Group: "status-a", BucketTs: start - 3600, RequestCount: 100},
+					{ModelName: "group-status-one", Group: "status-a", BucketTs: currentHour + 3600, RequestCount: 100},
+				} {
+					require.NoError(t, model.UpsertPerfMetric(&row))
+				}
+				key := bucketKey{model: "group-status-two", group: "status-a", bucketTs: currentHour}
+				sample := &atomicBucket{}
+				sample.add(Sample{Success: false})
+				hotBuckets.Store(key, sample)
+				t.Cleanup(func() { hotBuckets.Delete(key) })
+				hidden := bucketKey{model: "group-status-hot", group: "Status-A", bucketTs: currentHour}
+				hotBuckets.Store(hidden, sample)
+				t.Cleanup(func() { hotBuckets.Delete(hidden) })
+
+				result, err := QueryGroupSummary(24, []string{"status-a", "status-b", "idle"})
+				require.NoError(t, err)
+				assert.Equal(t, start, result.WindowStart)
+				assert.Equal(t, now.Unix(), result.WindowEnd)
+				assert.Equal(t, []GroupSummary{
+					{Group: "status-a", SuccessRate: 81.82, RecentSuccessSeries: []SuccessRatePoint{{Ts: hour, SuccessRate: 90}, {Ts: currentHour, SuccessRate: 0}}},
+					{Group: "status-b", SuccessRate: 0, RecentSuccessSeries: []SuccessRatePoint{{Ts: hour, SuccessRate: 0}}},
+				}, result.Groups)
+				encoded, err := common.Marshal(result)
+				require.NoError(t, err)
+				assert.NotContains(t, string(encoded), "request_count")
+				assert.NotContains(t, string(encoded), "success_count")
+				denied, err := QueryGroupSummary(24, []string{})
+				require.NoError(t, err)
+				assert.Empty(t, denied.Groups)
+				hotBuckets.Delete(key)
+				key.bucketTs = hour
+				hotBuckets.Store(key, sample)
+				t.Cleanup(func() { hotBuckets.Delete(key) })
+				before, err := QueryGroupSummary(24, []string{"status-a"})
+				require.NoError(t, err)
+				flushCompletedBuckets()
+				persisted, err := QueryGroupSummary(24, []string{"status-a"})
+				require.NoError(t, err)
+				assert.Equal(t, before, persisted)
+			})
+
 			t.Run("recent models are summarized over their status sample hours", func(t *testing.T) {
 				for i := range 26 {
 					require.NoError(t, model.UpsertPerfMetric(&model.PerfMetric{

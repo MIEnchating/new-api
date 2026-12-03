@@ -16,7 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import type { ApiKey } from '../../types'
@@ -28,7 +35,7 @@ const { QueryClient, QueryClientProvider } =
 const { default: userEvent } = await import('@testing-library/user-event')
 const { api } = await import('@/lib/api')
 const { ApiKeysProvider } = await import('../api-keys-provider')
-const { ApiKeysMutateDrawer } = await import('../api-keys-mutate-drawer')
+const { ApiKeysMutateDialog } = await import('../api-keys-mutate-dialog')
 
 const i18n = createInstance()
 await i18n.use(initReactI18next).init({
@@ -42,7 +49,7 @@ type MockableApi = {
   post: ApiMethod
   put: ApiMethod
 }
-type RenderedDrawer = {
+type RenderedDialog = {
   queryClient: InstanceType<typeof QueryClient>
 }
 
@@ -50,7 +57,7 @@ const apiClient = api as unknown as MockableApi
 const originalGet = apiClient.get
 const originalPost = apiClient.post
 const originalPut = apiClient.put
-let renderedDrawer: RenderedDrawer | null = null
+let renderedDialog: RenderedDialog | null = null
 
 function installApiFixtures(
   createdPayloads: Array<Record<string, unknown>>,
@@ -60,6 +67,24 @@ function installApiFixtures(
     switch (url) {
       case '/api/status':
         return { data: { data: { default_use_auto_group: true } } }
+      case '/api/token/group-metrics':
+        return {
+          data: {
+            success: true,
+            data: {
+              groups: [
+                {
+                  group: 'vip',
+                  success_rate: 98.76,
+                  recent_success_series: [
+                    { ts: 3600, success_rate: 0 },
+                    { ts: 7200, success_rate: 100 },
+                  ],
+                },
+              ],
+            },
+          },
+        }
       case '/api/user/models':
         return { data: { success: true, data: [] } }
       case '/api/user/self/groups':
@@ -123,7 +148,7 @@ function installApiFixtures(
   }
 }
 
-async function renderCreateDrawer(smartRoutingTemplates = true): Promise<void> {
+async function renderCreateDialog(smartRoutingTemplates = true): Promise<void> {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -190,13 +215,13 @@ async function renderCreateDrawer(smartRoutingTemplates = true): Promise<void> {
     },
     { updatedAt: freshAt }
   )
-  renderedDrawer = { queryClient }
+  renderedDialog = { queryClient }
 
   render(
     <QueryClientProvider client={queryClient}>
       <I18nextProvider i18n={i18n}>
         <ApiKeysProvider>
-          <ApiKeysMutateDrawer open onOpenChange={() => undefined} />
+          <ApiKeysMutateDialog open onOpenChange={() => undefined} />
         </ApiKeysProvider>
       </I18nextProvider>
     </QueryClientProvider>
@@ -223,7 +248,7 @@ function findButton(text: string, required = true): HTMLButtonElement | null {
 }
 
 function getControlByLabel(labelText: 'Name' | 'Quantity'): HTMLInputElement
-function getControlByLabel(labelText: 'Group'): HTMLButtonElement
+function getControlByLabel(labelText: 'Group'): HTMLElement
 function getControlByLabel(labelText: 'Auto group order'): HTMLElement
 function getControlByLabel(labelText: string): HTMLElement {
   const label = [...document.querySelectorAll<HTMLLabelElement>('label')].find(
@@ -256,7 +281,9 @@ function selectComboboxOption(
 ): void {
   fireEvent.click(trigger)
   const option = [
-    ...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]'),
+    ...document.querySelectorAll<HTMLElement>(
+      '[data-slot="popover-content"] [data-slot="command-item"]'
+    ),
   ].find((candidate) => candidate.textContent?.includes(optionDescription))
   if (!option) {
     throw new Error(`Expected option containing "${optionDescription}"`)
@@ -269,20 +296,52 @@ afterEach(() => {
   apiClient.post = originalPost
   apiClient.put = originalPut
   localStorage.clear()
-  if (renderedDrawer) {
-    renderedDrawer.queryClient.clear()
-    renderedDrawer = null
+  if (renderedDialog) {
+    renderedDialog.queryClient.clear()
+    renderedDialog = null
   }
 })
 
-describe('API keys mutate drawer Auto group integration', () => {
+describe('API keys mutate dialog Auto group integration', () => {
+  test('shows real per-group status and keeps key creation available if metrics cannot load', async () => {
+    const createdPayloads: Array<Record<string, unknown>> = []
+    installApiFixtures(createdPayloads, false)
+    const fixtureGet = apiClient.get
+    await renderCreateDialog(false)
+    const vip = screen.getByRole('option', { name: /Priority access/ })
+    await waitFor(() => expect(vip).toHaveTextContent('98.76%'))
+    expect(
+      within(vip).getByRole('img', { name: 'Success rate' }).children
+    ).toHaveLength(2)
+    const ordinary = screen.getByRole('option', { name: /Standard access/ })
+    expect(
+      within(ordinary).getByRole('img', {
+        name: 'No performance data available',
+      })
+    ).toHaveTextContent('—')
+    apiClient.get = async (url, data) => {
+      if (url === '/api/token/group-metrics') {
+        throw new Error('Metrics unavailable')
+      }
+      return fixtureGet(url, data)
+    }
+    await renderedDialog?.queryClient.invalidateQueries({
+      queryKey: ['token-group-metrics'],
+    })
+    expect(findButton('Save changes', true)).toBeEnabled()
+    changeInput(getControlByLabel('Name'), 'metrics-fallback')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(createdPayloads).toHaveLength(1))
+    expect(createdPayloads[0]?.group).toBe('auto')
+  })
+
   test('inherits the root Auto order and sends an empty override for every batch-created key', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads, false)
-    await renderCreateDrawer(false)
+    await renderCreateDialog(false)
 
-    const groupTrigger = getControlByLabel('Group')
-    expect(groupTrigger.textContent?.includes('auto')).toBe(true)
+    expect(screen.getByRole('dialog', { name: 'Create API Key' })).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent('auto')
     expect(
       document.body.textContent?.includes(
         'Using the complete global Auto order (2 groups)'
@@ -312,7 +371,7 @@ describe('API keys mutate drawer Auto group integration', () => {
   test('preserves an unsaved custom order and mode after Auto to ordinary to Auto changes', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads, false)
-    await renderCreateDrawer(false)
+    await renderCreateDialog(false)
 
     const autoOrderControl = getControlByLabel('Auto group order')
     const addGroupTrigger = autoOrderControl.querySelector<HTMLButtonElement>(
@@ -331,10 +390,9 @@ describe('API keys mutate drawer Auto group integration', () => {
     )
     expect(findButton('Restore global Auto', true).disabled).toBe(false)
 
-    const groupTrigger = getControlByLabel('Group')
-    selectComboboxOption(groupTrigger, 'Standard access')
+    fireEvent.click(screen.getByRole('option', { name: /Standard access/ }))
     expect(document.querySelector('button[aria-label="Remove vip"]')).toBe(null)
-    selectComboboxOption(groupTrigger, 'Automatic routing')
+    fireEvent.click(screen.getByRole('option', { name: /Automatic routing/ }))
 
     expect(
       document.querySelector('button[aria-label="Remove vip"]')
@@ -351,12 +409,12 @@ describe('API keys mutate drawer Auto group integration', () => {
   })
 })
 
-describe('API keys mutate drawer routing mode', () => {
+describe('API keys mutate dialog routing mode', () => {
   test('applies a smart routing template before creating an API key', async () => {
     const user = userEvent.setup()
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads)
-    await renderCreateDrawer()
+    await renderCreateDialog()
 
     const templateTrigger = screen.getByRole('combobox', {
       name: 'Routing template',
@@ -414,7 +472,7 @@ describe('API keys mutate drawer routing mode', () => {
     const user = userEvent.setup()
     const payloads: Array<Record<string, unknown>> = []
     installApiFixtures(payloads)
-    await renderCreateDrawer()
+    await renderCreateDialog()
     const template = screen.getByRole('combobox', { name: 'Routing template' })
     await waitFor(() => expect(template).toHaveTextContent('Claude'))
     expect(screen.getByRole('radio', { name: 'Single group' })).toBeEnabled()
@@ -435,7 +493,7 @@ describe('API keys mutate drawer routing mode', () => {
   test('keyboard navigation switches routing modes and reattaches a selected template', async () => {
     const user = userEvent.setup()
     installApiFixtures([])
-    await renderCreateDrawer()
+    await renderCreateDialog()
     const template = screen.getByRole('radio', { name: 'Use template' })
     await waitFor(() => expect(template).toBeChecked())
     template.focus()
@@ -505,12 +563,12 @@ describe('API keys mutate drawer routing mode', () => {
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
       })
-      renderedDrawer = { queryClient }
+      renderedDialog = { queryClient }
       render(
         <QueryClientProvider client={queryClient}>
           <I18nextProvider i18n={i18n}>
             <ApiKeysProvider>
-              <ApiKeysMutateDrawer
+              <ApiKeysMutateDialog
                 open
                 currentRow={key}
                 onOpenChange={() => undefined}
@@ -547,13 +605,13 @@ describe('API keys mutate drawer routing mode', () => {
     const user = userEvent.setup()
     const payloads: Array<Record<string, unknown>> = []
     installApiFixtures(payloads)
-    await renderCreateDrawer()
+    await renderCreateDialog()
     await waitFor(() =>
       expect(screen.getByRole('radio', { name: 'Use template' })).toBeChecked()
     )
     act(() => {
-      const client = renderedDrawer?.queryClient
-      if (!client) throw new Error('Expected an initialized key drawer')
+      const client = renderedDialog?.queryClient
+      if (!client) throw new Error('Expected an initialized key dialog')
       const data = client.getQueryData<{ success: boolean; data: unknown[] }>([
         'token-smart-routing-templates',
       ])
@@ -600,7 +658,7 @@ describe('API keys mutate drawer routing mode', () => {
   test('disables press scaling on the advanced settings trigger', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads, false)
-    await renderCreateDrawer(false)
+    await renderCreateDialog(false)
 
     const advancedTrigger = findButton('Advanced Settings', true)
     expect(advancedTrigger).toHaveAttribute('data-press-animation', 'none')
@@ -613,7 +671,7 @@ describe('API keys mutate drawer routing mode', () => {
   test('switches between single-group and group-routing cards', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads, false)
-    await renderCreateDrawer(false)
+    await renderCreateDialog(false)
 
     const modeCards = [
       ...document.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
@@ -704,13 +762,13 @@ describe('API key expiry across editing sessions', () => {
       const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false } },
       })
-      renderedDrawer = { queryClient }
+      renderedDialog = { queryClient }
       const close = vi.fn()
       const tree = (currentRow: ApiKey, open: boolean) => (
         <QueryClientProvider client={queryClient}>
           <I18nextProvider i18n={i18n}>
             <ApiKeysProvider>
-              <ApiKeysMutateDrawer
+              <ApiKeysMutateDialog
                 open={open}
                 currentRow={currentRow}
                 onOpenChange={close}
@@ -782,7 +840,7 @@ describe('API key expiry across editing sessions', () => {
     async (action) => {
       const payloads: Array<Record<string, unknown>> = []
       installApiFixtures(payloads)
-      await renderCreateDrawer()
+      await renderCreateDialog()
       changeInput(getControlByLabel('Name'), 'no-expiry')
       fireEvent.click(screen.getByRole('button', { name: '1 Month' }))
       expect(screen.getByRole('button', { name: 'Clear' })).toBeVisible()
@@ -802,11 +860,11 @@ describe('API key expiry across editing sessions', () => {
   )
 })
 
-describe('API keys mutate drawer user quota query switch', () => {
+describe('API keys mutate dialog user quota query switch', () => {
   test('sends false for a new key after the switch, which starts on, is turned off', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads)
-    await renderCreateDrawer()
+    await renderCreateDialog()
 
     fireEvent.click(findButton('Advanced Settings', true))
     const quotaQuerySwitch = await screen.findByRole('switch', {
@@ -829,14 +887,14 @@ describe('API key batch editing', () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     })
-    renderedDrawer = { queryClient }
+    renderedDialog = { queryClient }
     const onOpenChange = vi.fn()
     const onBatchSuccess = vi.fn()
     render(
       <QueryClientProvider client={queryClient}>
         <I18nextProvider i18n={i18n}>
           <ApiKeysProvider>
-            <ApiKeysMutateDrawer
+            <ApiKeysMutateDialog
               open
               batchIds={[11, 12]}
               onOpenChange={onOpenChange}

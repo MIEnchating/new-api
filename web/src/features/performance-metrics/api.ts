@@ -18,7 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
-import type { PerformanceMetricsData, PerfSummaryAllData } from './types'
+import type {
+  GroupPerformanceSummary,
+  PerformanceMetricsData,
+  PerfSummaryAllData,
+} from './types'
 
 export async function getDashboardPerfMetricsSummary(
   hours = 24
@@ -53,5 +57,10 @@ export async function getPerfMetrics(
       hours,
     },
   })
+  return res.data
+}
+
+export async function getTokenGroupMetrics(): Promise<GroupPerformanceSummary> {
+  const res = await api.get<GroupPerformanceSummary>('/api/token/group-metrics')
   return res.data
 }

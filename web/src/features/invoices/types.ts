@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { InvoiceTemplateInput } from './lib/schema'
+
 export type InvoiceStatus = 'pending' | 'issued' | 'rejected' | 'withdrawn'
 export interface InvoiceOrder {
   id: number
@@ -104,4 +106,8 @@ export interface InvoiceSettings {
   copy_fields?: InvoiceCopyField[]
   application_days: number
   minimum_amount: number
+}
+
+export type InvoiceTemplate = InvoiceTemplateInput & {
+  id: number
 }

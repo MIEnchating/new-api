@@ -57,6 +57,52 @@ func GetSelfInvoiceRequests(c *gin.Context) {
 	common.ApiSuccess(c, page)
 }
 
+func GetInvoiceTemplates(c *gin.Context) {
+	templates, err := model.GetInvoiceTemplates(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, templates)
+}
+
+func SaveInvoiceTemplate(c *gin.Context) {
+	id := 0
+	if value := c.Param("template_id"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed <= 0 {
+			common.ApiError(c, model.ErrInvoiceTemplateNotFound)
+			return
+		}
+		id = parsed
+	}
+	var input model.InvoiceTemplateInput
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16*1024)
+	if c.ShouldBindJSON(&input) != nil {
+		common.ApiError(c, model.ErrInvoiceTemplateInput)
+		return
+	}
+	template, err := model.SaveInvoiceTemplate(c.GetInt("id"), id, input)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, template)
+}
+
+func DeleteInvoiceTemplate(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("template_id"))
+	if err != nil || id <= 0 {
+		common.ApiError(c, model.ErrInvoiceTemplateNotFound)
+		return
+	}
+	if err := model.DeleteInvoiceTemplate(c.GetInt("id"), id); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, nil)
+}
+
 func WithdrawInvoiceRequest(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil || id <= 0 {

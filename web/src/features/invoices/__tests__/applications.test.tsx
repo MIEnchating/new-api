@@ -38,8 +38,9 @@ import { InvoiceOrderPicker } from '../components/order-picker'
 import { InvoiceProcessDialog } from '../components/process-dialog'
 import { InvoiceRequestList } from '../components/request-list'
 import { InvoiceSettingsDialog } from '../components/settings'
+import { InvoiceTemplatesDialog } from '../components/templates-dialog'
 import { InvoicesPage } from '../index'
-import type { InvoiceRequest } from '../types'
+import type { InvoiceRequest, InvoiceTemplate } from '../types'
 
 const clients: QueryClient[] = []
 afterEach(() => {
@@ -48,7 +49,11 @@ afterEach(() => {
   useAuthStore.getState().auth.setUser(null)
 })
 
-function renderInvoice(ui?: React.ReactNode, minimumAmount: number | null = 0) {
+function renderInvoice(
+  ui?: React.ReactNode,
+  minimumAmount: number | null = 0,
+  templates: InvoiceTemplate[] | null = []
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -70,6 +75,13 @@ function renderInvoice(ui?: React.ReactNode, minimumAmount: number | null = 0) {
         'remark',
       ],
     })
+  }
+  if (templates !== null) {
+    client.setQueryDefaults(['invoice-templates'], { staleTime: Infinity })
+    client.setQueryData(
+      ['invoice-templates', useAuthStore.getState().auth.user?.id],
+      templates
+    )
   }
   clients.push(client)
   return render(
@@ -95,6 +107,20 @@ const pending: InvoiceRequest = {
   invoice_url: '',
   process_note: '',
   orders: [{ id: 1, trade_no: 'order-one', money: 10 }],
+}
+
+const template: InvoiceTemplate = {
+  id: 10,
+  name: 'Main company',
+  is_default: true,
+  title_type: 'company',
+  title: pending.title,
+  tax_id: pending.tax_id,
+  email: pending.email,
+  invoice_address: '',
+  invoice_phone: '',
+  bank_name: '',
+  bank_account: '',
 }
 
 it('lets administrators mark a paid order as invoiced from invoice management', async () => {
@@ -1277,11 +1303,513 @@ it('cancels the application dialog and restores focus without submitting', async
   expect(screen.getByLabelText('Invoice amount')).toHaveTextContent(/^0$/)
 })
 
+it('lets applicants choose an invoice template without reusing orders or remarks', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/user/invoices/templates'
+          ? [
+              template,
+              {
+                ...template,
+                id: 11,
+                name: 'Other company',
+                title: 'Other Ltd',
+                tax_id: 'OTHER',
+                email: 'other@example.com',
+                is_default: false,
+              },
+            ]
+          : { total: 0, items: [] },
+    },
+  }))
+  renderInvoice(<InvoiceApplicationForm onSubmitted={vi.fn()} />, 0, null)
+  const templates = await screen.findByRole('combobox', {
+    name: 'Invoice template',
+  })
+  await waitFor(() =>
+    expect(screen.getByLabelText('Invoice title')).toHaveValue(pending.title)
+  )
+  await user.selectOptions(templates, '11')
+  expect(screen.getByLabelText('Invoice title')).toHaveValue('Other Ltd')
+  expect(screen.getByLabelText('Tax identification number')).toHaveValue(
+    'OTHER'
+  )
+  expect(screen.getByLabelText('Invoice email')).toHaveValue(
+    'other@example.com'
+  )
+  expect(screen.getByLabelText('Remarks')).toHaveValue('')
+  expect(screen.getByLabelText('Invoice amount')).toHaveTextContent(/^0$/)
+  await user.selectOptions(templates, '')
+  expect(screen.getByLabelText('Invoice title')).toHaveValue('')
+})
+
+it('reuses the default invoice template after reopening without reusing orders or remarks', async () => {
+  const user = userEvent.setup()
+  useAuthStore.getState().auth.setUser({
+    id: 8,
+    username: 'owner',
+    role: 1,
+    email: 'bound@example.com',
+  })
+  const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/user/invoices/templates'
+          ? [
+              {
+                ...template,
+                invoice_address: '12 Main Street',
+                invoice_phone: '123456',
+                bank_name: 'Example Bank',
+                bank_account: '0012345',
+              },
+            ]
+          : { total: 0, items: [] },
+    },
+  }))
+  renderInvoice(undefined, 0, null)
+  await user.click(screen.getByRole('button', { name: 'Request invoice' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Invoice title')).toHaveValue(pending.title)
+  )
+  expect(screen.getByLabelText('Tax identification number')).toHaveValue(
+    pending.tax_id
+  )
+  expect(screen.getByLabelText('Invoice email')).toHaveValue(pending.email)
+  await user.click(
+    screen.getByRole('button', { name: 'Optional invoice details' })
+  )
+  for (const [label, value] of [
+    ['Invoice address', '12 Main Street'],
+    ['Invoice phone number', '123456'],
+    ['Bank name', 'Example Bank'],
+    ['Bank account number', '0012345'],
+  ]) {
+    expect(screen.getByLabelText(label)).toHaveValue(value)
+  }
+  expect(screen.getByLabelText('Remarks')).toHaveValue('')
+  expect(screen.getByLabelText('Invoice amount')).toHaveTextContent(/^0$/)
+  expect(get).toHaveBeenCalledWith('/api/user/invoices/templates')
+  await user.clear(screen.getByLabelText('Invoice title'))
+  await user.type(screen.getByLabelText('Invoice title'), 'Unsaved change')
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  await user.click(screen.getByRole('button', { name: 'Request invoice' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Invoice title')).toHaveValue(pending.title)
+  )
+})
+
+it('keeps typed details and selected orders when templates arrive late', async () => {
+  const user = userEvent.setup()
+  let resolveHistory!: (value: unknown) => void
+  const history = new Promise((resolve) => {
+    resolveHistory = resolve
+  })
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/user/invoices/templates') return history
+    return {
+      data: { success: true, data: { total: 1, items: [pending.orders[0]] } },
+    }
+  })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: pending } })
+  renderInvoice(<InvoiceApplicationForm onSubmitted={vi.fn()} />, 0, null)
+  await user.type(screen.getByLabelText('Invoice title'), 'New Company')
+  await user.type(screen.getByLabelText('Invoice email'), 'new@example.com')
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'Select order order-one' })
+  )
+  await user.type(screen.getByLabelText('Remarks'), 'Current application')
+  await act(async () =>
+    resolveHistory({
+      data: { success: true, data: [template] },
+    })
+  )
+  await waitFor(() =>
+    expect(screen.getByLabelText('Tax identification number')).toHaveValue(
+      pending.tax_id
+    )
+  )
+  expect(screen.getByLabelText('Invoice title')).toHaveValue('New Company')
+  expect(screen.getByLabelText('Invoice email')).toHaveValue('new@example.com')
+  expect(screen.getByLabelText('Remarks')).toHaveValue('Current application')
+  expect(screen.getByLabelText('Invoice amount')).toHaveTextContent(/^10$/)
+  await user.click(
+    screen.getByRole('button', { name: 'Submit invoice application' })
+  )
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/user/invoices',
+      expect.objectContaining({
+        order_ids: [1],
+        title: 'New Company',
+        email: 'new@example.com',
+        remark: 'Current application',
+      })
+    )
+  )
+})
+
+it('keeps the saved default unchanged after submitting temporary edits and remounting', async () => {
+  const user = userEvent.setup()
+  let latest = pending
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/user/invoices/templates'
+          ? [template]
+          : {
+              total: 1,
+              items:
+                url === '/api/user/invoices/eligible'
+                  ? [pending.orders[0]]
+                  : [latest],
+            },
+    },
+  }))
+  vi.spyOn(api, 'post').mockImplementation(async (_url, body) => {
+    latest = { ...pending, ...(body as Partial<InvoiceRequest>), id: 5 }
+    return { data: { success: true, data: latest } }
+  })
+  const page = renderInvoice(undefined, 0, null)
+  await user.click(screen.getByRole('button', { name: 'Request invoice' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Invoice title')).toHaveValue(pending.title)
+  )
+  await user.clear(screen.getByLabelText('Invoice title'))
+  await user.type(screen.getByLabelText('Invoice title'), 'Updated Company')
+  await user.clear(screen.getByLabelText('Invoice email'))
+  await user.type(screen.getByLabelText('Invoice email'), 'updated@example.com')
+  await user.type(screen.getByLabelText('Remarks'), 'One-time note')
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'Select order order-one' })
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Submit invoice application' })
+  )
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  await user.click(screen.getByRole('button', { name: 'Request invoice' }))
+  expect(screen.getByLabelText('Invoice title')).toHaveValue(pending.title)
+  expect(screen.getByLabelText('Invoice email')).toHaveValue(pending.email)
+  expect(screen.getByLabelText('Invoice amount')).toHaveTextContent(/^0$/)
+  expect(screen.getByLabelText('Remarks')).toHaveValue('')
+  page.unmount()
+  renderInvoice(undefined, 0, null)
+  await user.click(screen.getByRole('button', { name: 'Request invoice' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Invoice title')).toHaveValue(pending.title)
+  )
+  expect(screen.getByLabelText('Invoice email')).toHaveValue(pending.email)
+})
+
+it('does not reuse another account’s invoice details when the current user changes', async () => {
+  const user = userEvent.setup()
+  useAuthStore.getState().auth.setUser({
+    id: 8,
+    username: 'owner',
+    role: 1,
+    email: 'owner@example.com',
+  })
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/user/invoices/templates') {
+      const items =
+        useAuthStore.getState().auth.user?.id === 8 ? [template] : []
+      return { data: { success: true, data: items } }
+    }
+    return { data: { success: true, data: { total: 0, items: [] } } }
+  })
+  renderInvoice(undefined, 0, null)
+  await user.click(screen.getByRole('button', { name: 'Request invoice' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('Invoice title')).toHaveValue(pending.title)
+  )
+  act(() =>
+    useAuthStore.getState().auth.setUser({
+      id: 9,
+      username: 'other',
+      role: 1,
+      email: 'other@example.com',
+    })
+  )
+  await waitFor(() =>
+    expect(screen.getByLabelText('Invoice title')).toHaveValue('')
+  )
+  expect(screen.getByLabelText('Tax identification number')).toHaveValue('')
+  expect(screen.getByLabelText('Invoice email')).toHaveValue(
+    'other@example.com'
+  )
+})
+
+it('allows manual invoice entry when templates fail and retries without overwriting edits', async () => {
+  const user = userEvent.setup()
+  let failed = true
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/user/invoices/templates') {
+      if (failed) throw new Error('History unavailable')
+      return { data: { success: true, data: [template] } }
+    }
+    return {
+      data: { success: true, data: { total: 1, items: [pending.orders[0]] } },
+    }
+  })
+  renderInvoice(<InvoiceApplicationForm onSubmitted={vi.fn()} />, 0, null)
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'Select order order-one' })
+  )
+  await user.type(screen.getByLabelText('Invoice title'), 'Manual Company')
+  await user.type(screen.getByLabelText('Tax identification number'), 'MANUAL')
+  await user.type(screen.getByLabelText('Invoice email'), 'manual@example.com')
+  expect(
+    screen.getByRole('button', { name: 'Submit invoice application' })
+  ).toBeEnabled()
+  failed = false
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Retry' })
+    ).not.toBeInTheDocument()
+  )
+  expect(screen.getByLabelText('Invoice title')).toHaveValue('Manual Company')
+  expect(screen.getByLabelText('Tax identification number')).toHaveValue(
+    'MANUAL'
+  )
+  expect(screen.getByLabelText('Invoice email')).toHaveValue(
+    'manual@example.com'
+  )
+})
+
+it('saves current details as a template without submitting orders and retains input after save failure', async () => {
+  const user = userEvent.setup()
+  let templates: InvoiceTemplate[] = []
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/user/invoices/templates'
+          ? templates
+          : { total: 1, items: [pending.orders[0]] },
+    },
+  }))
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({ data: { success: false, message: 'Save failed' } })
+    .mockImplementation(async (_url, body) => {
+      const saved = { ...(body as InvoiceTemplate), id: 12, is_default: true }
+      templates = [saved]
+      return { data: { success: true, data: saved } }
+    })
+  renderInvoice(<InvoiceApplicationForm onSubmitted={vi.fn()} />, 0, null)
+  await user.click(
+    screen.getByRole('button', { name: 'Save as invoice template' })
+  )
+  expect(
+    screen.queryByRole('dialog', { name: 'Save invoice template' })
+  ).not.toBeInTheDocument()
+  await user.type(screen.getByLabelText('Invoice title'), 'Current Company')
+  await user.type(screen.getByLabelText('Tax identification number'), 'CURRENT')
+  await user.type(screen.getByLabelText('Invoice email'), 'current@example.com')
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'Select order order-one' })
+  )
+  await user.type(screen.getByLabelText('Remarks'), 'Current note')
+  await user.click(
+    screen.getByRole('button', { name: 'Save as invoice template' })
+  )
+  const editor = await screen.findByRole('dialog', {
+    name: 'Save invoice template',
+  })
+  const name = within(editor).getByLabelText('Template name')
+  expect(name).toHaveValue('Current Company')
+  await user.clear(name)
+  await user.type(name, 'Saved company')
+  await user.click(
+    within(editor).getByRole('checkbox', { name: 'Set as default' })
+  )
+  await user.click(within(editor).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+  await waitFor(() =>
+    expect(within(editor).getByRole('button', { name: 'Save' })).toBeEnabled()
+  )
+  expect(name).toHaveValue('Saved company')
+  await user.click(within(editor).getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('dialog', { name: 'Save invoice template' })
+    ).not.toBeInTheDocument()
+  )
+  expect(post).toHaveBeenLastCalledWith('/api/user/invoices/templates', {
+    name: 'Saved company',
+    is_default: true,
+    title_type: 'company',
+    title: 'Current Company',
+    tax_id: 'CURRENT',
+    email: 'current@example.com',
+    invoice_address: '',
+    invoice_phone: '',
+    bank_name: '',
+    bank_account: '',
+  })
+  expect(
+    screen.getByRole('combobox', { name: 'Invoice template' })
+  ).toHaveValue('12')
+  expect(screen.getByLabelText('Invoice amount')).toHaveTextContent(/^10$/)
+  expect(screen.getByLabelText('Remarks')).toHaveValue('Current note')
+})
+
+it('edits a saved invoice template and changes the default explicitly', async () => {
+  const user = userEvent.setup()
+  let templates = [
+    template,
+    { ...template, id: 11, name: 'Branch', is_default: false },
+  ]
+  vi.spyOn(api, 'get').mockImplementation(async () => ({
+    data: { success: true, data: templates },
+  }))
+  const put = vi.spyOn(api, 'put').mockImplementation(async (url, body) => {
+    const id = Number(String(url).split('/').at(-1))
+    const saved = { ...(body as InvoiceTemplate), id }
+    templates = templates.map((item) =>
+      item.id === id
+        ? saved
+        : { ...item, is_default: saved.is_default ? false : item.is_default }
+    )
+    return { data: { success: true, data: saved } }
+  })
+  renderInvoice(<InvoiceTemplatesDialog />, 0, null)
+  await user.click(screen.getByRole('button', { name: 'Invoice templates' }))
+  const branch = await screen.findByRole('listitem', { name: 'Branch' })
+  await user.click(within(branch).getByRole('button', { name: 'Edit' }))
+  const editor = await screen.findByRole('dialog', {
+    name: 'Edit invoice template',
+  })
+  await user.clear(within(editor).getByLabelText('Invoice title'))
+  await user.type(within(editor).getByLabelText('Invoice title'), 'Branch Ltd')
+  await user.click(within(editor).getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('dialog', { name: 'Edit invoice template' })
+    ).not.toBeInTheDocument()
+  )
+  expect(await screen.findByText('Branch Ltd')).toBeVisible()
+  await user.click(
+    within(branch).getByRole('button', { name: 'Set as default' })
+  )
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/user/invoices/templates/11',
+      expect.objectContaining({ title: 'Branch Ltd', is_default: true })
+    )
+  )
+  await waitFor(() =>
+    expect(
+      within(branch).queryByRole('button', { name: 'Set as default' })
+    ).not.toBeInTheDocument()
+  )
+  expect(within(branch).getByText('Default')).toBeVisible()
+})
+
+it('confirms template deletion and keeps the confirmation open after failure until retry succeeds', async () => {
+  const user = userEvent.setup()
+  let templates = [template]
+  vi.spyOn(api, 'get').mockImplementation(async () => ({
+    data: { success: true, data: templates },
+  }))
+  const remove = vi
+    .spyOn(api, 'delete')
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Delete failed' },
+    })
+    .mockImplementation(async () => {
+      templates = []
+      return { data: { success: true, data: null } }
+    })
+  renderInvoice(<InvoiceTemplatesDialog />, 0, null)
+  await user.click(screen.getByRole('button', { name: 'Invoice templates' }))
+  await user.click(await screen.findByRole('button', { name: 'Delete' }))
+  let confirmation = screen.getByRole('alertdialog')
+  await user.click(within(confirmation).getByRole('button', { name: 'Cancel' }))
+  expect(remove).not.toHaveBeenCalled()
+  await user.click(screen.getByRole('button', { name: 'Delete' }))
+  confirmation = screen.getByRole('alertdialog')
+  await user.click(within(confirmation).getByRole('button', { name: 'Delete' }))
+  await waitFor(() => expect(remove).toHaveBeenCalledTimes(1))
+  await waitFor(() =>
+    expect(
+      within(confirmation).getByRole('button', { name: 'Delete' })
+    ).toBeEnabled()
+  )
+  await user.click(within(confirmation).getByRole('button', { name: 'Delete' }))
+  expect(await screen.findByText('No invoice templates')).toBeVisible()
+  expect(remove).toHaveBeenLastCalledWith('/api/user/invoices/templates/10')
+  await waitFor(() =>
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  )
+})
+
+it('retries loading templates and allows creation from the empty template manager', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get')
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValue({ data: { success: true, data: [] } })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: template } })
+  renderInvoice(<InvoiceTemplatesDialog />, 0, null)
+  await user.click(screen.getByRole('button', { name: 'Invoice templates' }))
+  expect(
+    screen.getByRole('button', { name: 'Add invoice template' })
+  ).toBeDisabled()
+  await user.click(await screen.findByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('No invoice templates')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Add invoice template' }))
+  const editor = await screen.findByRole('dialog', {
+    name: 'Save invoice template',
+  })
+  await user.type(
+    within(editor).getByLabelText('Template name'),
+    'Main company'
+  )
+  await user.type(
+    within(editor).getByLabelText('Invoice title'),
+    'Example Company'
+  )
+  await user.type(
+    within(editor).getByLabelText('Tax identification number'),
+    'TAX123'
+  )
+  await user.type(
+    within(editor).getByLabelText('Invoice email'),
+    'billing@example.com'
+  )
+  await user.click(within(editor).getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/user/invoices/templates',
+      expect.objectContaining({
+        name: 'Main company',
+        title: 'Example Company',
+      })
+    )
+  )
+})
+
 it('prefills the bound email on opening, accepts edits, and resets on reopening', async () => {
   const user = userEvent.setup()
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: { total: 0, items: [] } },
-  })
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/user/invoices/templates' ? [] : { total: 0, items: [] },
+    },
+  }))
   renderInvoice()
   act(() =>
     useAuthStore.getState().auth.setUser({

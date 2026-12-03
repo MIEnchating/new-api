@@ -35,7 +35,7 @@ import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { ApiKeyTemplatesDialog } from '../api-key-templates-dialog'
-import { ApiKeysMutateDrawer } from '../api-keys-mutate-drawer'
+import { ApiKeysMutateDialog } from '../api-keys-mutate-dialog'
 import { ApiKeysProvider } from '../api-keys-provider'
 import { TemplateKeysCopyButton } from '../template-keys-copy-button'
 
@@ -49,7 +49,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function renderTemplates(role: number = ROLE.USER, withKeyDrawer = false) {
+function renderTemplates(role: number = ROLE.USER, withKeyDialog = false) {
   useAuthStore.getState().auth.setUser({ id: 7, username: 'owner', role })
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -60,8 +60,8 @@ function renderTemplates(role: number = ROLE.USER, withKeyDrawer = false) {
     <QueryClientProvider client={client}>
       <ApiKeysProvider>
         <ApiKeyTemplatesDialog />
-        {withKeyDrawer && (
-          <ApiKeysMutateDrawer open={false} onOpenChange={() => undefined} />
+        {withKeyDialog && (
+          <ApiKeysMutateDialog open={false} onOpenChange={() => undefined} />
         )}
       </ApiKeysProvider>
     </QueryClientProvider>

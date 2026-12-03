@@ -38,6 +38,7 @@ export type ModelPerfBadgeData = {
 
 export interface ModelPerfBadgeProps extends React.HTMLAttributes<HTMLDivElement> {
   perf: ModelPerfBadgeData | undefined
+  statusOnly?: boolean
 }
 
 const STATUS_SAMPLE_LIMIT = 24
@@ -119,22 +120,26 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
             )}
           </dd>
         </div>
-        <div title={t('Average latency')} className='shrink-0'>
-          <dt className='text-muted-foreground text-[11px] leading-4'>
-            {t('Latency short')}
-          </dt>
-          <dd className='mt-1 font-mono whitespace-nowrap'>
-            {latencyText === '—' ? '—s' : latencyText}
-          </dd>
-        </div>
-        <div title={t('Throughput')} className='shrink-0'>
-          <dt className='text-muted-foreground text-[11px] leading-4'>
-            {t('Throughput short')}
-          </dt>
-          <dd className='mt-1 font-mono whitespace-nowrap'>
-            {throughputText === '—' ? '—t/s' : throughputText}
-          </dd>
-        </div>
+        {!props.statusOnly && (
+          <>
+            <div title={t('Average latency')} className='shrink-0'>
+              <dt className='text-muted-foreground text-[11px] leading-4'>
+                {t('Latency short')}
+              </dt>
+              <dd className='mt-1 font-mono whitespace-nowrap'>
+                {latencyText === '—' ? '—s' : latencyText}
+              </dd>
+            </div>
+            <div title={t('Throughput')} className='shrink-0'>
+              <dt className='text-muted-foreground text-[11px] leading-4'>
+                {t('Throughput short')}
+              </dt>
+              <dd className='mt-1 font-mono whitespace-nowrap'>
+                {throughputText === '—' ? '—t/s' : throughputText}
+              </dd>
+            </div>
+          </>
+        )}
       </dl>
       {props.children}
     </div>

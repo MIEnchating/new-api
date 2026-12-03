@@ -83,12 +83,16 @@ const options = [
 function Harness(props: {
   initialValue: string
   options?: ApiKeyGroupOption[]
+  inline?: boolean
+  disabled?: boolean
 }) {
   const [value, setValue] = useState(props.initialValue)
 
   return (
     <I18nextProvider i18n={i18n}>
       <ApiKeyGroupCombobox
+        inline={props.inline}
+        disabled={props.disabled}
         options={props.options ?? options}
         value={value}
         onValueChange={setValue}
@@ -353,5 +357,54 @@ describe('API key group combobox', () => {
     expect(autoOption.querySelector('[data-auto-group-flow-border]')).toBe(null)
     expect(within(autoOption).getByText('Auto')).toBeInTheDocument()
     setReducedMotion(false)
+  })
+})
+
+describe('API key inline group picker', () => {
+  test('filters by vendor and searches without losing the selected group, then commits with the keyboard', async () => {
+    const user = userEvent.setup()
+    render(
+      <Harness
+        inline
+        initialValue='default'
+        options={[
+          { ...options[1], vendor: { id: 1, name: 'OpenAI' } },
+          { ...options[2], vendor: { id: 2, name: 'Anthropic' } },
+        ]}
+      />
+    )
+    expect(screen.getAllByRole('option')).toHaveLength(2)
+    await user.click(screen.getByRole('button', { name: 'Anthropic 1' }))
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    expect(
+      screen.getByRole('status', { name: 'Selected group' })
+    ).toHaveTextContent('default')
+    const search = screen.getByRole('combobox', { name: 'Search groups' })
+    await user.type(search, 'missing')
+    expect(screen.getByText('No group found.')).toBeVisible()
+    expect(
+      screen.getByRole('status', { name: 'Selected group' })
+    ).toHaveTextContent('default')
+    await user.clear(search)
+    await user.type(search, 'Priority')
+    await user.keyboard('{ArrowDown}{Enter}')
+    expect(
+      screen.getByRole('status', { name: 'Selected group' })
+    ).toHaveTextContent('vip')
+    expect(screen.getByRole('option')).toBeVisible()
+  })
+
+  test('shows empty results and prevents interaction while disabled', () => {
+    const { rerender } = render(<Harness inline initialValue='' options={[]} />)
+    expect(screen.getByText('No group found.')).toBeVisible()
+    rerender(<Harness inline disabled initialValue='' />)
+    expect(
+      screen.getByRole('combobox', { name: 'Search groups' })
+    ).toBeDisabled()
+    expect(
+      screen.getByRole('option', { name: /Priority group/ })
+    ).toHaveAttribute('aria-disabled', 'true')
+    fireEvent.click(screen.getByRole('option', { name: /Priority group/ }))
+    expect(screen.getByTestId('selected-group')).toBeEmptyDOMElement()
   })
 })

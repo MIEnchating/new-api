@@ -323,6 +323,7 @@ func migrateDB() error {
 		&BillingTransaction{},
 		&InvoiceRequest{},
 		&InvoiceRequestOrder{},
+		&InvoiceTemplate{},
 		&AffiliateReward{},
 		&PendingAffiliateUsageReward{},
 		&LotteryCampaign{},

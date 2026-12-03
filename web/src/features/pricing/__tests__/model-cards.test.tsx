@@ -38,6 +38,7 @@ import {
 import { CachedPriceCell } from '../components/cached-price-cell'
 import { ModelCard } from '../components/model-card'
 import { ModelCardGrid } from '../components/model-card-grid'
+import { ModelPerfBadge } from '../components/model-perf-badge'
 import type { PricingModel } from '../types'
 
 function pricingModel(overrides: Partial<PricingModel> = {}): PricingModel {
@@ -340,6 +341,26 @@ describe('model cards', () => {
       expect(within(metrics).getByText('42.0t/s')).toBeVisible()
     }
   )
+
+  it('shows the shared success strip without latency or throughput in status-only mode', () => {
+    render(
+      <ModelPerfBadge
+        statusOnly
+        perf={{
+          avg_latency_ms: 1200,
+          avg_tps: 42,
+          success_rate: 0,
+          recent_success_series: [{ ts: 3600, success_rate: 0 }],
+        }}
+      />
+    )
+    expect(screen.getByText('0.00%')).toBeVisible()
+    expect(
+      screen.getByRole('img', { name: 'Success rate' }).children
+    ).toHaveLength(1)
+    expect(screen.queryByText('Latency short')).not.toBeInTheDocument()
+    expect(screen.queryByText('Throughput short')).not.toBeInTheDocument()
+  })
 
   it('keeps group and recharge pricing correct when changing the token unit, including a free cache price', () => {
     const props = {

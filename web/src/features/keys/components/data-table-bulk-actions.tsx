@@ -33,7 +33,7 @@ import { copyToClipboard } from '@/lib/copy-to-clipboard'
 
 import type { ApiKey } from '../types'
 import { ApiKeysMultiDeleteDialog } from './api-keys-multi-delete-dialog'
-import { ApiKeysMutateDrawer } from './api-keys-mutate-drawer'
+import { ApiKeysMutateDialog } from './api-keys-mutate-dialog'
 import { useApiKeys } from './api-keys-provider'
 
 type DataTableBulkActionsProps<TData> = {
@@ -149,7 +149,7 @@ export function DataTableBulkActions<TData>({
         table={table}
       />
       {editingIds && (
-        <ApiKeysMutateDrawer
+        <ApiKeysMutateDialog
           open
           batchIds={editingIds}
           onOpenChange={(open) => !open && setEditingIds(null)}

@@ -75,3 +75,17 @@ export type PerfSummaryAllData = {
     recent_success_series?: Record<string, SuccessRatePoint[]>
   }
 }
+
+export type GroupPerformanceSummary = {
+  success: boolean
+  message?: string
+  data: {
+    window_start: number
+    window_end: number
+    groups: {
+      group: string
+      success_rate: number
+      recent_success_series: SuccessRatePoint[]
+    }[]
+  }
+}

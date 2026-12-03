@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -379,6 +380,61 @@ func QuerySummaryAll(hours int, groups []string, includeLegacy bool, recentModel
 			Summary: summarize(all), WindowStart: startTs, WindowEnd: endTs,
 			Models: models, RecentSuccessSeries: recentSeries,
 		}, nil
+	}
+}
+
+// QueryGroupSummary aggregates all sampled models in each permitted group.
+func QueryGroupSummary(hours int, groups []string) (GroupSummaryResult, error) {
+	for {
+		generation := metricsFlushGeneration()
+		startTs, endTs := queryWindow(perfMetricsNow(), hours)
+		allowedGroups := allowedGroupSet(groups)
+		buckets := map[string]map[int64]counters{}
+		rows, err := model.GetPerfMetricCacheBucketsAll(startTs, endTs, groups, false)
+		if err != nil {
+			return GroupSummaryResult{}, err
+		}
+		for _, row := range rows {
+			mergeModelBucket(buckets, row.Group, row.BucketTs, counters{
+				requestCount: row.RequestCount,
+				successCount: row.SuccessCount,
+			})
+		}
+		hotBuckets.Range(func(key, value any) bool {
+			k := key.(bucketKey)
+			if k.bucketTs < startTs || k.bucketTs > endTs {
+				return true
+			}
+			if allowedGroups != nil {
+				if _, ok := allowedGroups[k.group]; !ok {
+					return true
+				}
+			}
+			mergeModelBucket(buckets, k.group, k.bucketTs, value.(*atomicBucket).snapshot())
+			return true
+		})
+		if metricsFlushGeneration() != generation {
+			continue
+		}
+		names := make([]string, 0, len(buckets))
+		for name := range buckets {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		result := GroupSummaryResult{WindowStart: startTs, WindowEnd: endTs, Groups: make([]GroupSummary, 0, len(names))}
+		for _, name := range names {
+			total := counters{}
+			for _, value := range buckets[name] {
+				total.requestCount += value.requestCount
+				total.successCount += value.successCount
+			}
+			result.Groups = append(result.Groups, GroupSummary{
+				Group:               name,
+				SuccessRate:         math.Round(successRate(total)*100) / 100,
+				RecentSuccessSeries: recentSuccessSeries(buckets[name]),
+			})
+		}
+		return result, nil
 	}
 }
 

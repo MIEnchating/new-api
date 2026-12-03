@@ -22,7 +22,7 @@ import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { invoiceCopyFields } from './constants'
-import type { InvoiceApplication } from './lib/schema'
+import type { InvoiceApplication, InvoiceTemplateInput } from './lib/schema'
 import type {
   EligibleInvoiceOrder,
   InvoicePage,
@@ -36,6 +36,7 @@ import type {
   InvoiceEmailTemplates,
   InvoiceSettings,
   InvoiceCopyField,
+  InvoiceTemplate,
 } from './types'
 
 interface Response<T> {
@@ -244,6 +245,36 @@ export async function saveInvoiceCopyFields(copy_fields: InvoiceCopyField[]) {
   const response = await api.put<Response<null>>(
     '/api/user/invoices/settings',
     { copy_fields }
+  )
+  requireServerSuccess(response.data)
+}
+
+export async function getInvoiceTemplates(): Promise<InvoiceTemplate[]> {
+  const response = await api.get<Response<InvoiceTemplate[]>>(
+    '/api/user/invoices/templates'
+  )
+  return requireServerSuccess(response.data).data
+}
+
+export async function saveInvoiceTemplate(
+  input: InvoiceTemplateInput,
+  id?: number
+): Promise<InvoiceTemplate> {
+  const response = id
+    ? await api.put<Response<InvoiceTemplate>>(
+        `/api/user/invoices/templates/${id}`,
+        input
+      )
+    : await api.post<Response<InvoiceTemplate>>(
+        '/api/user/invoices/templates',
+        input
+      )
+  return requireServerSuccess(response.data).data
+}
+
+export async function deleteInvoiceTemplate(id: number): Promise<void> {
+  const response = await api.delete<Response<null>>(
+    `/api/user/invoices/templates/${id}`
   )
   requireServerSuccess(response.data)
 }

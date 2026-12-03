@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { CalendarClock, Check, Folder, Layers } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useMemo, useRef, useState, type ComponentProps } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -41,6 +41,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import type { GroupPerformanceSummary } from '@/features/performance-metrics/types'
+import { ModelPerfBadge } from '@/features/pricing/components/model-perf-badge'
 import { useMediaQuery } from '@/hooks'
 import { toIntlLocale } from '@/i18n/languages'
 import type { GroupVendor } from '@/lib/api'
@@ -64,15 +66,21 @@ export type ApiKeyGroupOption = {
   scheduleEnabled?: boolean
   scheduleActive?: boolean
   order?: number
+  performance?: GroupPerformanceSummary['data']['groups'][number]
 }
 
-type ApiKeyGroupComboboxProps = {
+type ApiKeyGroupComboboxProps = Pick<
+  ComponentProps<'div'>,
+  'id' | 'aria-describedby' | 'aria-invalid'
+> & {
+  'data-slot'?: string
   options: ApiKeyGroupOption[]
   value?: string
   onValueChange: (value: string) => void
   placeholder?: string
   disabled?: boolean
   compact?: boolean
+  inline?: boolean
 }
 
 export function ApiKeyGroupCombobox({
@@ -82,6 +90,8 @@ export function ApiKeyGroupCombobox({
   placeholder,
   disabled,
   compact = false,
+  inline = false,
+  ...controlProps
 }: ApiKeyGroupComboboxProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -153,6 +163,206 @@ export function ApiKeyGroupCombobox({
     setOpen(false)
   }
 
+  const groupPicker = (
+    <Command
+      shouldFilter={false}
+      label={inline ? t('Search groups') : t('Select a group')}
+      className={cn(inline && 'h-auto rounded-xl border p-2')}
+    >
+      <CommandInput
+        ref={searchInput}
+        aria-label={t('Search groups')}
+        placeholder={inline ? t('Search groups') : t('Search...')}
+        disabled={disabled}
+        value={searchValue}
+        onValueChange={setSearchValue}
+      />
+      <div className='mt-2 flex min-h-0 flex-col border-t sm:flex-row'>
+        {hasVendors && (
+          <nav
+            aria-label={t('Platform')}
+            className={cn(
+              'flex shrink-0 gap-1 overflow-x-auto border-b p-1.5 sm:w-40 sm:flex-col sm:overflow-x-hidden sm:overflow-y-auto sm:border-e sm:border-b-0',
+              inline
+                ? 'sm:max-h-[min(440px,55dvh)]'
+                : 'sm:max-h-[min(360px,50dvh)]'
+            )}
+            onKeyDown={(event) => {
+              // Let filter buttons handle activation independently of cmdk.
+              if (event.key === 'Enter') event.stopPropagation()
+            }}
+          >
+            {[
+              {
+                id: 'all' as const,
+                label: t('All'),
+                count: options.length,
+                icon: <Layers />,
+              },
+              ...sections.map(({ vendor, options }) => ({
+                id: vendor?.id ?? ('other' as const),
+                label: vendor?.name ?? t('Other groups'),
+                count: options.length,
+                icon: vendor ? (
+                  getLobeIcon(vendor.icon || vendor.name, 16)
+                ) : (
+                  <Folder />
+                ),
+              })),
+            ].map(({ id, label, count, icon }) => (
+              <Button
+                key={id}
+                type='button'
+                size='sm'
+                variant={platform === id ? 'secondary' : 'ghost'}
+                aria-pressed={platform === id}
+                disabled={disabled}
+                aria-label={`${label} ${formatNumber(count, locale)}`}
+                title={label}
+                className='justify-start gap-2 sm:w-full'
+                onClick={() => {
+                  setPlatform(id)
+                  searchInput.current?.focus()
+                }}
+              >
+                <span aria-hidden='true' className='shrink-0'>
+                  {icon}
+                </span>
+                <span className='truncate'>{label}</span>
+                <span className='bg-muted text-muted-foreground ms-auto rounded-full px-1.5 text-xs tabular-nums'>
+                  {formatNumber(count, locale)}
+                </span>
+              </Button>
+            ))}
+          </nav>
+        )}
+        <CommandList
+          className={cn(
+            'min-w-0 flex-1',
+            inline
+              ? 'h-80 max-h-[min(440px,55dvh)] sm:h-[min(440px,55dvh)]'
+              : 'max-h-[min(360px,50dvh)]'
+          )}
+        >
+          <CommandEmpty>{t('No group found.')}</CommandEmpty>
+          {visibleSections.map(({ vendor, options: groupOptions }) => (
+            <CommandGroup
+              key={vendor?.id ?? 'other'}
+              value={vendor ? String(vendor.id) : 'other'}
+              heading={vendor?.name ?? (hasVendors && t('Other groups'))}
+            >
+              {groupOptions.map((option) => {
+                const isAutoOption = option.value === 'auto'
+
+                return (
+                  <CommandItem
+                    key={option.value}
+                    value={option.value}
+                    data-auto-group-effect={isAutoOption ? 'option' : undefined}
+                    disabled={disabled}
+                    onSelect={() => handleSelect(option.value)}
+                    className={cn(
+                      'data-[selected=true]:bg-muted items-start gap-3 rounded-lg px-3 py-3 transition-colors',
+                      inline &&
+                        value === option.value &&
+                        'bg-primary/5 ring-primary/20 ring-1 ring-inset',
+                      isAutoOption &&
+                        cn(
+                          AUTO_GROUP_FRAME_CLASS_NAME,
+                          'border-primary/35 data-[selected=true]:border-primary/55'
+                        )
+                    )}
+                  >
+                    {isAutoOption && (
+                      <AutoGroupFlowBorder
+                        shouldReduceMotion={shouldReduceMotion}
+                      />
+                    )}
+                    <Check
+                      aria-hidden='true'
+                      className={cn(
+                        'mt-0.5 size-4',
+                        value === option.value ? 'opacity-100' : 'opacity-0'
+                      )}
+                    />
+                    <div className='min-w-0 flex-1'>
+                      <span className='block truncate font-medium'>
+                        {option.label}
+                      </span>
+                      {option.desc && (
+                        <span
+                          className={cn(
+                            'text-muted-foreground block text-xs',
+                            inline
+                              ? 'break-words whitespace-normal'
+                              : 'truncate'
+                          )}
+                        >
+                          {option.desc}
+                        </span>
+                      )}
+                      {(inline || option.performance) && (
+                        <ModelPerfBadge
+                          statusOnly
+                          className='mt-2'
+                          perf={
+                            option.performance
+                              ? {
+                                  ...option.performance,
+                                  avg_latency_ms: Number.NaN,
+                                  avg_tps: Number.NaN,
+                                }
+                              : undefined
+                          }
+                        />
+                      )}
+                    </div>
+                    <span className='flex items-center gap-1.5'>
+                      {option.scheduleEnabled && (
+                        <ScheduleIndicator active={option.scheduleActive} />
+                      )}
+                      <GroupRatioBadge
+                        ratio={option.ratio}
+                        isAuto={isAutoOption}
+                        shouldReduceMotion={shouldReduceMotion}
+                      />
+                    </span>
+                  </CommandItem>
+                )
+              })}
+            </CommandGroup>
+          ))}
+        </CommandList>
+      </div>
+    </Command>
+  )
+
+  if (inline) {
+    return (
+      <div
+        {...controlProps}
+        role='group'
+        aria-label={t('Group')}
+        className='min-w-0'
+      >
+        {groupPicker}
+        <div
+          className='text-muted-foreground mt-3 flex min-w-0 items-center gap-2 text-xs'
+          role='status'
+          aria-label={t('Selected group')}
+        >
+          {selectedOption && (
+            <Check aria-hidden='true' className='size-3.5 shrink-0' />
+          )}
+          <span className='shrink-0'>{t('Selected group')}</span>
+          <span className='text-foreground truncate font-medium'>
+            {selectedOption?.label || t('Select a group')}
+          </span>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <Popover
       open={open}
@@ -167,6 +377,7 @@ export function ApiKeyGroupCombobox({
       <PopoverTrigger
         render={
           <Button
+            {...controlProps}
             type='button'
             variant='outline'
             size={compact ? 'sm' : 'default'}
@@ -244,134 +455,7 @@ export function ApiKeyGroupCombobox({
         onTouchMove={(event) => event.stopPropagation()}
         onPointerDown={(event) => event.stopPropagation()}
       >
-        <Command shouldFilter={false} label={t('Select a group')}>
-          <CommandInput
-            ref={searchInput}
-            placeholder={t('Search...')}
-            value={searchValue}
-            onValueChange={setSearchValue}
-          />
-          <div className='mt-1 flex min-h-0 flex-col border-t sm:flex-row'>
-            {hasVendors && (
-              <nav
-                aria-label={t('Platform')}
-                className='flex shrink-0 gap-1 overflow-x-auto border-b p-1.5 sm:max-h-[min(360px,50dvh)] sm:w-40 sm:flex-col sm:overflow-x-hidden sm:overflow-y-auto sm:border-e sm:border-b-0'
-                onKeyDown={(event) => {
-                  // Let filter buttons handle activation independently of cmdk.
-                  if (event.key === 'Enter') event.stopPropagation()
-                }}
-              >
-                {[
-                  {
-                    id: 'all' as const,
-                    label: t('All'),
-                    count: options.length,
-                    icon: <Layers />,
-                  },
-                  ...sections.map(({ vendor, options }) => ({
-                    id: vendor?.id ?? ('other' as const),
-                    label: vendor?.name ?? t('Other groups'),
-                    count: options.length,
-                    icon: vendor ? (
-                      getLobeIcon(vendor.icon || vendor.name, 16)
-                    ) : (
-                      <Folder />
-                    ),
-                  })),
-                ].map(({ id, label, count, icon }) => (
-                  <Button
-                    key={id}
-                    type='button'
-                    size='sm'
-                    variant={platform === id ? 'secondary' : 'ghost'}
-                    aria-pressed={platform === id}
-                    aria-label={`${label} ${formatNumber(count, locale)}`}
-                    title={label}
-                    className='justify-start gap-2 sm:w-full'
-                    onClick={() => {
-                      setPlatform(id)
-                      searchInput.current?.focus()
-                    }}
-                  >
-                    <span aria-hidden='true' className='shrink-0'>
-                      {icon}
-                    </span>
-                    <span className='truncate'>{label}</span>
-                    <span className='bg-muted text-muted-foreground ms-auto rounded-full px-1.5 text-xs tabular-nums'>
-                      {formatNumber(count, locale)}
-                    </span>
-                  </Button>
-                ))}
-              </nav>
-            )}
-            <CommandList className='max-h-[min(360px,50dvh)] min-w-0 flex-1'>
-              <CommandEmpty>{t('No group found.')}</CommandEmpty>
-              {visibleSections.map(({ vendor, options: groupOptions }) => (
-                <CommandGroup
-                  key={vendor?.id ?? 'other'}
-                  value={vendor ? String(vendor.id) : 'other'}
-                  heading={vendor?.name ?? (hasVendors && t('Other groups'))}
-                >
-                  {groupOptions.map((option) => {
-                    const isAutoOption = option.value === 'auto'
-
-                    return (
-                      <CommandItem
-                        key={option.value}
-                        value={option.value}
-                        data-auto-group-effect={
-                          isAutoOption ? 'option' : undefined
-                        }
-                        onSelect={() => handleSelect(option.value)}
-                        className={cn(
-                          'data-[selected=true]:bg-muted items-start gap-3 rounded-lg px-3 py-3 transition-colors',
-                          isAutoOption &&
-                            cn(
-                              AUTO_GROUP_FRAME_CLASS_NAME,
-                              'border-primary/35 data-[selected=true]:border-primary/55'
-                            )
-                        )}
-                      >
-                        {isAutoOption && (
-                          <AutoGroupFlowBorder
-                            shouldReduceMotion={shouldReduceMotion}
-                          />
-                        )}
-                        <Check
-                          aria-hidden='true'
-                          className={cn(
-                            'mt-0.5 size-4',
-                            value === option.value ? 'opacity-100' : 'opacity-0'
-                          )}
-                        />
-                        <span className='min-w-0 flex-1'>
-                          <span className='block truncate font-medium'>
-                            {option.label}
-                          </span>
-                          {option.desc && (
-                            <span className='text-muted-foreground block truncate text-xs'>
-                              {option.desc}
-                            </span>
-                          )}
-                        </span>
-                        <span className='flex items-center gap-1.5'>
-                          {option.scheduleEnabled && (
-                            <ScheduleIndicator active={option.scheduleActive} />
-                          )}
-                          <GroupRatioBadge
-                            ratio={option.ratio}
-                            isAuto={isAutoOption}
-                            shouldReduceMotion={shouldReduceMotion}
-                          />
-                        </span>
-                      </CommandItem>
-                    )
-                  })}
-                </CommandGroup>
-              ))}
-            </CommandList>
-          </div>
-        </Command>
+        {groupPicker}
       </PopoverContent>
     </Popover>
   )

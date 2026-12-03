@@ -90,6 +90,20 @@ type SummaryAllResult struct {
 	RecentSuccessSeries map[string][]SuccessRatePoint `json:"recent_success_series,omitempty"`
 }
 
+// GroupSummaryResult uses the same sampled outcomes as model-square metrics.
+// Counts stay internal; groups without samples are omitted.
+type GroupSummary struct {
+	Group               string             `json:"group"`
+	SuccessRate         float64            `json:"success_rate"`
+	RecentSuccessSeries []SuccessRatePoint `json:"recent_success_series"`
+}
+
+type GroupSummaryResult struct {
+	WindowStart int64          `json:"window_start"`
+	WindowEnd   int64          `json:"window_end"`
+	Groups      []GroupSummary `json:"groups"`
+}
+
 type CacheBucketPoint struct {
 	Health       MonitorHealth `json:"health"`
 	Ts           int64         `json:"ts"`

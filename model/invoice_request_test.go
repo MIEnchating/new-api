@@ -106,7 +106,7 @@ func TestInvoiceRequestDatabase(t *testing.T) {
 			}
 			require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
 			t.Logf("%s: %s", dialect, version)
-			models := []any{&User{}, &Option{}, &InvoiceRequestOrder{}, &InvoiceRequest{}, &TopUp{}}
+			models := []any{&SystemTask{}, &InvoiceTemplate{}, &User{}, &Option{}, &InvoiceRequestOrder{}, &InvoiceRequest{}, &TopUp{}}
 			for _, upgrade := range []bool{false, true} {
 				t.Run(fmt.Sprintf("upgrade=%t", upgrade), func(t *testing.T) {
 					// Each startup uses a new connection pool, as a version upgrade does.
@@ -137,8 +137,8 @@ func TestInvoiceRequestDatabase(t *testing.T) {
 						legacyRequest.Orders = []InvoiceRequestOrder{{TopUpId: historical.Id, TradeNo: historical.TradeNo, Money: historical.Money}}
 						require.NoError(t, legacyDB.Create(&legacyRequest).Error)
 					}
-					require.NoError(t, db.AutoMigrate(&User{}, &Option{}, &TopUp{}, &InvoiceRequest{}, &InvoiceRequestOrder{}))
-					require.NoError(t, db.AutoMigrate(&User{}, &Option{}, &TopUp{}, &InvoiceRequest{}, &InvoiceRequestOrder{}))
+					require.NoError(t, db.AutoMigrate(&User{}, &Option{}, &TopUp{}, &InvoiceRequest{}, &InvoiceRequestOrder{}, &InvoiceTemplate{}, &SystemTask{}))
+					require.NoError(t, db.AutoMigrate(&User{}, &Option{}, &TopUp{}, &InvoiceRequest{}, &InvoiceRequestOrder{}, &InvoiceTemplate{}, &SystemTask{}))
 					if upgrade {
 						var preservedRequest InvoiceRequest
 						require.NoError(t, db.Preload("Orders").First(&preservedRequest, legacyRequest.Id).Error)
@@ -165,6 +165,61 @@ func TestInvoiceRequestDatabase(t *testing.T) {
 						users[i].AffCode = fmt.Sprintf("invoice-%d", users[i].Id)
 					}
 					require.NoError(t, db.Create(&users).Error)
+					t.Run("invoice templates preserve defaults, ownership and saved details", func(t *testing.T) {
+						input := InvoiceTemplateInput{Name: " 总公司 ", TitleType: "company", Title: " 测试公司 ", TaxId: " TAX123 ", Email: " billing@example.com ", InvoiceAddress: " 地址 ", InvoicePhone: " 123456 ", BankName: " 银行 ", BankAccount: " 0012345 "}
+						empty, err := GetInvoiceTemplates(1)
+						require.NoError(t, err)
+						assert.Empty(t, empty)
+						first, err := SaveInvoiceTemplate(1, 0, input)
+						require.NoError(t, err)
+						assert.True(t, first.IsDefault)
+						assert.Equal(t, "总公司", first.Name)
+						assert.Equal(t, "0012345", first.BankAccount)
+						require.NoError(t, db.AutoMigrate(&InvoiceTemplate{}))
+						require.NoError(t, db.AutoMigrate(&InvoiceTemplate{}))
+						stored, err := GetInvoiceTemplates(1)
+						require.NoError(t, err)
+						assert.Equal(t, []InvoiceTemplate{*first}, stored)
+						other, err := GetInvoiceTemplates(2)
+						require.NoError(t, err)
+						assert.Empty(t, other)
+						_, err = SaveInvoiceTemplate(2, first.Id, input)
+						require.ErrorIs(t, err, ErrInvoiceTemplateNotFound)
+						require.ErrorIs(t, DeleteInvoiceTemplate(2, first.Id), ErrInvoiceTemplateNotFound)
+						input.Name, input.IsDefault = "分公司", true
+						second, err := SaveInvoiceTemplate(1, 0, input)
+						require.NoError(t, err)
+						stored, err = GetInvoiceTemplates(1)
+						require.NoError(t, err)
+						require.Len(t, stored, 2)
+						assert.False(t, stored[0].IsDefault)
+						assert.True(t, stored[1].IsDefault)
+						input.BankAccount, input.IsDefault = "", false
+						second, err = SaveInvoiceTemplate(1, second.Id, input)
+						require.NoError(t, err)
+						assert.Empty(t, second.BankAccount)
+						assert.True(t, second.IsDefault)
+						require.NoError(t, DeleteInvoiceTemplate(1, second.Id))
+						stored, err = GetInvoiceTemplates(1)
+						require.NoError(t, err)
+						require.Len(t, stored, 1)
+						assert.True(t, stored[0].IsDefault)
+						require.NoError(t, DeleteInvoiceTemplate(1, first.Id))
+						for _, invalid := range []InvoiceTemplateInput{
+							{}, {Name: "invalid", TitleType: "company", Title: "company", TaxId: "tax", Email: "bad-email"},
+							{Name: strings.Repeat("名", 81), TitleType: "company", Title: "company", TaxId: "tax", Email: "test@example.com"},
+						} {
+							_, err := SaveInvoiceTemplate(1, 0, invalid)
+							require.ErrorIs(t, err, ErrInvoiceTemplateInput)
+						}
+						for i := range 20 {
+							input.Name = fmt.Sprintf("template-%d", i)
+							_, err := SaveInvoiceTemplate(1, 0, input)
+							require.NoError(t, err)
+						}
+						_, err = SaveInvoiceTemplate(1, 0, input)
+						require.Error(t, err)
+					})
 					invoiceSettings, err := GetInvoiceSettings()
 					require.NoError(t, err)
 					assert.Equal(t, 1000.0, invoiceSettings.MinimumAmount)
@@ -389,7 +444,7 @@ func TestInvoiceRequestDatabase(t *testing.T) {
 					require.ErrorIs(t, err, ErrInvoiceRequestProcessed)
 					_, err = CreateInvoiceRequest(1, input)
 					require.ErrorIs(t, err, ErrInvoiceRequestOrders)
-					require.NoError(t, db.AutoMigrate(&User{}, &Option{}, &TopUp{}, &InvoiceRequest{}, &InvoiceRequestOrder{}))
+					require.NoError(t, db.AutoMigrate(&User{}, &Option{}, &TopUp{}, &InvoiceRequest{}, &InvoiceRequestOrder{}, &InvoiceTemplate{}, &SystemTask{}))
 					require.NoError(t, ListInvoiceRequests(1, "", page, InvoiceSearch{}))
 					assert.Equal(t, 2, page.Total)
 					// Returning the marker permits reapplication, retaining the original history.

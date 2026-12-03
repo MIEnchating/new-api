@@ -18,8 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
-export const invoiceApplicationSchema = z.object({
-  order_ids: z.array(z.number().int().positive()).min(1).max(100),
+export const invoiceDetailsSchema = z.object({
   title_type: z.literal('company'),
   title: z.string().trim().min(1).max(200),
   tax_id: z.string().trim().min(1).max(32),
@@ -28,8 +27,21 @@ export const invoiceApplicationSchema = z.object({
   invoice_phone: z.string().trim().max(50),
   bank_name: z.string().trim().max(100),
   bank_account: z.string().trim().max(64),
+})
+
+export type InvoiceDetails = z.infer<typeof invoiceDetailsSchema>
+
+export const invoiceApplicationSchema = invoiceDetailsSchema.extend({
+  order_ids: z.array(z.number().int().positive()).min(1).max(100),
   remark: z.string().trim().max(1000),
 })
+
+export const invoiceTemplateSchema = invoiceDetailsSchema.extend({
+  name: z.string().trim().min(1).max(80),
+  is_default: z.boolean(),
+})
+
+export type InvoiceTemplateInput = z.infer<typeof invoiceTemplateSchema>
 
 export type InvoiceApplication = z.infer<typeof invoiceApplicationSchema>
 
@@ -63,3 +75,14 @@ export const invoiceSettingsSchema = z.object({
   application_days: z.number().int().min(0).max(3650),
   minimum_amount: z.number().min(0).max(1_000_000_000_000).multipleOf(0.01),
 })
+
+export const emptyInvoiceDetails: InvoiceDetails = {
+  title_type: 'company',
+  title: '',
+  tax_id: '',
+  email: '',
+  invoice_address: '',
+  invoice_phone: '',
+  bank_name: '',
+  bank_account: '',
+}
