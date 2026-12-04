@@ -21,6 +21,7 @@ import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table'
+import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -79,6 +80,8 @@ type DynamicPricingBreakdownProps = {
   matchedFixedPrice?: number
   /** Request-rule traces emitted by the settlement run. */
   requestRules?: RequestRuleTrace[] | null
+  /** Log views must distinguish missing traces from rules that did not match. */
+  requestRuleContext?: 'pricing' | 'log'
   /**
    * Hide cache-pricing columns regardless of the per-tier values. The log
    * details dialog passes this when the actual request did not consume any
@@ -292,6 +295,7 @@ export function DynamicPricingBreakdown({
   matchedBillingUnit,
   matchedFixedPrice,
   requestRules,
+  requestRuleContext = 'pricing',
   hideCacheColumns = false,
   compact = false,
   usageSchema,
@@ -727,6 +731,21 @@ export function DynamicPricingBreakdown({
           <ul className='space-y-1.5'>
             {ruleGroups.map((group) => {
               const isMatched = group.matched === true
+              const isNotMatched =
+                requestRules != null && group.matched === false
+              const showMatchStatus =
+                requestRuleContext === 'log' || requestRules != null
+              let statusLabel = ''
+              let statusVariant: 'success' | 'neutral' | 'warning' = 'warning'
+              if (isMatched) {
+                statusLabel = t('Matched')
+                statusVariant = 'success'
+              } else if (showMatchStatus) {
+                statusLabel = isNotMatched
+                  ? t('Not matched · Not applied')
+                  : t('No match record · Cannot confirm')
+                if (isNotMatched) statusVariant = 'neutral'
+              }
               const rowKey = nextOccurrenceKey(
                 `${group.conditionText || JSON.stringify(group.conditions)}:${group.multiplier}`,
                 requestRuleKeyOccurrences
@@ -735,28 +754,28 @@ export function DynamicPricingBreakdown({
                 <li
                   key={`group-${rowKey}`}
                   className={cn(
-                    'bg-muted/50 flex items-center justify-between gap-3 rounded-md border border-transparent px-3 py-2',
+                    'bg-muted/50 flex flex-wrap items-center justify-between gap-3 rounded-md border border-transparent px-3 py-2',
                     isMatched && 'border-emerald-500/40 bg-emerald-500/10'
                   )}
                 >
                   <span
                     className={cn(
-                      'text-foreground break-all',
+                      'min-w-0 break-all',
+                      isNotMatched
+                        ? 'text-muted-foreground'
+                        : 'text-foreground',
                       compact ? 'text-xs' : 'text-sm'
                     )}
                   >
                     {describeGroup(group, t, i18n.language)}
                   </span>
-                  <Badge
-                    variant='secondary'
-                    className={cn(
-                      'shrink-0 bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300',
-                      isMatched &&
-                        'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                    )}
+                  <StatusBadge
+                    variant={statusVariant}
+                    copyable={false}
+                    className='h-auto whitespace-normal'
                   >
-                    {group.multiplier}x{isMatched && ` · ${t('Matched')}`}
-                  </Badge>
+                    {group.multiplier}x{statusLabel && ` · ${statusLabel}`}
+                  </StatusBadge>
                 </li>
               )
             })}

@@ -288,6 +288,17 @@ function BillingBreakdown(props: {
         value: other.matched_tier || t('No matching results'),
       })
     }
+    if (other.request_rules != null) {
+      const appliedRules = other.request_rules.filter(
+        (rule) => rule.matched === true
+      )
+      rows.push({
+        label: t('Applied conditional multipliers'),
+        value:
+          appliedRules.map((rule) => `${rule.multiplier}x`).join(' × ') ||
+          t('None'),
+      })
+    }
   } else if (isPerCall) {
     rows.push({ label: t('Billing Mode'), value: t('Per-call') })
     if (other.model_price != null) {
@@ -1537,6 +1548,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
               matchedBillingUnit={other.billing_unit}
               matchedFixedPrice={other.fixed_price}
               requestRules={other.request_rules}
+              requestRuleContext='log'
               hideCacheColumns={!hasAnyCacheTokens(other)}
               usageSchema={billingUsageSchema}
               usageFacts={other.usage_facts}

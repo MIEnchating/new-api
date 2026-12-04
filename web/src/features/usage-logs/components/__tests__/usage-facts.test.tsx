@@ -21,6 +21,8 @@ import { render, screen, within } from '@testing-library/react'
 import i18next from 'i18next'
 import { afterEach, beforeAll, describe, expect, test } from 'vitest'
 
+import { DynamicPricingBreakdown } from '@/features/pricing/components/dynamic-pricing-breakdown'
+
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
@@ -396,4 +398,97 @@ test('shows the captured fixed upstream tier in expression billing details', () 
   })
   expect(rowValue('Fixed billing service tier')).toBe('ultrafast')
   queryClient.clear()
+})
+
+test.each([
+  { matched: true, status: '6x · Matched', applied: '6x' },
+  {
+    matched: false,
+    status: '6x · Not matched · Not applied',
+    applied: 'None',
+  },
+  {
+    matched: undefined,
+    status: '6x · No match record · Cannot confirm',
+    applied: null,
+  },
+])('log rule with matched=$matched shows its actual status', (scenario) => {
+  const condition = 'param("service_tier") == "ultrafast"'
+  const queryClient = renderDetails({
+    billing_mode: 'tiered_expr',
+    expr_b64: btoa(`tier("base", p * 2) * (${condition} ? 6 : 1)`),
+    matched_tier: 'base',
+    request_rules:
+      scenario.matched === undefined
+        ? undefined
+        : [{ cond: condition, multiplier: 6, matched: scenario.matched }],
+  })
+
+  const status = screen.getByText(scenario.status)
+  expect(status).toBeVisible()
+  expect(status).toHaveClass('h-auto', 'whitespace-normal')
+  expect(status.closest('li')).toHaveClass('flex-wrap')
+  if (scenario.matched === false) {
+    expect(status).toHaveClass('text-muted-foreground')
+  }
+  if (scenario.applied === null) {
+    expect(screen.queryByText('Applied conditional multipliers')).toBeNull()
+    expect(screen.queryByText(/Not matched/)).toBeNull()
+  } else {
+    expect(rowValue('Applied conditional multipliers')).toBe(scenario.applied)
+  }
+  queryClient.clear()
+})
+
+test('billing details list only applied factors and preserve repeated multipliers', () => {
+  const queryClient = renderDetails({
+    billing_mode: 'tiered_expr',
+    expr_b64: btoa('tier("base", p * 2)'),
+    matched_tier: 'base',
+    request_rules: [
+      { cond: 'param("a") == "yes"', multiplier: 6, matched: true },
+      { cond: 'param("b") == "yes"', multiplier: 3, matched: false },
+      { cond: 'param("c") == "yes"', multiplier: 6, matched: true },
+    ],
+  })
+  expect(rowValue('Applied conditional multipliers')).toBe('6x × 6x')
+  expect(screen.getByText('3x · Not matched · Not applied')).toBeVisible()
+  queryClient.clear()
+})
+
+test('an empty recorded rule list does not fall back to configured multipliers', () => {
+  const queryClient = renderDetails({
+    billing_mode: 'tiered_expr',
+    expr_b64: btoa(
+      'tier("base", p * 2) * (param("service_tier") == "ultrafast" ? 6 : 1)'
+    ),
+    matched_tier: 'base',
+    request_rules: [],
+  })
+  expect(rowValue('Applied conditional multipliers')).toBe('None')
+  expect(screen.queryByText('Conditional multipliers')).toBeNull()
+  expect(screen.queryByText(/6x/)).toBeNull()
+  queryClient.clear()
+})
+
+test('legacy log rules with compound conditions have unknown match status', () => {
+  const queryClient = renderDetails({
+    billing_mode: 'tiered_expr',
+    expr_b64: btoa(
+      'tier("base", p * 2) * ((param("service_tier") == "ultrafast" || header("X-Fast") == "yes") ? 6 : 1)'
+    ),
+    matched_tier: 'base',
+  })
+  expect(
+    screen.getByText('6x · No match record · Cannot confirm')
+  ).toBeVisible()
+  queryClient.clear()
+})
+
+test('pricing rules without log context show configured factors without a match verdict', () => {
+  render(
+    <DynamicPricingBreakdown billingExpr='tier("base", p * 2) * (param("service_tier") == "ultrafast" ? 6 : 1)' />
+  )
+  expect(screen.getByText('6x')).toBeVisible()
+  expect(screen.queryByText(/Cannot confirm|Not applied|Matched/)).toBeNull()
 })

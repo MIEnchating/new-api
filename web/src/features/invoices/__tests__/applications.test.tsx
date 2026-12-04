@@ -1332,7 +1332,19 @@ it('lets applicants choose an invoice template without reusing orders or remarks
   await waitFor(() =>
     expect(screen.getByLabelText('Invoice title')).toHaveValue(pending.title)
   )
-  await user.selectOptions(templates, '11')
+  expect(templates).toHaveTextContent('Main company (Default)')
+  expect(templates).toHaveAttribute('aria-expanded', 'false')
+  await user.click(templates)
+  expect(templates).toHaveAttribute('aria-expanded', 'true')
+  const options = await screen.findByRole('listbox')
+  expect(
+    within(options).getByRole('option', { name: 'Main company (Default)' })
+  ).toHaveAttribute('aria-selected', 'true')
+  await user.click(
+    within(options).getByRole('option', { name: 'Other company' })
+  )
+  expect(templates).toHaveTextContent('Other company')
+  expect(templates).toHaveAttribute('aria-expanded', 'false')
   expect(screen.getByLabelText('Invoice title')).toHaveValue('Other Ltd')
   expect(screen.getByLabelText('Tax identification number')).toHaveValue(
     'OTHER'
@@ -1342,7 +1354,11 @@ it('lets applicants choose an invoice template without reusing orders or remarks
   )
   expect(screen.getByLabelText('Remarks')).toHaveValue('')
   expect(screen.getByLabelText('Invoice amount')).toHaveTextContent(/^0$/)
-  await user.selectOptions(templates, '')
+  templates.focus()
+  await user.keyboard('{ArrowDown}')
+  await screen.findByRole('listbox')
+  await user.keyboard('{Home}{Enter}')
+  expect(templates).toHaveTextContent('No template')
   expect(screen.getByLabelText('Invoice title')).toHaveValue('')
 })
 
@@ -1419,6 +1435,9 @@ it('keeps typed details and selected orders when templates arrive late', async (
     .spyOn(api, 'post')
     .mockResolvedValue({ data: { success: true, data: pending } })
   renderInvoice(<InvoiceApplicationForm onSubmitted={vi.fn()} />, 0, null)
+  expect(
+    screen.getByRole('combobox', { name: 'Invoice template' })
+  ).toBeDisabled()
   await user.type(screen.getByLabelText('Invoice title'), 'New Company')
   await user.type(screen.getByLabelText('Invoice email'), 'new@example.com')
   await user.click(
@@ -1435,6 +1454,9 @@ it('keeps typed details and selected orders when templates arrive late', async (
       pending.tax_id
     )
   )
+  expect(
+    screen.getByRole('combobox', { name: 'Invoice template' })
+  ).toBeEnabled()
   expect(screen.getByLabelText('Invoice title')).toHaveValue('New Company')
   expect(screen.getByLabelText('Invoice email')).toHaveValue('new@example.com')
   expect(screen.getByLabelText('Remarks')).toHaveValue('Current application')
@@ -1659,7 +1681,7 @@ it('saves current details as a template without submitting orders and retains in
   })
   expect(
     screen.getByRole('combobox', { name: 'Invoice template' })
-  ).toHaveValue('12')
+  ).toHaveTextContent('Saved company (Default)')
   expect(screen.getByLabelText('Invoice amount')).toHaveTextContent(/^10$/)
   expect(screen.getByLabelText('Remarks')).toHaveValue('Current note')
 })

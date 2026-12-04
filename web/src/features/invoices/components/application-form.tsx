@@ -35,7 +35,14 @@ import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
@@ -146,6 +153,13 @@ export function InvoiceApplicationForm(props: {
     selectedOrders.length > 0 &&
     meetsMinimum &&
     !settings.isError
+  const templateOptions = [
+    { value: '', label: t('No template') },
+    ...(templates.data ?? []).map((template) => ({
+      value: String(template.id),
+      label: template.name + (template.is_default ? ` (${t('Default')})` : ''),
+    })),
+  ]
   return (
     <>
       <Dialog
@@ -316,12 +330,12 @@ export function InvoiceApplicationForm(props: {
                 <Label htmlFor={`${formId}-template`}>
                   {t('Invoice template')}
                 </Label>
-                <NativeSelect
-                  id={`${formId}-template`}
+                <Select
+                  items={templateOptions}
                   value={selectedTemplate ? String(selectedTemplate.id) : ''}
                   disabled={mutation.isPending || templates.isPending}
-                  onChange={(event) => {
-                    const id = event.target.value
+                  onValueChange={(id) => {
+                    if (id === null) return
                     setTemplateId(id)
                     const template = templates.data?.find(
                       (item) => String(item.id) === id
@@ -332,19 +346,19 @@ export function InvoiceApplicationForm(props: {
                     form.reset({ ...form.getValues(), ...details })
                   }}
                 >
-                  <NativeSelectOption value=''>
-                    {t('No template')}
-                  </NativeSelectOption>
-                  {templates.data?.map((template) => (
-                    <NativeSelectOption
-                      key={template.id}
-                      value={String(template.id)}
-                    >
-                      {template.name}
-                      {template.is_default ? ` (${t('Default')})` : ''}
-                    </NativeSelectOption>
-                  ))}
-                </NativeSelect>
+                  <SelectTrigger id={`${formId}-template`}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {templateOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </div>
               {templates.isPending && (
                 <div role='status'>
