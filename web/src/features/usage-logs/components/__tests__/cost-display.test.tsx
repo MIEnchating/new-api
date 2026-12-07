@@ -174,7 +174,7 @@ describe('log cost display', () => {
     { source: 'subscription', label: 'Subscription' },
     { source: 'wallet', label: 'Wallet' },
   ])(
-    'reveals the $source label on hover and keyboard focus',
+    'reveals and hides the $source label on hover',
     async ({ source, label }) => {
       const user = userEvent.setup()
       renderCost({
@@ -192,6 +192,23 @@ describe('log cost display', () => {
       await waitFor(() =>
         expect(screen.queryByText(label)).not.toBeInTheDocument()
       )
+    }
+  )
+
+  test.each([
+    { source: 'subscription', label: 'Subscription' },
+    { source: 'wallet', label: 'Wallet' },
+  ])(
+    'reveals the $source label on keyboard focus',
+    async ({ source, label }) => {
+      const user = userEvent.setup()
+      renderCost({
+        quota: 5000,
+        other: { billing_source: source },
+        showBillingSource: true,
+      })
+
+      const marker = screen.getByRole('img', { name: label })
       await user.tab()
       expect(marker).toHaveFocus()
       expect(await screen.findByText(label)).toBeVisible()
