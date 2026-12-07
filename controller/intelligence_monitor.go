@@ -428,6 +428,16 @@ func publishedIntelligenceTask(task *model.SystemTask, includeHTML bool, admin b
 				}
 			}
 		}
+		if channel.Endpoint == "external" {
+			single := config
+			for _, group := range config.Groups {
+				if group.Group == channel.Group {
+					single = config.ForGroup(group, channel.Model)
+					break
+				}
+			}
+			row["benchmark"] = single.Benchmark
+		}
 		if includeHTML && channel.HTML != "" {
 			row["html"] = channel.HTML
 		}
@@ -1104,12 +1114,24 @@ func (intelligenceTestHandler) Run(ctx context.Context, task *model.SystemTask, 
 				selected := job.target
 				var row intelligenceChannelResult
 				if selected.config.Mode == "external" {
-					row = runManxueIntelligenceTest(ctx, selected.config, userID)
+					// Bound all attempts together, including backoff, to ten minutes.
+					testCtx, cancelTest := context.WithTimeout(ctx, manxueTestTimeout)
+					row = retryIntelligenceRequest(testCtx, time.Second, 3, func() intelligenceChannelResult {
+						attempt := runManxueIntelligenceTest(testCtx, selected.config, userID)
+						// Only replay explicitly rejected or completed failed tests.
+						// A lost submission response may already have started a billable test.
+						attempt.noRetry = attempt.noRetry || (attempt.Error != "External intelligence test did not complete successfully" && attempt.HTTPStatus != http.StatusTooManyRequests)
+						return attempt
+					})
+					if errors.Is(testCtx.Err(), context.DeadlineExceeded) {
+						row.Error = intelligenceExternalFailure(testCtx)
+					}
+					cancelTest()
 				} else if selected.channel == nil {
 					row = intelligenceChannelResult{RequestID: common.NewRequestId(), Group: selected.config.Group, Model: selected.config.Model, Endpoint: selected.config.Endpoint, ChannelID: job.channelID, QuestionIndex: selected.questionIndex, QuestionName: selected.config.Questions[selected.questionIndex].Name, Error: "Intelligence test request failed"}
 				} else {
 					channel := *selected.channel
-					row = retryIntelligenceRequest(ctx, time.Second, func() intelligenceChannelResult {
+					row = retryIntelligenceRequest(ctx, time.Second, 6, func() intelligenceChannelResult {
 						return runIntelligenceRequest(ctx, &channel, userID, selected.config, selected.questionIndex)
 					})
 				}
@@ -1236,13 +1258,13 @@ func (intelligenceTestHandler) Run(ctx context.Context, task *model.SystemTask, 
 	}
 }
 
-// Retry failed requests up to five times (six attempts total). Backoff remains
+// Retry failed requests within the attempt limit. Backoff remains
 // inside the worker slot so retries cannot exceed the request concurrency limit.
-func retryIntelligenceRequest(ctx context.Context, delay time.Duration, attempt func() intelligenceChannelResult) intelligenceChannelResult {
+func retryIntelligenceRequest(ctx context.Context, delay time.Duration, maxAttempts int, attempt func() intelligenceChannelResult) intelligenceChannelResult {
 	started := time.Now()
 	var row intelligenceChannelResult
 	var attempts []intelligenceAttempt
-	for index := range 6 {
+	for index := range maxAttempts {
 		if ctx.Err() != nil {
 			break
 		}
@@ -1407,6 +1429,8 @@ func runManxueIntelligenceTest(ctx context.Context, config intelligenceConfig, u
 		}
 		result = readManxueTestResponse(response, &row)
 		if row.Error != "" {
+			// A polling error does not mean the submitted test stopped running.
+			row.noRetry = true
 			return row
 		}
 	}

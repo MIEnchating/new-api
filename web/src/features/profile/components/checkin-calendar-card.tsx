@@ -323,7 +323,7 @@ export function CheckinCalendarCard({
                     )}
                   </span>
                 </div>
-                <p className='text-muted-foreground mt-1 line-clamp-2 text-xs sm:text-sm'>
+                <p className='text-muted-foreground mt-1 text-xs break-words sm:text-sm'>
                   {checkedToday && todayAward !== undefined
                     ? `${t('Today')} +${formatQuotaWithCurrency(todayAward)}`
                     : t(

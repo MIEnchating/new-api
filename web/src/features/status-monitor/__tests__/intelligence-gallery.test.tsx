@@ -71,6 +71,144 @@ function historyTask(index: number, group = 'standard'): IntelligenceTask {
   }
 }
 
+it.each(['pelican', 'creative', 'candy'])(
+  'shows the previous %s result when the latest external test fails',
+  async (benchmark) => {
+    const previous = historyTask(1)
+    previous.status = 'succeeded'
+    previous.model = 'same-model'
+    previous.result = {
+      channels: [
+        {
+          channel_id: 0,
+          question_index: 0,
+          question_name: '',
+          endpoint: 'external',
+          benchmark,
+          latency_ms: 100,
+          error: '',
+          has_html: benchmark !== 'candy',
+          html:
+            benchmark !== 'candy'
+              ? '<html><body>Previous artwork</body></html>'
+              : undefined,
+          external_result: {
+            benchmark,
+            status: 'passed',
+            answer: 'Previous answer',
+          },
+        },
+      ],
+    }
+    const latest = historyTask(2)
+    latest.model = previous.model
+    latest.created_at = previous.created_at + 60
+    latest.result = {
+      channels: [
+        {
+          ...previous.result.channels[0],
+          has_html: false,
+          html: undefined,
+          external_result: undefined,
+          error: 'Intelligence test request failed',
+        },
+      ],
+    }
+    const card = buildIntelligenceCards([latest, previous]).cards[0]
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    client.setQueryData(
+      ['status-monitor', 'intelligence-result', previous.task_id],
+      previous
+    )
+    const view = render(
+      <QueryClientProvider client={client}>
+        <IntelligenceResultCard
+          {...card}
+          showGroup={false}
+          onGroupSelect={() => {}}
+        />
+      </QueryClientProvider>
+    )
+    try {
+      expect(screen.getByText('Previous result')).toBeVisible()
+      expect(
+        screen.getByText(
+          'Latest test failed; showing the last successful result.'
+        )
+      ).toBeVisible()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(card.status).toBe('failed')
+      expect(view.container.querySelector('time')).toHaveAttribute(
+        'datetime',
+        new Date(previous.created_at * 1000).toISOString()
+      )
+      if (benchmark === 'candy') {
+        expect(screen.getByText('Previous answer')).toBeVisible()
+      } else {
+        await userEvent.click(
+          screen.getByRole('button', { name: 'Enlarge preview' })
+        )
+        const dialog = await screen.findByRole('dialog')
+        expect(
+          within(dialog).getByText('Intelligence test request failed')
+        ).toBeVisible()
+        expect(
+          within(dialog).getByTitle('Generated animation preview')
+        ).toHaveAttribute('srcdoc', expect.stringContaining('Previous artwork'))
+      }
+    } finally {
+      view.unmount()
+      client.clear()
+    }
+  }
+)
+
+it.each(['group', 'model', 'benchmark', 'future', 'failed'])(
+  'does not substitute an unrelated or unavailable previous result (%s)',
+  (difference) => {
+    const previous = historyTask(1)
+    previous.model = 'same-model'
+    previous.result = {
+      channels: [
+        {
+          channel_id: 0,
+          question_index: 0,
+          question_name: '',
+          endpoint: 'external',
+          benchmark: 'candy',
+          error: '',
+          latency_ms: 100,
+          external_result: {
+            benchmark: 'candy',
+            status: 'passed',
+            answer: '21',
+          },
+        },
+      ],
+    }
+    const latest = structuredClone(previous)
+    latest.task_id = 'latest'
+    if (!latest.result) throw new Error('Expected a result fixture')
+    latest.result.channels[0].error = 'Intelligence test request failed'
+    latest.result.channels[0].external_result = undefined
+    if (difference === 'group') previous.group = 'other-group'
+    if (difference === 'model') previous.model = 'other-model'
+    if (difference === 'benchmark') {
+      previous.result.channels[0].benchmark = 'pelican'
+    }
+    if (difference === 'failed') previous.result.channels[0].error = 'Failed'
+    const history =
+      difference === 'future' ? [previous, latest] : [latest, previous]
+    const card = buildIntelligenceCards(history).cards.find(
+      (item) => item.task === latest
+    )
+    expect(card?.fallback).toBeUndefined()
+    expect(card?.status).toBe('failed')
+  }
+)
+
 it.each([
   { retryCount: undefined, error: 'Example upstream error' },
   { retryCount: 0, error: '' },

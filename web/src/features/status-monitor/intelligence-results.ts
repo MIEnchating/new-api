@@ -25,6 +25,9 @@ export type IntelligenceCardData = {
   model: string
   status: IntelligenceTask['status']
   channel?: NonNullable<IntelligenceTask['result']>['channels'][number]
+  fallback?: Pick<IntelligenceCardData, 'task'> & {
+    channel: NonNullable<IntelligenceCardData['channel']>
+  }
   counts?: Pick<NonNullable<IntelligenceTask['state']>, 'processed' | 'total'>
 }
 
@@ -127,6 +130,32 @@ export function buildIntelligenceCards(
       )
     })
     cards.push(...taskCards)
+  }
+  // Only use older successful results for the same external benchmark.
+  // Keep the failed task intact for diagnostics and manual retries.
+  const previousResults = new Map<
+    string,
+    NonNullable<IntelligenceCardData['fallback']>
+  >()
+  for (let index = cards.length - 1; index >= 0; index--) {
+    const card = cards[index]
+    const channel = card.channel
+    if (channel?.endpoint !== 'external' || !channel.benchmark) continue
+    const key = JSON.stringify([
+      card.group,
+      card.model,
+      channel.channel_id,
+      channel.question_index,
+      channel.benchmark,
+    ])
+    if (card.status === 'failed' && !channel.has_html && !channel.html) {
+      card.fallback = previousResults.get(key)
+    } else if (
+      !channel.error &&
+      (channel.has_html || channel.html || channel.external_result)
+    ) {
+      previousResults.set(key, { task: card.task, channel })
+    }
   }
   // History is newest first. A run may expand into several model/question
   // results, so the API's 20-run limit is not a per-group card limit.

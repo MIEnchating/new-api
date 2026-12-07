@@ -157,6 +157,7 @@ export type IntelligenceTask = {
       group?: string
       model?: string
       endpoint?: string
+      benchmark?: string
       attempts?: IntelligenceAttempt[]
       revision?: string
       retry_count?: number

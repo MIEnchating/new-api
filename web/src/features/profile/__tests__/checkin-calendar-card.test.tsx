@@ -85,11 +85,11 @@ describe('check-in calendar card', () => {
     const user = userEvent.setup()
     renderCheckinCard()
 
-    expect(
-      await screen.findByText(
-        'Daily check-ins earn random quota rewards. A full calendar month also earns 10 lottery chances.'
-      )
-    ).toBeVisible()
+    const hint = await screen.findByText(
+      'Daily check-ins earn random quota rewards. A full calendar month also earns 10 lottery chances.'
+    )
+    expect(hint).toBeVisible()
+    expect(hint).not.toHaveClass('line-clamp-2')
     await user.click(
       await screen.findByRole('button', { name: 'Check in now' })
     )

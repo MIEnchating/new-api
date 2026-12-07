@@ -643,7 +643,7 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 	restored := call(UpdateIntelligenceMonitor, http.MethodPut, config)
 	require.True(t, gjson.GetBytes(restored.Body.Bytes(), "success").Bool(), restored.Body.String())
 	failRequests.Store(5)
-	recovered := retryIntelligenceRequest(context.Background(), 0, func() intelligenceChannelResult {
+	recovered := retryIntelligenceRequest(context.Background(), 0, 6, func() intelligenceChannelResult {
 		return runIntelligenceRequest(context.Background(), &channels[0], 1, config.ForGroup(config.Groups[1], config.Groups[1].SelectedModels()[0]), 0)
 	})
 	require.Len(t, recovered.Attempts, 6)
@@ -665,7 +665,7 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 	expiredRequest, cancelExpired := context.WithDeadline(context.Background(), time.Unix(1, 0))
 	defer cancelExpired()
 	deadlineAttempts := 0
-	deadlineResult := retryIntelligenceRequest(context.Background(), 0, func() intelligenceChannelResult {
+	deadlineResult := retryIntelligenceRequest(context.Background(), 0, 6, func() intelligenceChannelResult {
 		deadlineAttempts++
 		return runIntelligenceRequest(expiredRequest, &channels[0], 1, config.ForGroup(config.Groups[1], config.Groups[1].SelectedModels()[0]), 0)
 	})
@@ -903,8 +903,8 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 			router.ServeHTTP(w, r)
 			return w.Code
 		}
-		keys := make(chan string, 4)
-		var fail atomic.Bool
+		keys := make(chan string, 16)
+		var responseStatus, pollStatus, failedJobs atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method + " " + r.URL.Path {
 			case "POST /api/v1/tests":
@@ -929,13 +929,22 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 				assert.Equal(t, http.StatusForbidden, useKey(http.MethodPost, "/v1/responses", key+"-1", "gpt-4o-mini"))
 				assert.Equal(t, http.StatusForbidden, useKey(http.MethodGet, "/v1/responses", key, "gpt-4o-mini"))
 				assert.Equal(t, http.StatusUnauthorized, useKey(http.MethodGet, "/v1/models", key, "gpt-4o-mini"))
-				if fail.Load() {
-					w.WriteHeader(http.StatusTooManyRequests)
+				if status := responseStatus.Load(); status != 0 {
+					w.WriteHeader(int(status))
 					_, _ = io.WriteString(w, "private error: "+key)
 					return
 				}
 				_, _ = io.WriteString(w, `{"id":"task-id","benchmark":"candy","status":"running"}`)
 			case "GET /api/v1/tests/task-id":
+				if status := pollStatus.Load(); status != 0 {
+					w.WriteHeader(int(status))
+					return
+				}
+				if failedJobs.Load() > 0 {
+					failedJobs.Add(-1)
+					_, _ = io.WriteString(w, `{"id":"task-id","benchmark":"candy","status":"failed"}`)
+					return
+				}
 				_, _ = io.WriteString(w, `{"id":"task-id","benchmark":"candy","status":"succeeded","candy":{"status":"passed","answer":"21","duration_ms":2100,"output_tokens":21}}`)
 			default:
 				w.WriteHeader(http.StatusNotFound)
@@ -954,39 +963,65 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 		external.Enabled = true
 		updated := call(UpdateIntelligenceMonitor, http.MethodPut, intelligenceConfig{Groups: []intelligenceGroup{external}, Questions: config.Questions})
 		require.True(t, gjson.GetBytes(updated.Body.Bytes(), "success").Bool(), updated.Body.String())
-		for _, failing := range []bool{false, true} {
-			fail.Store(failing)
-			queued := call(RunIntelligenceMonitor, http.MethodPost, nil)
-			require.True(t, gjson.GetBytes(queued.Body.Bytes(), "success").Bool(), queued.Body.String())
-			taskID := gjson.GetBytes(queued.Body.Bytes(), "data.task_id").String()
-			task, err := model.GetSystemTaskByTaskID(taskID)
-			require.NoError(t, err)
-			require.NotNil(t, task)
-			task, acquired, err := model.ClaimSystemTask(task.ID, task.Type, "manxue-runner", time.Now().Add(time.Minute).Unix())
-			require.NoError(t, err)
-			require.True(t, acquired)
-			handler.Run(context.Background(), task, "manxue-runner")
-			task, err = model.GetSystemTaskByTaskID(taskID)
-			require.NoError(t, err)
-			if failing {
-				assert.Equal(t, model.SystemTaskStatusFailed, task.Status)
-				assert.Equal(t, "Manxue AI returned an HTTP error", gjson.Get(task.Result, "channels.0.error").String())
-				assert.EqualValues(t, http.StatusTooManyRequests, gjson.Get(task.Result, "channels.0.http_status").Int())
-				assert.NotContains(t, task.Result, "private error")
-			} else {
-				assert.Equal(t, model.SystemTaskStatusSucceeded, task.Status, task.Result)
-				assert.Equal(t, "21", gjson.Get(task.Result, "channels.0.external_result.answer").String())
-				assert.InDelta(t, 10, gjson.Get(task.Result, "channels.0.tokens_per_second").Float(), 0.01)
-				assert.True(t, gjson.Get(task.Result, "channels.0.average_tps").Bool())
-			}
-			select {
-			case key := <-keys:
-				assert.Equal(t, http.StatusUnauthorized, useKey(http.MethodPost, "/v1/responses", key, "gpt-4o-mini"))
-				assert.NotContains(t, task.Payload, key)
-				assert.NotContains(t, task.Result, key)
-			default:
-				t.Fatal("expected a Manxue request")
-			}
+		for _, tc := range []struct {
+			name                                         string
+			httpStatus, pollStatus, failedJobs, attempts int
+			errorMessage                                 string
+		}{
+			{name: "succeeds immediately", attempts: 1},
+			{name: "recovers from failed job", failedJobs: 1, attempts: 2},
+			{name: "exhausts failed job retries", failedJobs: 3, attempts: 3, errorMessage: "External intelligence test did not complete successfully"},
+			{name: "rate limited", httpStatus: 429, attempts: 3, errorMessage: "Manxue AI returned an HTTP error"},
+			{name: "invalid credentials", httpStatus: 401, attempts: 1, errorMessage: "Manxue AI returned an HTTP error"},
+			{name: "ambiguous submission", httpStatus: 503, attempts: 1, errorMessage: "Manxue AI returned an HTTP error"},
+			{name: "poll throttling does not resubmit", pollStatus: 429, attempts: 1, errorMessage: "Manxue AI returned an HTTP error"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				responseStatus.Store(int32(tc.httpStatus))
+				pollStatus.Store(int32(tc.pollStatus))
+				failedJobs.Store(int32(tc.failedJobs))
+				queued := call(RunIntelligenceMonitor, http.MethodPost, nil)
+				require.True(t, gjson.GetBytes(queued.Body.Bytes(), "success").Bool(), queued.Body.String())
+				taskID := gjson.GetBytes(queued.Body.Bytes(), "data.task_id").String()
+				task, err := model.GetSystemTaskByTaskID(taskID)
+				require.NoError(t, err)
+				require.NotNil(t, task)
+				task, acquired, err := model.ClaimSystemTask(task.ID, task.Type, "manxue-runner", time.Now().Add(time.Minute).Unix())
+				require.NoError(t, err)
+				require.True(t, acquired)
+				handler.Run(context.Background(), task, "manxue-runner")
+				task, err = model.GetSystemTaskByTaskID(taskID)
+				require.NoError(t, err)
+				assert.Len(t, gjson.Get(task.Result, "channels.0.attempts").Array(), tc.attempts)
+				if tc.errorMessage != "" {
+					assert.Equal(t, model.SystemTaskStatusFailed, task.Status)
+					assert.Equal(t, tc.errorMessage, gjson.Get(task.Result, "channels.0.error").String())
+					assert.EqualValues(t, max(tc.httpStatus, tc.pollStatus), gjson.Get(task.Result, "channels.0.http_status").Int())
+					assert.NotContains(t, task.Result, "private error")
+				} else {
+					assert.Equal(t, model.SystemTaskStatusSucceeded, task.Status, task.Result)
+					assert.Equal(t, "21", gjson.Get(task.Result, "channels.0.external_result.answer").String())
+					assert.InDelta(t, 10, gjson.Get(task.Result, "channels.0.tokens_per_second").Float(), 0.01)
+					assert.True(t, gjson.Get(task.Result, "channels.0.average_tps").Bool())
+				}
+				for range tc.attempts {
+					select {
+					case key := <-keys:
+						assert.Equal(t, http.StatusUnauthorized, useKey(http.MethodPost, "/v1/responses", key, "gpt-4o-mini"))
+						assert.NotContains(t, task.Payload, key)
+						assert.NotContains(t, task.Result, key)
+					default:
+						t.Fatal("expected a Manxue request")
+					}
+				}
+				published, err := publishedIntelligenceTask(task, false, false)
+				require.NoError(t, err)
+				encoded, err := common.Marshal(published)
+				require.NoError(t, err)
+				assert.Equal(t, "candy", gjson.GetBytes(encoded, "result.channels.0.benchmark").String())
+				assert.EqualValues(t, tc.attempts-1, gjson.GetBytes(encoded, "result.channels.0.retry_count").Int())
+				assert.NotContains(t, string(encoded), "attempts")
+			})
 		}
 		expired := model.Token{UserId: 1, Key: model.ManxueTestTokenPrefix + strings.Repeat("x", 48), Name: "expired fixture", Status: common.TokenStatusEnabled, Group: "default", ExpiredTime: common.GetTimestamp(), ModelLimitsEnabled: true, ModelLimits: "gpt-4o-mini", UnlimitedQuota: true}
 		require.NoError(t, expired.Insert())
@@ -1446,7 +1481,7 @@ func TestIntelligenceRetryAttempts(t *testing.T) {
 	}{{"immediate", 1, 1}, {"recovers", 3, 3}, {"exhausts five retries", 0, 6}} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			row := retryIntelligenceRequest(context.Background(), 0, func() intelligenceChannelResult {
+			row := retryIntelligenceRequest(context.Background(), 0, 6, func() intelligenceChannelResult {
 				calls++
 				result := intelligenceChannelResult{RequestID: fmt.Sprintf("request-%d", calls), Error: "Upstream returned an HTTP error", HTTPStatus: 503}
 				if calls == tc.succeedAt {
@@ -1469,7 +1504,7 @@ func TestIntelligenceRetryAttempts(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	calls := 0
-	row := retryIntelligenceRequest(ctx, time.Hour, func() intelligenceChannelResult {
+	row := retryIntelligenceRequest(ctx, time.Hour, 6, func() intelligenceChannelResult {
 		calls++
 		cancel()
 		return intelligenceChannelResult{RequestID: "cancelled", Error: "failure"}

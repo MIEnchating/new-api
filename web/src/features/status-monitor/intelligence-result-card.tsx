@@ -44,16 +44,18 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
   }
 ) {
   const { t, i18n } = useTranslation()
+  const displayTask = props.fallback?.task ?? props.task
+  const channel = props.fallback?.channel ?? props.channel
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const groupLabel = props.group || t('Ungrouped')
-  const date = new Date(props.task.created_at * 1000)
+  const date = new Date(displayTask.created_at * 1000)
   const dateLabel = date.toLocaleString(locale)
-  const questionName = props.channel
-    ? getIntelligenceQuestionName(props.channel.question_name, t)
+  const questionName = channel
+    ? getIntelligenceQuestionName(channel.question_name, t)
     : ''
   const active = props.status === 'running' || props.status === 'pending'
   const retryCount = props.channel?.retry_count ?? 0
-  const tps = props.channel?.tokens_per_second
+  const tps = channel?.tokens_per_second
   const throughput = typeof tps === 'number' ? formatThroughput(tps) : ''
   const percent =
     props.counts && props.counts.total > 0
@@ -67,16 +69,17 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
   if (props.status === 'succeeded') statusLabel = t('Completed')
   if (props.status === 'failed') statusLabel = t('Failed')
   let error = props.channel?.error ?? props.task.error
-  if (!props.channel && props.status === 'failed' && !error) {
+  if (!channel && props.status === 'failed' && !error) {
     error = 'Intelligence test request failed'
   }
   const hasPreview =
-    props.channel &&
-    (props.channel.has_html || (!error && !props.channel.external_result))
-  const assessment = props.channel?.external_result
+    channel && (channel.has_html || (!error && !channel.external_result))
+  const assessment = channel?.external_result
   let ribbonLabel = statusLabel
   let ribbonColor = 'bg-slate-600'
-  if (error) {
+  if (props.fallback) {
+    ribbonLabel = t('Previous result')
+  } else if (error) {
     ribbonColor = 'bg-red-700'
   } else if (assessment?.label === '参考') {
     ribbonLabel = t('For reference')
@@ -129,7 +132,10 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
           )}
         </div>
         <div className='text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums'>
-          {!hasPreview && (
+          {props.fallback && !hasPreview && (
+            <Badge variant='secondary'>{t('Previous result')}</Badge>
+          )}
+          {!hasPreview && !props.fallback && (
             <Badge
               variant={props.status === 'failed' ? 'destructive' : 'secondary'}
               className='shrink-0 text-[10px]'
@@ -160,55 +166,59 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
               {t('Retry Times')}: {formatNumber(retryCount, locale)}
             </span>
           ) : null}
-          {props.channel && (
+          {channel && (
             <span
               className='inline-flex shrink-0 items-center gap-1'
               title={t('Latency')}
             >
               <Clock3 aria-hidden='true' className='size-3' />
-              {formatNumber(props.channel.latency_ms / 1000, locale)}{' '}
-              {t('seconds')}
+              {formatNumber(channel.latency_ms / 1000, locale)} {t('seconds')}
             </span>
           )}
           {typeof tps === 'number' &&
             Number.isFinite(tps) &&
             tps > 0 &&
-            !error && (
+            !channel?.error && (
               <span
                 className='text-foreground shrink-0 font-medium'
                 title={
-                  props.channel?.average_tps
+                  channel?.average_tps
                     ? t('Average TPS')
                     : t('Sustained tokens per second')
                 }
               >
-                {props.channel?.average_tps ? t('Average TPS') : 'TPS'}{' '}
+                {channel?.average_tps ? t('Average TPS') : 'TPS'}{' '}
                 {throughput.replace(/ t\/s$/, '')}
               </span>
             )}
-          {!props.channel && props.counts && props.counts.total > 0 && (
+          {!channel && props.counts && props.counts.total > 0 && (
             <span>
               {formatNumber(props.counts.processed, locale)} /{' '}
               {formatNumber(props.counts.total, locale)}
             </span>
           )}
         </div>
+        {props.fallback && (
+          <p className='text-muted-foreground text-xs' role='status'>
+            {t('Latest test failed; showing the last successful result.')}
+          </p>
+        )}
       </CardHeader>
       <div
         data-slot='intelligence-card-content'
         aria-busy={active}
         className='bg-muted/30 relative aspect-[4/3] shrink-0 overflow-hidden'
       >
-        {props.channel && hasPreview ? (
+        {channel && hasPreview ? (
           <div className='absolute inset-0 overflow-hidden'>
             <IntelligencePreview
               variant='gallery'
-              version={props.channel.revision || props.task.retry?.revision}
-              taskId={props.task.task_id}
-              channelId={props.channel.channel_id}
-              group={props.channel.group}
-              model={props.channel.model}
-              questionIndex={props.channel.question_index}
+              version={channel.revision || displayTask.retry?.revision}
+              taskId={displayTask.task_id}
+              channelId={channel.channel_id}
+              group={channel.group}
+              model={channel.model}
+              questionIndex={channel.question_index}
               label={
                 assessment || error ? (
                   <>
@@ -248,11 +258,11 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
         ) : (
           <div
             className='absolute inset-0 flex flex-col overflow-auto p-4 pb-10'
-            role={error ? 'alert' : undefined}
+            role={error && !props.fallback ? 'alert' : undefined}
           >
-            {props.channel?.external_result && !error ? (
+            {channel?.external_result && (!error || props.fallback) ? (
               <IntelligenceExternalResult
-                result={props.channel.external_result}
+                result={channel.external_result}
                 className='shrink-0'
               />
             ) : active && !error ? (
@@ -272,7 +282,7 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
             )}
           </div>
         )}
-        {!props.channel && !error && (active || percent !== null) && (
+        {!channel && !error && (active || percent !== null) && (
           <Progress
             value={
               props.status === 'running' && (percent === null || percent === 0)
