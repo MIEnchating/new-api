@@ -702,6 +702,100 @@ it('localizes the built-in question and endpoint menu while preserving user edit
   }
 })
 
+it('saves the local fallback switch independently for each external group', async () => {
+  const data: IntelligenceMonitorData = {
+    config: {
+      questions: [{ name: 'Pelican', prompt: 'Draw a pelican' }],
+      groups: ['default', 'vip'].map((group) => ({
+        group,
+        models: ['model-a'],
+        endpoint: 'openai',
+        mode: 'external',
+        enabled: false,
+        times: [],
+      })),
+    },
+    catalog: { default: ['model-a'], vip: ['model-a'] },
+    history: [],
+  }
+  const put = vi.spyOn(api, 'put').mockImplementation(async (_url, config) => ({
+    data: { success: true, data: config },
+  }))
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  const actions = document.createElement('div')
+  document.body.append(actions)
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SettingsPageProvider actionsContainer={actions}>
+        <IntelligenceSettings data={data} />
+      </SettingsPageProvider>
+    </QueryClientProvider>
+  )
+  const user = userEvent.setup()
+  try {
+    const switches = screen.getAllByRole('switch', {
+      name: 'Fall back to local question bank on failure',
+    })
+    expect(switches[0]).not.toBeChecked()
+    expect(switches[1]).not.toBeChecked()
+    await user.click(switches[0])
+    expect(switches[0]).toBeChecked()
+    expect(
+      screen.getAllByRole('combobox', { name: 'API Endpoint' })[0]
+    ).toBeEnabled()
+    expect(
+      screen.getAllByRole('combobox', { name: 'API Endpoint' })[1]
+    ).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenLastCalledWith(
+        '/api/status-monitor/intelligence',
+        expect.objectContaining({
+          groups: [
+            expect.objectContaining({ local_fallback: true }),
+            expect.objectContaining({ local_fallback: false }),
+          ],
+        })
+      )
+    )
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('switch', {
+          name: 'Fall back to local question bank on failure',
+        })[0]
+      ).toBeEnabled()
+    )
+    await user.click(
+      screen.getAllByRole('switch', {
+        name: 'Fall back to local question bank on failure',
+      })[0]
+    )
+    expect(
+      screen.getAllByRole('switch', {
+        name: 'Fall back to local question bank on failure',
+      })[0]
+    ).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenLastCalledWith(
+        '/api/status-monitor/intelligence',
+        expect.objectContaining({
+          groups: [
+            expect.objectContaining({ local_fallback: false }),
+            expect.objectContaining({ local_fallback: false }),
+          ],
+        })
+      )
+    )
+  } finally {
+    view.unmount()
+    client.clear()
+    actions.remove()
+  }
+})
+
 it('saves independent daily times for multiple groups and allows more runs while another task is active', async () => {
   const data: IntelligenceMonitorData = {
     config: {

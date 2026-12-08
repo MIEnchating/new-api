@@ -75,12 +75,15 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
   const hasPreview =
     channel && (channel.has_html || (!error && !channel.external_result))
   const assessment = channel?.external_result
+  const localFallback = channel?.fallback_source === 'local'
   let ribbonLabel = statusLabel
   let ribbonColor = 'bg-slate-600'
   if (props.fallback) {
     ribbonLabel = t('Previous result')
   } else if (error) {
     ribbonColor = 'bg-red-700'
+  } else if (localFallback) {
+    ribbonLabel = t('Local question bank')
   } else if (assessment?.label === '参考') {
     ribbonLabel = t('For reference')
   } else if (assessment?.quality === 'normal') {
@@ -220,9 +223,14 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
               model={channel.model}
               questionIndex={channel.question_index}
               label={
-                assessment || error ? (
+                assessment || error || localFallback ? (
                   <>
                     <span className='block'>{previewLabel}</span>
+                    {localFallback && (
+                      <span className='mt-2 block'>
+                        {t('Local question bank')}
+                      </span>
+                    )}
                     {assessment && (
                       <span className='mt-2 block'>
                         {t('Manxue AI')} · {ribbonLabel}
@@ -242,7 +250,7 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
                 )
               }
             />
-            {(assessment || error) && (
+            {(assessment || error || localFallback) && (
               <span className='pointer-events-none absolute top-0 right-0 z-10 size-28 overflow-hidden'>
                 <span
                   className={cn(

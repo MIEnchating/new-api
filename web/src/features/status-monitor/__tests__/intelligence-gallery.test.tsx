@@ -71,6 +71,90 @@ function historyTask(index: number, group = 'standard'): IntelligenceTask {
   }
 }
 
+it.each(['gallery', 'history'])(
+  'identifies a local fallback without a Manxue verdict in the %s',
+  async (surface) => {
+    const task = historyTask(1)
+    task.status = 'succeeded'
+    task.result = {
+      channels: [
+        {
+          channel_id: 0,
+          question_index: 0,
+          question_name: 'Pelican',
+          group: task.group,
+          model: task.model,
+          endpoint: 'external',
+          fallback_source: 'local',
+          external_error:
+            'External intelligence test did not complete successfully',
+          has_html: true,
+          html: '<html><body>Fresh local artwork</body></html>',
+          latency_ms: 100,
+          error: '',
+        },
+      ],
+    }
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    client.setQueryData(
+      ['status-monitor', 'intelligence-result', task.task_id],
+      task
+    )
+    const onRetry = vi.fn()
+    const view = render(
+      <QueryClientProvider client={client}>
+        {surface === 'gallery' ? (
+          <IntelligenceResultCard
+            {...buildIntelligenceCards([task]).cards[0]}
+            showGroup={false}
+            onGroupSelect={() => {}}
+          />
+        ) : (
+          <IntelligenceHistoryRun
+            task={task}
+            deleting={false}
+            onDelete={() => {}}
+            onRetry={onRetry}
+          />
+        )}
+      </QueryClientProvider>
+    )
+    try {
+      expect(screen.getByText('Local question bank')).toBeVisible()
+      expect(screen.queryByText('Normal')).not.toBeInTheDocument()
+      expect(screen.queryByText('Manxue AI')).not.toBeInTheDocument()
+      await userEvent.click(
+        screen.getByRole('button', {
+          name: surface === 'gallery' ? 'Enlarge preview' : 'View result',
+        })
+      )
+      expect(
+        await within(await screen.findByRole('dialog')).findByTitle(
+          'Generated animation preview'
+        )
+      ).toHaveAttribute(
+        'srcdoc',
+        expect.stringContaining('Fresh local artwork')
+      )
+      await userEvent.keyboard('{Escape}')
+      if (surface === 'history') {
+        await userEvent.click(
+          screen.getByRole('button', { name: `Retry model ${task.model}` })
+        )
+        expect(onRetry).toHaveBeenCalledWith({
+          group: task.group,
+          model: task.model,
+        })
+      }
+    } finally {
+      view.unmount()
+      client.clear()
+    }
+  }
+)
+
 it.each(['pelican', 'creative', 'candy'])(
   'shows the previous %s result when the latest external test fails',
   async (benchmark) => {

@@ -44,6 +44,7 @@ export const intelligenceConfigSchema = z
             model: z.string().trim().max(255).optional(),
             mode: z.enum(['local', 'external']).optional(),
             benchmark: z.enum(['candy', 'pelican', 'creative']).optional(),
+            local_fallback: z.boolean().optional(),
             models: z
               .array(z.string().trim().min(1).max(255))
               .max(50)
@@ -89,8 +90,8 @@ export const intelligenceConfigSchema = z
       const selected = group.question_indexes
       if (
         selected &&
-        group.mode !== 'external' &&
-        (selected.length === 0 ||
+        (group.mode !== 'external' || group.local_fallback) &&
+        ((selected.length === 0 && group.mode !== 'external') ||
           new Set(selected).size !== selected.length ||
           selected.some((question) => question >= config.questions.length))
       ) {
@@ -158,6 +159,8 @@ export type IntelligenceTask = {
       model?: string
       endpoint?: string
       benchmark?: string
+      fallback_source?: 'local'
+      external_error?: string
       attempts?: IntelligenceAttempt[]
       revision?: string
       retry_count?: number

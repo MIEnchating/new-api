@@ -62,6 +62,17 @@ func TestIntelligenceProtocolRequestsAndOutput(t *testing.T) {
 func TestIntelligenceConfigValidation(t *testing.T) {
 	valid := intelligenceConfig{Group: "default", Model: "gpt-4o-mini", Endpoint: "openai", IntervalMinutes: 60, Questions: []intelligenceQuestion{{Name: "Animation", Prompt: defaultIntelligencePrompt}}}
 	require.NoError(t, valid.Validate())
+	for _, enabled := range []bool{false, true} {
+		external := valid
+		external.Mode, external.Benchmark, external.LocalFallback = "external", "pelican", enabled
+		external.Questions = nil
+		if enabled {
+			require.Error(t, external.Validate(), "enabled fallback requires a valid local question bank")
+		} else {
+			require.NoError(t, external.Validate())
+		}
+	}
+	assert.False(t, (intelligenceConfig{}).ForGroup(intelligenceGroup{}, "model").LocalFallback)
 	for _, change := range []func(*intelligenceConfig){
 		func(c *intelligenceConfig) { c.Group = "" },
 		func(c *intelligenceConfig) { c.Model = "" },
@@ -961,11 +972,14 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 		external.Benchmark = "candy"
 		external.ReasoningEffort = "high"
 		external.Enabled = true
+		external.LocalFallback = true
 		updated := call(UpdateIntelligenceMonitor, http.MethodPut, intelligenceConfig{Groups: []intelligenceGroup{external}, Questions: config.Questions})
 		require.True(t, gjson.GetBytes(updated.Body.Bytes(), "success").Bool(), updated.Body.String())
 		for _, tc := range []struct {
 			name                                         string
 			httpStatus, pollStatus, failedJobs, attempts int
+			localFailure                                 bool
+			disableFallback                              bool
 			errorMessage                                 string
 		}{
 			{name: "succeeds immediately", attempts: 1},
@@ -975,11 +989,20 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 			{name: "invalid credentials", httpStatus: 401, attempts: 1, errorMessage: "Manxue AI returned an HTTP error"},
 			{name: "ambiguous submission", httpStatus: 503, attempts: 1, errorMessage: "Manxue AI returned an HTTP error"},
 			{name: "poll throttling does not resubmit", pollStatus: 429, attempts: 1, errorMessage: "Manxue AI returned an HTTP error"},
+			{name: "both external and local fail", httpStatus: 401, attempts: 1, errorMessage: "Manxue AI returned an HTTP error", localFailure: true},
+			{name: "fallback disabled", httpStatus: 401, attempts: 1, errorMessage: "Manxue AI returned an HTTP error", disableFallback: true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				external.LocalFallback = !tc.disableFallback
+				saved := call(UpdateIntelligenceMonitor, http.MethodPut, intelligenceConfig{Groups: []intelligenceGroup{external}, Questions: config.Questions})
+				require.True(t, gjson.GetBytes(saved.Body.Bytes(), "success").Bool(), saved.Body.String())
 				responseStatus.Store(int32(tc.httpStatus))
 				pollStatus.Store(int32(tc.pollStatus))
 				failedJobs.Store(int32(tc.failedJobs))
+				beforeLocal := streamRequests.Load()
+				if tc.localFailure {
+					failRequests.Store(3)
+				}
 				queued := call(RunIntelligenceMonitor, http.MethodPost, nil)
 				require.True(t, gjson.GetBytes(queued.Body.Bytes(), "success").Bool(), queued.Body.String())
 				taskID := gjson.GetBytes(queued.Body.Bytes(), "data.task_id").String()
@@ -992,18 +1015,36 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 				handler.Run(context.Background(), task, "manxue-runner")
 				task, err = model.GetSystemTaskByTaskID(taskID)
 				require.NoError(t, err)
-				assert.Len(t, gjson.Get(task.Result, "channels.0.attempts").Array(), tc.attempts)
-				if tc.errorMessage != "" {
+				attempts := tc.attempts
+				if tc.disableFallback {
 					assert.Equal(t, model.SystemTaskStatusFailed, task.Status)
 					assert.Equal(t, tc.errorMessage, gjson.Get(task.Result, "channels.0.error").String())
-					assert.EqualValues(t, max(tc.httpStatus, tc.pollStatus), gjson.Get(task.Result, "channels.0.http_status").Int())
+					assert.False(t, gjson.Get(task.Result, "channels.0.fallback_source").Exists())
+					assert.Equal(t, beforeLocal, streamRequests.Load())
+				} else if tc.errorMessage != "" {
+					attempts++
+					assert.Equal(t, tc.errorMessage, gjson.Get(task.Result, "channels.0.external_error").String())
+					assert.Equal(t, "local", gjson.Get(task.Result, "channels.0.fallback_source").String())
+					assert.False(t, gjson.Get(task.Result, "channels.0.external_result").Exists())
+					if tc.localFailure {
+						attempts += 2
+						assert.Equal(t, model.SystemTaskStatusFailed, task.Status)
+						assert.Empty(t, gjson.Get(task.Result, "channels.0.html").String())
+					} else {
+						assert.Equal(t, model.SystemTaskStatusSucceeded, task.Status)
+						assert.Equal(t, output, gjson.Get(task.Result, "channels.0.html").String())
+						assert.Empty(t, gjson.Get(task.Result, "channels.0.error").String())
+						assert.EqualValues(t, beforeLocal+1, streamRequests.Load())
+					}
 					assert.NotContains(t, task.Result, "private error")
 				} else {
 					assert.Equal(t, model.SystemTaskStatusSucceeded, task.Status, task.Result)
 					assert.Equal(t, "21", gjson.Get(task.Result, "channels.0.external_result.answer").String())
 					assert.InDelta(t, 10, gjson.Get(task.Result, "channels.0.tokens_per_second").Float(), 0.01)
 					assert.True(t, gjson.Get(task.Result, "channels.0.average_tps").Bool())
+					assert.Equal(t, beforeLocal, streamRequests.Load(), "successful external tests must not run locally")
 				}
+				assert.Len(t, gjson.Get(task.Result, "channels.0.attempts").Array(), attempts)
 				for range tc.attempts {
 					select {
 					case key := <-keys:
@@ -1019,10 +1060,53 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 				encoded, err := common.Marshal(published)
 				require.NoError(t, err)
 				assert.Equal(t, "candy", gjson.GetBytes(encoded, "result.channels.0.benchmark").String())
-				assert.EqualValues(t, tc.attempts-1, gjson.GetBytes(encoded, "result.channels.0.retry_count").Int())
+				assert.EqualValues(t, attempts-1, gjson.GetBytes(encoded, "result.channels.0.retry_count").Int())
 				assert.NotContains(t, string(encoded), "attempts")
+				assert.NotContains(t, string(encoded), "external_error")
+				if tc.errorMessage != "" && !tc.disableFallback {
+					assert.Equal(t, "local", gjson.GetBytes(encoded, "result.channels.0.fallback_source").String())
+				}
 			})
 		}
+		t.Run("local fallback uses selected question and bounded retries", func(t *testing.T) {
+			localConfig := config.ForGroup(external, "gpt-4o-mini")
+			localConfig.Questions = []intelligenceQuestion{{Name: "First", Prompt: "first selection prompt"}, {Name: "Second", Prompt: "second selection prompt"}}
+			localConfig.QuestionIndexes = []int{1}
+			externalResult := intelligenceChannelResult{RequestID: "external-failure", Endpoint: "external", Group: "default", Model: "gpt-4o-mini", Error: "External intelligence test did not complete successfully", Attempts: []intelligenceAttempt{{RequestID: "external-failure", Error: "External intelligence test did not complete successfully"}}}
+			failRequests.Store(1)
+			row := runIntelligenceLocalFallback(context.Background(), localConfig, 1, externalResult)
+			require.Empty(t, row.Error)
+			assert.Equal(t, "<html>second selection</html>", row.HTML)
+			assert.Equal(t, "Second", row.QuestionName)
+			assert.Equal(t, "default", row.Group)
+			assert.Equal(t, "gpt-4o-mini", row.Model)
+			assert.Zero(t, row.ChannelID, "keep model-wide retry identity")
+			assert.Zero(t, row.QuestionIndex)
+			require.Len(t, row.Attempts, 3)
+			assert.Equal(t, externalResult.RequestID, row.Attempts[0].RequestID)
+			assert.Equal(t, http.StatusServiceUnavailable, row.Attempts[1].HTTPStatus)
+			assert.Empty(t, row.Attempts[2].Error)
+			for _, skip := range []string{"cancelled", "missing questions", "invalid question", "invalid endpoint"} {
+				t.Run(skip, func(t *testing.T) {
+					ctx, cancel := context.WithCancel(context.Background())
+					defer cancel()
+					invalid := localConfig
+					switch skip {
+					case "cancelled":
+						cancel()
+					case "missing questions":
+						invalid.Questions = nil
+					case "invalid question":
+						invalid.QuestionIndexes = []int{99}
+					case "invalid endpoint":
+						invalid.Endpoint = "invalid"
+					}
+					before := streamRequests.Load()
+					assert.Equal(t, externalResult, runIntelligenceLocalFallback(ctx, invalid, 1, externalResult))
+					assert.Equal(t, before, streamRequests.Load())
+				})
+			}
+		})
 		expired := model.Token{UserId: 1, Key: model.ManxueTestTokenPrefix + strings.Repeat("x", 48), Name: "expired fixture", Status: common.TokenStatusEnabled, Group: "default", ExpiredTime: common.GetTimestamp(), ModelLimitsEnabled: true, ModelLimits: "gpt-4o-mini", UnlimitedQuota: true}
 		require.NoError(t, expired.Insert())
 		assert.Equal(t, http.StatusUnauthorized, useKey(http.MethodPost, "/v1/responses", "sk-"+expired.Key, "gpt-4o-mini"))

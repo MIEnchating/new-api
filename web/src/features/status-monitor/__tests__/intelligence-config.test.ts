@@ -17,6 +17,30 @@ const externalConfig = {
 }
 
 describe('intelligenceConfigSchema external API settings', () => {
+  it.each([false, true])('preserves local fallback set to %s', (enabled) => {
+    const result = intelligenceConfigSchema.parse({
+      ...externalConfig,
+      groups: [{ ...externalConfig.groups[0], local_fallback: enabled }],
+    })
+    expect(result.groups[0].local_fallback).toBe(enabled)
+  })
+
+  it('validates local question selection only when fallback is enabled', () => {
+    for (const enabled of [false, true]) {
+      const result = intelligenceConfigSchema.safeParse({
+        ...externalConfig,
+        groups: [
+          {
+            ...externalConfig.groups[0],
+            local_fallback: enabled,
+            question_indexes: [9],
+          },
+        ],
+      })
+      expect(result.success).toBe(!enabled)
+    }
+  })
+
   it('accepts a Manxue test for the selected model without credentials in the form', () => {
     expect(intelligenceConfigSchema.safeParse(externalConfig).success).toBe(
       true

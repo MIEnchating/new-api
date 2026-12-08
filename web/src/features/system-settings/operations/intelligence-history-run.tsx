@@ -238,6 +238,16 @@ export function IntelligenceHistoryRun(props: {
                             {row.model || task.model || t('Not recorded')}
                           </p>
                         </div>
+                        {row.fallback_source === 'local' && (
+                          <StatusBadge variant='info' copyable={false}>
+                            {t('Local question bank')}
+                          </StatusBadge>
+                        )}
+                        {row.external_error && (
+                          <p className='text-muted-foreground text-xs break-words'>
+                            {t(row.external_error)}
+                          </p>
+                        )}
                         {row.channel_id > 0 && (
                           <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
                             <Badge
@@ -285,6 +295,7 @@ export function IntelligenceHistoryRun(props: {
                           />
                         )}
                         {row.channel_id === 0 &&
+                          !row.has_html &&
                           !row.external_result &&
                           active && (
                             <p className='text-muted-foreground text-xs'>

@@ -80,6 +80,7 @@ type intelligenceConfig struct {
 	Model           string                    `json:"model"`
 	Mode            string                    `json:"mode,omitempty"`
 	Benchmark       string                    `json:"benchmark,omitempty"`
+	LocalFallback   bool                      `json:"local_fallback,omitempty"`
 
 	Endpoint        string `json:"endpoint"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
@@ -88,11 +89,12 @@ type intelligenceConfig struct {
 }
 
 type intelligenceGroup struct {
-	Group     string   `json:"group"`
-	Model     string   `json:"model,omitempty"`
-	Models    []string `json:"models,omitempty"`
-	Mode      string   `json:"mode,omitempty"`
-	Benchmark string   `json:"benchmark,omitempty"`
+	Group         string   `json:"group"`
+	Model         string   `json:"model,omitempty"`
+	Models        []string `json:"models,omitempty"`
+	Mode          string   `json:"mode,omitempty"`
+	Benchmark     string   `json:"benchmark,omitempty"`
+	LocalFallback bool     `json:"local_fallback,omitempty"`
 
 	Endpoint        string   `json:"endpoint"`
 	ReasoningEffort string   `json:"reasoning_effort,omitempty"`
@@ -179,7 +181,7 @@ func (group intelligenceGroup) SelectedModels() []string {
 }
 
 func (config intelligenceConfig) ForGroup(group intelligenceGroup, modelName string) intelligenceConfig {
-	single := intelligenceConfig{Questions: config.Questions, QuestionIndexes: group.QuestionIndexes, Group: group.Group, Model: modelName, Mode: group.Mode, Benchmark: group.Benchmark, Endpoint: group.Endpoint, ReasoningEffort: group.ReasoningEffort, IntervalMinutes: 60}
+	single := intelligenceConfig{Questions: config.Questions, QuestionIndexes: group.QuestionIndexes, Group: group.Group, Model: modelName, Mode: group.Mode, Benchmark: group.Benchmark, LocalFallback: group.LocalFallback, Endpoint: group.Endpoint, ReasoningEffort: group.ReasoningEffort, IntervalMinutes: 60}
 	if single.ReasoningEffort == "" {
 		single.ReasoningEffort = string(reasoning.EffortLow)
 	}
@@ -258,6 +260,14 @@ func (config intelligenceConfig) Validate() error {
 		}
 		if config.Group == "auto" || strings.Contains(config.Model, ",") {
 			return errors.New("Invalid intelligence test configuration")
+		}
+		if config.LocalFallback {
+			local := config
+			local.Mode = "local"
+			if len(local.QuestionIndexes) == 0 {
+				local.QuestionIndexes = []int{0}
+			}
+			return local.Validate()
 		}
 		return nil
 	}
@@ -394,6 +404,9 @@ func publishedIntelligenceTask(task *model.SystemTask, includeHTML bool, admin b
 			"question_name": channel.QuestionName, "latency_ms": channel.LatencyMs, "error": "", "group": channel.Group, "model": channel.Model, "endpoint": channel.Endpoint}
 		row["retry_count"] = max(0, len(channel.Attempts)-1)
 		row["revision"] = channel.Revision
+		if channel.FallbackSource == "local" {
+			row["fallback_source"] = "local"
+		}
 		if channel.Error == "" && channel.TokensPerSecond > 0 {
 			row["tokens_per_second"] = channel.TokensPerSecond
 			if channel.AverageTPS {
@@ -406,6 +419,9 @@ func publishedIntelligenceTask(task *model.SystemTask, includeHTML bool, admin b
 			row["channel_name"] = channel.ChannelName
 			row["attempts"] = channel.Attempts
 			row["http_status"] = channel.HTTPStatus
+			if channel.ExternalError != "" {
+				row["external_error"] = channel.ExternalError
+			}
 		}
 		// Also sanitize historical errors, rather than trusting persisted strings.
 		if channel.Error != "" {
@@ -906,10 +922,12 @@ type intelligenceAttempt struct {
 }
 
 type intelligenceChannelResult struct {
-	Revision   string `json:"revision,omitempty"`
-	noRetry    bool
-	Attempts   []intelligenceAttempt `json:"attempts,omitempty"`
-	HTTPStatus int                   `json:"http_status,omitempty"`
+	Revision       string `json:"revision,omitempty"`
+	noRetry        bool
+	Attempts       []intelligenceAttempt `json:"attempts,omitempty"`
+	HTTPStatus     int                   `json:"http_status,omitempty"`
+	FallbackSource string                `json:"fallback_source,omitempty"`
+	ExternalError  string                `json:"external_error,omitempty"`
 
 	RequestID         string                      `json:"request_id,omitempty"`
 	UpstreamRequestID string                      `json:"upstream_request_id,omitempty"`
@@ -1127,6 +1145,9 @@ func (intelligenceTestHandler) Run(ctx context.Context, task *model.SystemTask, 
 						row.Error = intelligenceExternalFailure(testCtx)
 					}
 					cancelTest()
+					if selected.config.LocalFallback && row.Error != "" && row.Error != "Intelligence test was cancelled" && ctx.Err() == nil {
+						row = runIntelligenceLocalFallback(ctx, selected.config, userID, row)
+					}
 				} else if selected.channel == nil {
 					row = intelligenceChannelResult{RequestID: common.NewRequestId(), Group: selected.config.Group, Model: selected.config.Model, Endpoint: selected.config.Endpoint, ChannelID: job.channelID, QuestionIndex: selected.questionIndex, QuestionName: selected.config.Questions[selected.questionIndex].Name, Error: "Intelligence test request failed"}
 				} else {
@@ -1256,6 +1277,44 @@ func (intelligenceTestHandler) Run(ctx context.Context, task *model.SystemTask, 
 			}
 		}
 	}
+}
+
+// An external test occupies one result slot. Use one selected local question
+// and bounded channel failover, keeping that slot's identity for model retries.
+func runIntelligenceLocalFallback(ctx context.Context, config intelligenceConfig, userID int, external intelligenceChannelResult) intelligenceChannelResult {
+	config.Mode = "local"
+	questionIndex := 0
+	if len(config.QuestionIndexes) > 0 {
+		questionIndex = config.QuestionIndexes[0]
+	}
+	config.QuestionIndexes = []int{questionIndex}
+	if ctx.Err() != nil || config.Validate() != nil {
+		return external
+	}
+	channels, err := intelligenceTargets(config)
+	if err != nil {
+		return external
+	}
+	fallbackCtx, cancel := context.WithTimeout(ctx, manxueTestTimeout)
+	defer cancel()
+	index := 0
+	fallback := retryIntelligenceRequest(fallbackCtx, time.Second, 3, func() intelligenceChannelResult {
+		channel := *channels[index%len(channels)]
+		index++
+		return runIntelligenceRequest(fallbackCtx, &channel, userID, config, questionIndex)
+	})
+	if len(fallback.Attempts) == 0 {
+		return external
+	}
+	fallback.FallbackSource = "local"
+	fallback.ExternalError = external.Error
+	fallback.Attempts = append(external.Attempts, fallback.Attempts...)
+	fallback.LatencyMs += external.LatencyMs
+	// Preserve the external row key, not the channel/question chosen internally.
+	fallback.Endpoint = external.Endpoint
+	fallback.ChannelID = external.ChannelID
+	fallback.QuestionIndex = external.QuestionIndex
+	return fallback
 }
 
 // Retry failed requests within the attempt limit. Backoff remains

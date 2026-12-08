@@ -1,4 +1,3 @@
-import { zodResolver } from '@hookform/resolvers/zod'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -17,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { zodResolver } from '@hookform/resolvers/zod'
 import { Add01Icon, Cancel01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -105,6 +105,7 @@ function intelligenceFormValues(
       ...group,
       mode: group.mode ?? 'local',
       benchmark: group.benchmark ?? 'candy',
+      local_fallback: group.local_fallback ?? false,
       models: group.models?.length
         ? group.models
         : group.model
@@ -514,7 +515,8 @@ export function IntelligenceSettings(props: { data: IntelligenceMonitorData }) {
                             <Select
                               name={field.name}
                               value={
-                                selectedGroups[index].mode === 'external'
+                                selectedGroups[index].mode === 'external' &&
+                                !selectedGroups[index].local_fallback
                                   ? 'openai-response'
                                   : field.value
                               }
@@ -524,7 +526,8 @@ export function IntelligenceSettings(props: { data: IntelligenceMonitorData }) {
                               }
                               disabled={
                                 pending ||
-                                selectedGroups[index].mode === 'external'
+                                (selectedGroups[index].mode === 'external' &&
+                                  !selectedGroups[index].local_fallback)
                               }
                             >
                               <SelectTrigger
@@ -559,8 +562,28 @@ export function IntelligenceSettings(props: { data: IntelligenceMonitorData }) {
                         />
                       </Field>
                     </div>
+                    {selectedGroups[index].mode === 'external' && (
+                      <Controller
+                        name={`groups.${index}.local_fallback`}
+                        control={form.control}
+                        render={({ field }) => (
+                          <SettingsSwitchField
+                            controlId={`intelligence-fallback-${entry.id}`}
+                            label={t(
+                              'Fall back to local question bank on failure'
+                            )}
+                            description={t(
+                              'After external retries fail, use the first selected local question. If none is selected, use the first question in the bank.'
+                            )}
+                            checked={field.value ?? false}
+                            onCheckedChange={field.onChange}
+                            disabled={pending}
+                          />
+                        )}
+                      />
+                    )}
                     <div className='grid min-w-0 grid-cols-1 gap-x-4 gap-y-3 @min-[28rem]:grid-cols-2'>
-                      {selectedGroups[index].mode === 'external' ? (
+                      {selectedGroups[index].mode === 'external' && (
                         <Field key='benchmark'>
                           <FieldLabel
                             htmlFor={`external-benchmark-${entry.id}`}
@@ -595,7 +618,9 @@ export function IntelligenceSettings(props: { data: IntelligenceMonitorData }) {
                             )}
                           />
                         </Field>
-                      ) : (
+                      )}
+                      {(selectedGroups[index].mode !== 'external' ||
+                        selectedGroups[index].local_fallback) && (
                         <Field
                           key='questions'
                           data-invalid={Boolean(
