@@ -394,6 +394,43 @@ describe('API key inline group picker', () => {
     expect(screen.getByRole('option')).toBeVisible()
   })
 
+  test('keeps long descriptions available and aligns status beside the description on desktop', () => {
+    const description =
+      'A group description long enough to need truncation in a narrow list'
+    render(
+      <Harness
+        inline
+        initialValue='long-group'
+        options={[
+          {
+            value: 'long-group',
+            label: 'Long group name',
+            desc: description,
+            ratio: 1.5,
+            performance: {
+              group: 'long-group',
+              success_rate: 0,
+              recent_success_series: [{ ts: 3600, success_rate: 0 }],
+            },
+          },
+        ]}
+      />
+    )
+    const option = screen.getByRole('option', { name: /Long group name/ })
+    const details = within(option).getByTitle(description)
+    expect(details).toHaveClass('truncate', 'col-span-2', 'lg:col-span-1')
+    expect(within(option).getByText('1.5x')).toBeVisible()
+    expect(within(option).getByText('0.00%')).toBeVisible()
+    expect(
+      within(option).getByRole('img', { name: 'Success rate' })
+    ).toBeVisible()
+    expect(within(option).getByText('Status')).toHaveClass('sr-only')
+    expect(screen.getByRole('listbox')).toHaveClass(
+      'overflow-y-auto',
+      'lg:max-h-none'
+    )
+  })
+
   test('shows empty results and prevents interaction while disabled', () => {
     const { rerender } = render(<Harness inline initialValue='' options={[]} />)
     expect(screen.getByText('No group found.')).toBeVisible()

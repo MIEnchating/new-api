@@ -23,6 +23,7 @@ import {
   formatLatency,
   formatThroughput,
   getSuccessRateDotClass,
+  getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
 import type { SuccessRatePoint } from '@/features/performance-metrics/types'
 import { cn } from '@/lib/utils'
@@ -39,6 +40,7 @@ export type ModelPerfBadgeData = {
 export interface ModelPerfBadgeProps extends React.HTMLAttributes<HTMLDivElement> {
   perf: ModelPerfBadgeData | undefined
   statusOnly?: boolean
+  statusLayout?: 'stacked' | 'inline'
 }
 
 const STATUS_SAMPLE_LIMIT = 24
@@ -47,6 +49,7 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
   props: ModelPerfBadgeProps
 ) {
   const { t } = useTranslation()
+  const inlineStatus = props.statusOnly && props.statusLayout === 'inline'
   const latencyText = formatLatency(props.perf?.avg_latency_ms ?? 0)
   const throughputText = formatThroughput(props.perf?.avg_tps ?? 0).replace(
     ' t/s',
@@ -86,15 +89,32 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
       )}
     >
       <dl className='flex min-w-0 items-start gap-5 text-xs tabular-nums'>
-        <div className='w-24 shrink-0'>
+        <div
+          className={cn(
+            'w-24 shrink-0',
+            inlineStatus && 'flex w-auto items-center gap-2'
+          )}
+        >
           <dt
             title={t(
               'Success rate excludes business rejections and includes the current partial hour.'
             )}
-            className='text-muted-foreground flex items-center justify-between gap-1 text-[11px] leading-4'
+            className={cn(
+              'text-muted-foreground flex items-center justify-between gap-1 text-[11px] leading-4',
+              inlineStatus && 'order-2'
+            )}
           >
-            <span>{t('Status')}</span>
-            <span className='font-mono'>
+            <span className={cn(inlineStatus && 'sr-only')}>{t('Status')}</span>
+            <span
+              className={cn(
+                'font-mono',
+                inlineStatus && 'min-w-14 text-end text-xs',
+                inlineStatus &&
+                  getSuccessRateTextClass(
+                    hasSuccessRate ? successRate : Number.NaN
+                  )
+              )}
+            >
               {hasSuccessRate ? `${successRate.toFixed(2)}%` : '—'}
             </span>
           </dt>
@@ -102,7 +122,10 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
             role='img'
             aria-label={statusLabel}
             title={statusLabel}
-            className='mt-1 flex h-3 w-24 items-center gap-px'
+            className={cn(
+              'mt-1 flex h-3 w-24 items-center gap-px',
+              inlineStatus && 'mt-0'
+            )}
           >
             {statusSamples.length > 0 ? (
               statusSamples.map((sample) => (

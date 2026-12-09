@@ -725,9 +725,15 @@ export function ApiKeysMutateDialog({
       onOpenChange={(nextOpen) => !isSubmitting && onOpenChange(nextOpen)}
       title={title}
       description={description}
-      contentClassName='sm:max-w-[1180px]'
-      bodyClassName='py-1'
-      footerClassName='grid grid-cols-2 sm:flex'
+      contentClassName={cn(
+        'w-[calc(100%-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[1240px] sm:p-0 [&>[data-slot=dialog-body]]:mx-0',
+        (!isBatch || batchFields.includes('routing')) &&
+          'lg:h-[min(780px,calc(100dvh-3rem))] lg:[&>[data-slot=dialog-body]]:flex-1 lg:[&>[data-slot=dialog-body]]:overflow-hidden',
+        isBatch && !batchFields.includes('routing') && 'sm:max-w-2xl'
+      )}
+      headerClassName='border-b px-5 py-4 sm:px-6'
+      bodyClassName='px-5 py-5 sm:px-6 lg:py-5'
+      footerClassName='m-0 grid grid-cols-2 px-5 py-3 sm:m-0 sm:flex sm:px-6 sm:py-3'
       showCloseButton={!isSubmitting}
       footer={
         <>
@@ -763,7 +769,7 @@ export function ApiKeysMutateDialog({
           onSubmit={form.handleSubmit(onSubmit, onInvalid)}
           aria-busy={!isFormInitialized}
           inert={!isFormInitialized || isSubmitting ? true : undefined}
-          className='min-w-0 space-y-5'
+          className='flex min-h-0 min-w-0 flex-col gap-5 lg:h-full'
         >
           {isBatch && (
             <SideDrawerSection>
@@ -804,12 +810,15 @@ export function ApiKeysMutateDialog({
           )}
           <div
             className={cn(
-              'grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]',
+              'grid min-h-0 min-w-0 gap-5 lg:flex-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]',
               isBatch && !batchFields.includes('routing') && 'lg:grid-cols-1'
             )}
           >
             {(!isBatch || batchFields.includes('routing')) && (
-              <div className='min-w-0 space-y-4 lg:border-e lg:pe-6'>
+              <div
+                data-slot='key-routing-panel'
+                className='flex min-h-0 min-w-0 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain lg:pe-1'
+              >
                 <SideDrawerSectionHeader
                   title={t('Group Routing')}
                   description={t('Choose how this API key routes requests')}
@@ -850,7 +859,7 @@ export function ApiKeysMutateDialog({
                       'grid grid-cols-2 gap-2',
                       (smartRoutingTemplates.length > 0 ||
                         selectedSmartRoutingTemplateIsApplied) &&
-                        'sm:grid-cols-3'
+                        'grid-cols-3'
                     )}
                   >
                     {(smartRoutingTemplates.length > 0 ||
@@ -858,9 +867,9 @@ export function ApiKeysMutateDialog({
                       <Label
                         htmlFor='key-routing-template'
                         className={cn(
-                          'border-border hover:bg-muted/40 focus-within:ring-ring flex min-h-16 min-w-0 cursor-pointer items-center gap-2 rounded-md border px-3 py-3 focus-within:ring-2',
+                          'border-border/70 hover:bg-muted/40 focus-within:ring-ring flex min-h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 focus-within:ring-2',
                           routingMode === 'template' &&
-                            'border-primary bg-primary/5'
+                            'border-primary/50 bg-primary/8 text-primary'
                         )}
                       >
                         <RadioGroupItem
@@ -880,9 +889,9 @@ export function ApiKeysMutateDialog({
                     <Label
                       htmlFor='key-routing-single'
                       className={cn(
-                        'border-border hover:bg-muted/40 focus-within:ring-ring flex min-h-16 min-w-0 cursor-pointer items-center gap-2 rounded-md border px-3 py-3 focus-within:ring-2',
+                        'border-border/70 hover:bg-muted/40 focus-within:ring-ring flex min-h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 focus-within:ring-2',
                         routingMode === 'single' &&
-                          'border-primary bg-primary/5'
+                          'border-primary/50 bg-primary/8 text-primary'
                       )}
                     >
                       <RadioGroupItem
@@ -898,9 +907,9 @@ export function ApiKeysMutateDialog({
                     <Label
                       htmlFor='key-routing-groups'
                       className={cn(
-                        'border-border hover:bg-muted/40 focus-within:ring-ring flex min-h-16 min-w-0 cursor-pointer items-center gap-2 rounded-md border px-3 py-3 focus-within:ring-2',
+                        'border-border/70 hover:bg-muted/40 focus-within:ring-ring flex min-h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 focus-within:ring-2',
                         routingMode === 'groups' &&
-                          'border-primary bg-primary/5'
+                          'border-primary/50 bg-primary/8 text-primary'
                       )}
                     >
                       <RadioGroupItem
@@ -1308,7 +1317,7 @@ export function ApiKeysMutateDialog({
                         control={form.control}
                         name='group'
                         render={({ field }) => (
-                          <FormItem>
+                          <FormItem className='flex min-h-0 flex-col gap-2 lg:min-h-64 lg:flex-1'>
                             <FormLabel>{t('Group')}</FormLabel>
                             <FormControl>
                               <ApiKeyGroupCombobox
@@ -1410,12 +1419,15 @@ export function ApiKeysMutateDialog({
                   )}
               </div>
             )}
-            <div className='min-w-0 space-y-6'>
+            <div
+              data-slot='key-settings-panel'
+              className='flex min-h-0 min-w-0 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain lg:ps-1 lg:pe-1'
+            >
               {showBasic && (
-                <SideDrawerSection>
+                <SideDrawerSection className='border-border/70 bg-muted/10 shrink-0 gap-4 rounded-xl border p-4 last:border-b last:pb-4'>
                   <SideDrawerSectionHeader
+                    className='items-center'
                     title={t('Basic Information')}
-                    description={t('Set API key basic information')}
                     icon={<KeyRound className='size-4' />}
                     iconTone='info'
                   />
@@ -1436,20 +1448,65 @@ export function ApiKeysMutateDialog({
                       </Select>
                     </div>
                   )}
-                  {(!isBatch || batchFields.includes('name')) && (
-                    <FormField
-                      control={form.control}
-                      name='name'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('Name')}</FormLabel>
-                          <FormControl>
-                            <Input {...field} placeholder={t('Enter a name')} />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
+                  <div
+                    className={cn(
+                      'grid min-w-0 gap-3',
+                      !isUpdate &&
+                        !isBatch &&
+                        'grid-cols-[minmax(0,1fr)_5.5rem]'
+                    )}
+                  >
+                    {(!isBatch || batchFields.includes('name')) && (
+                      <FormField
+                        control={form.control}
+                        name='name'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Name')}</FormLabel>
+                            <FormControl>
+                              <Input
+                                {...field}
+                                placeholder={t('Enter a name')}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    )}
+                    {!isUpdate && !isBatch && (
+                      <FormField
+                        control={form.control}
+                        name='tokenCount'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Quantity')}</FormLabel>
+                            <FormControl>
+                              <Input
+                                {...field}
+                                type='number'
+                                min='1'
+                                placeholder={t('Number of keys to create')}
+                                onChange={(e) =>
+                                  field.onChange(
+                                    Number.parseInt(e.target.value, 10) || 1
+                                  )
+                                }
+                              />
+                            </FormControl>
+
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    )}
+                  </div>
+                  {!isUpdate && !isBatch && (
+                    <p className='text-muted-foreground -mt-2 text-xs leading-5'>
+                      {t(
+                        'Create multiple API keys at once (random suffix will be added to names)'
                       )}
-                    />
+                    </p>
                   )}
 
                   {(!isBatch || batchFields.includes('expiration')) && (
@@ -1514,44 +1571,13 @@ export function ApiKeysMutateDialog({
                       )}
                     />
                   )}
-
-                  {!isUpdate && !isBatch && (
-                    <FormField
-                      control={form.control}
-                      name='tokenCount'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{t('Quantity')}</FormLabel>
-                          <FormControl>
-                            <Input
-                              {...field}
-                              type='number'
-                              min='1'
-                              placeholder={t('Number of keys to create')}
-                              onChange={(e) =>
-                                field.onChange(
-                                  Number.parseInt(e.target.value, 10) || 1
-                                )
-                              }
-                            />
-                          </FormControl>
-                          <FormDescription>
-                            {t(
-                              'Create multiple API keys at once (random suffix will be added to names)'
-                            )}
-                          </FormDescription>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  )}
                 </SideDrawerSection>
               )}
               {(!isBatch || batchFields.includes('quota')) && (
-                <SideDrawerSection>
+                <SideDrawerSection className='border-border/70 bg-muted/10 shrink-0 gap-4 rounded-xl border p-4 last:border-b last:pb-4'>
                   <SideDrawerSectionHeader
+                    className='items-center'
                     title={t('Quota Settings')}
-                    description={t('Set quota amount and limits')}
                     icon={<WalletCards className='size-4' />}
                     iconTone='success'
                   />
@@ -1592,7 +1618,11 @@ export function ApiKeysMutateDialog({
                     control={form.control}
                     name='unlimited_quota'
                     render={({ field }) => (
-                      <FormItem className={sideDrawerSwitchItemClassName()}>
+                      <FormItem
+                        className={sideDrawerSwitchItemClassName(
+                          'min-h-0 border-0 py-0'
+                        )}
+                      >
                         <div className='flex flex-col gap-0.5'>
                           <FormLabel className='text-sm'>
                             {t('Unlimited Quota')}
@@ -1613,8 +1643,12 @@ export function ApiKeysMutateDialog({
                 </SideDrawerSection>
               )}
               {showAdvanced && (
-                <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
-                  <SideDrawerSection>
+                <Collapsible
+                  className='shrink-0'
+                  open={advancedOpen}
+                  onOpenChange={setAdvancedOpen}
+                >
+                  <SideDrawerSection className='border-border/70 bg-muted/10 shrink-0 gap-4 rounded-xl border p-4 last:border-b last:pb-4'>
                     <CollapsibleTrigger
                       render={
                         <button
@@ -1712,7 +1746,9 @@ export function ApiKeysMutateDialog({
                             name='allow_user_quota_query'
                             render={({ field }) => (
                               <FormItem
-                                className={sideDrawerSwitchItemClassName()}
+                                className={sideDrawerSwitchItemClassName(
+                                  'min-h-0 border-0 py-0'
+                                )}
                               >
                                 <div className='flex flex-col gap-0.5'>
                                   <FormLabel className='text-sm'>

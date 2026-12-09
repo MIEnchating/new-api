@@ -362,6 +362,33 @@ describe('model cards', () => {
     expect(screen.queryByText('Throughput short')).not.toBeInTheDocument()
   })
 
+  it('keeps status accessible in the horizontal layout and preserves an unknown rate', () => {
+    const { rerender } = render(
+      <ModelPerfBadge
+        statusOnly
+        statusLayout='inline'
+        perf={{
+          avg_latency_ms: 0,
+          avg_tps: 0,
+          success_rate: 0,
+          recent_success_series: [{ ts: 3600, success_rate: 0 }],
+        }}
+      />
+    )
+    expect(screen.getByText('Status')).toHaveClass('sr-only')
+    expect(screen.getByRole('img', { name: 'Success rate' })).toHaveClass(
+      'mt-0'
+    )
+    expect(screen.getByText('0.00%')).toBeVisible()
+    rerender(
+      <ModelPerfBadge statusOnly statusLayout='inline' perf={undefined} />
+    )
+    expect(
+      screen.getByRole('img', { name: 'No performance data available' })
+    ).toHaveTextContent('—')
+    expect(screen.queryByText('0.00%')).not.toBeInTheDocument()
+  })
+
   it('keeps group and recharge pricing correct when changing the token unit, including a free cache price', () => {
     const props = {
       model: pricingModel({ cache_ratio: 0 }),

@@ -303,6 +303,27 @@ afterEach(() => {
 })
 
 describe('API keys mutate dialog Auto group integration', () => {
+  test('keeps desktop panels independently scrollable and places creation quantity next to the name', async () => {
+    installApiFixtures([], false)
+    await renderCreateDialog(false)
+    const dialog = screen.getByRole('dialog', { name: 'Create API Key' })
+    expect(dialog).toHaveClass('overflow-hidden')
+    const routing = dialog.querySelector('[data-slot="key-routing-panel"]')
+    const settings = dialog.querySelector('[data-slot="key-settings-panel"]')
+    expect(routing).toHaveClass('min-h-0', 'lg:overflow-y-auto')
+    expect(settings).toHaveClass('min-h-0', 'lg:overflow-y-auto')
+    const name = screen.getByRole('textbox', { name: 'Name' })
+    const quantity = screen.getByRole('spinbutton', { name: 'Quantity' })
+    const nameRow = name.closest('[data-slot="form-item"]')?.parentElement
+    expect(nameRow).toContainElement(quantity)
+    expect(nameRow).toHaveClass('grid')
+    expect(screen.getByRole('group', { name: 'Group' })).toHaveClass(
+      'min-h-0',
+      'lg:flex-1'
+    )
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
+  })
+
   test('shows real per-group status and keeps key creation available if metrics cannot load', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads, false)
