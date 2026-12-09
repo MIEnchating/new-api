@@ -600,7 +600,7 @@ it('shows results without configuration or execution controls on site status', a
   }
 })
 
-it('localizes the built-in question and endpoint menu while preserving user edits across language changes', async () => {
+async function renderLocalizedIntelligenceSettings() {
   const i18n = createInstance()
   await i18n.init({
     lng: 'zh',
@@ -635,12 +635,35 @@ it('localizes the built-in question and endpoint menu while preserving user edit
       </QueryClientProvider>
     </I18nextProvider>
   )
-  const user = userEvent.setup()
+  return { i18n, client, view, user: userEvent.setup() }
+}
+
+it('localizes the built-in question while preserving user edits across language changes', async () => {
+  const { i18n, client, view, user } =
+    await renderLocalizedIntelligenceSettings()
   try {
     await user.click(screen.getByRole('tab', { name: '题库' }))
     expect(screen.getByDisplayValue('鹈鹕骑自行车')).toBeVisible()
     expect(screen.getByDisplayValue('Save')).toBeVisible()
-    await user.click(screen.getByRole('tab', { name: '设置' }))
+
+    await act(() => i18n.changeLanguage('en'))
+    expect(screen.getByDisplayValue('Pelican riding a bicycle')).toBeVisible()
+    const name = screen.getByDisplayValue('Pelican riding a bicycle')
+    await user.clear(name)
+    await user.type(name, 'My own question')
+    await act(() => i18n.changeLanguage('zh'))
+    expect(screen.getByDisplayValue('My own question')).toBeVisible()
+    expect(screen.getByDisplayValue('Save')).toBeVisible()
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
+it('localizes the endpoint menu and keeps keyboard selection across language changes', async () => {
+  const { i18n, client, view, user } =
+    await renderLocalizedIntelligenceSettings()
+  try {
     const endpoint = screen.getByRole('combobox', { name: 'API 端点' })
     expect(endpoint).toHaveTextContent('OpenAI 聊天补全')
     endpoint.focus()
@@ -664,6 +687,20 @@ it('localizes the built-in question and endpoint menu while preserving user edit
     await user.keyboard('{ArrowDown}{Enter}')
     expect(endpoint).toHaveTextContent('OpenAI 响应接口')
     expect(endpoint).toHaveAttribute('aria-expanded', 'false')
+
+    await act(() => i18n.changeLanguage('en'))
+    expect(
+      screen.getByRole('combobox', { name: 'API Endpoint' })
+    ).toHaveTextContent('OpenAI Responses API')
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
+it('preserves the selected reasoning effort when switching intelligence test sources', async () => {
+  const { client, view, user } = await renderLocalizedIntelligenceSettings()
+  try {
     const effort = screen.getByRole('combobox', { name: '推理强度' })
     expect(effort).toHaveTextContent('低')
     await user.click(effort)
@@ -684,18 +721,6 @@ it('localizes the built-in question and endpoint menu while preserving user edit
     expect(
       screen.getByRole('combobox', { name: '推理强度' })
     ).toHaveTextContent('中')
-    await act(() => i18n.changeLanguage('en'))
-    expect(
-      screen.getByRole('combobox', { name: 'API Endpoint' })
-    ).toHaveTextContent('OpenAI Responses API')
-    await user.click(screen.getByRole('tab', { name: 'Question bank' }))
-    expect(screen.getByDisplayValue('Pelican riding a bicycle')).toBeVisible()
-    const name = screen.getByDisplayValue('Pelican riding a bicycle')
-    await user.clear(name)
-    await user.type(name, 'My own question')
-    await act(() => i18n.changeLanguage('zh'))
-    expect(screen.getByDisplayValue('My own question')).toBeVisible()
-    expect(screen.getByDisplayValue('Save')).toBeVisible()
   } finally {
     view.unmount()
     client.clear()
