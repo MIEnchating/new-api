@@ -17,16 +17,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { CircleHelp, Play, RefreshCw } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Controller, useForm, useWatch, type Control } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
-import { PasswordInput } from '@/components/password-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { Combobox } from '@/components/ui/combobox'
 import {
   Field,
   FieldDescription,
@@ -49,8 +49,15 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { useApiInfo } from '@/features/dashboard/hooks/use-status-data'
+import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
+import { API_KEY_STATUS } from '@/features/keys/constants'
 import { getUserGroups, getUserModels } from '@/features/playground/api'
-import { getServerErrorMessage } from '@/lib/server-error-message'
+import {
+  createServerError,
+  getServerErrorMessage,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { modelDetectionSchema, type ModelDetectionInput } from './api'
 
@@ -176,6 +183,7 @@ function DetectionSwitch(
 }
 
 type DetectionFormProps = {
+  userId: number
   onSubmit: (input: ModelDetectionInput) => Promise<void>
   onCancel: () => void
   onRefreshSamples: () => void
@@ -206,9 +214,18 @@ export function DetectionForm(props: DetectionFormProps) {
       strict: false,
     },
   })
-  const [group, model, apiURL, apiKey] = useWatch({
+  const [selectedKeyId, setSelectedKeyId] = useState('')
+  const cancelled = useRef(false)
+  useEffect(
+    () => () => {
+      cancelled.current = true
+    },
+    []
+  )
+  const userGroup = useAuthStore((state) => state.auth.user?.group)
+  const [group, model, apiURL] = useWatch({
     control: form.control,
-    name: ['group', 'model', 'api_url', 'api_key'],
+    name: ['group', 'model', 'api_url'],
   })
   const { items: apiInfo } = useApiInfo()
   const addresses = new Map<string, string>()
@@ -229,9 +246,32 @@ export function DetectionForm(props: DetectionFormProps) {
     queryFn: () => getUserModels(group),
     enabled: Boolean(group),
   })
+  const keys = useInfiniteQuery({
+    queryKey: ['model-detection-api-keys', props.userId],
+    initialPageParam: 1,
+    queryFn: async ({ pageParam }) =>
+      requireServerSuccess(await getApiKeys({ p: pageParam, size: 100 })).data,
+    getNextPageParam: (last, _pages, page) =>
+      last && page * (last.page_size || 100) < last.total
+        ? page + 1
+        : undefined,
+    enabled: Boolean(apiURL && group),
+  })
+  const keyOptions = (
+    keys.data?.pages.flatMap((page) => page?.items ?? []) ?? []
+  )
+    .filter(
+      (key) =>
+        key.status === API_KEY_STATUS.ENABLED &&
+        (key.expired_time === -1 || key.expired_time > Date.now() / 1000) &&
+        !key.group_route_config &&
+        (key.group || userGroup) === group
+    )
+    .map((key) => ({ value: String(key.id), label: key.name }))
+  const selectedKey = keyOptions.find((key) => key.value === selectedKeyId)
   const canReachModel =
     Boolean(model && models.data?.some((option) => option.value === model)) &&
-    (!apiURL || (addresses.has(apiURL) && Boolean(apiKey.trim())))
+    (!apiURL || (addresses.has(apiURL) && Boolean(selectedKey)))
   const canSubmit = canReachModel && props.samplesReady
   const retry = props.tokenizerRetry
   const canRetry =
@@ -240,11 +280,43 @@ export function DetectionForm(props: DetectionFormProps) {
     retry?.target.group === group &&
     retry?.target.model === model &&
     retry?.target.api_url === apiURL
-  const optionsError = groups.error ?? models.error
+  const optionsError =
+    groups.error ?? models.error ?? (apiURL ? keys.error : null)
+  const keyError = form.formState.errors.root?.apiKey?.message
 
   async function submit(input: ModelDetectionInput) {
     if (!canSubmit) return
-    await props.onSubmit(input)
+    await runWithSelectedKey(input, props.onSubmit)
+  }
+
+  async function runWithSelectedKey(
+    input: ModelDetectionInput,
+    onSubmit: DetectionFormProps['onSubmit']
+  ) {
+    if (!canReachModel) return
+    cancelled.current = false
+    form.clearErrors('root.apiKey')
+    let apiKey = ''
+    if (input.api_url && selectedKey) {
+      try {
+        const response = requireServerSuccess(
+          await fetchTokenKey(Number(selectedKey.value))
+        )
+        if (!response.data?.key) {
+          throw createServerError(response, t('Failed to load API key'))
+        }
+        apiKey = response.data.key.startsWith('sk-')
+          ? response.data.key
+          : `sk-${response.data.key}`
+      } catch (error) {
+        if (cancelled.current) return
+        form.setError('root.apiKey', {
+          message: getServerErrorMessage(error, t('Failed to load API key')),
+        })
+        return
+      }
+    }
+    if (!cancelled.current) await onSubmit({ ...input, api_key: apiKey })
   }
 
   return (
@@ -269,7 +341,10 @@ export function DetectionForm(props: DetectionFormProps) {
                       label,
                     })),
                   ]}
-                  onChange={() => form.setValue('api_key', '')}
+                  onChange={() => {
+                    setSelectedKeyId('')
+                    form.clearErrors('root.apiKey')
+                  }}
                 />
                 <DetectionSelect
                   {...controlProps}
@@ -278,7 +353,11 @@ export function DetectionForm(props: DetectionFormProps) {
                   placeholder={t('Select a group')}
                   options={groups.data ?? []}
                   disabled={busy || groups.isPending}
-                  onChange={() => form.setValue('model', '')}
+                  onChange={() => {
+                    form.setValue('model', '')
+                    setSelectedKeyId('')
+                    form.clearErrors('root.apiKey')
+                  }}
                 />
                 <DetectionSelect
                   {...controlProps}
@@ -311,27 +390,45 @@ export function DetectionForm(props: DetectionFormProps) {
                     <FieldLabel htmlFor='detector-api-key' className='text-xs'>
                       {t('API Key')}
                     </FieldLabel>
-                    <PasswordInput
-                      {...form.register('api_key')}
+                    <Combobox
                       id='detector-api-key'
-                      autoComplete='off'
                       aria-describedby='detector-api-key-description'
-                      maxLength={256}
-                      disabled={busy}
+                      value={selectedKey?.value ?? ''}
+                      options={keyOptions}
+                      placeholder={t('Select API Key')}
+                      emptyText={t('No enabled API keys')}
+                      onValueChange={(value) => {
+                        setSelectedKeyId(value ?? '')
+                        form.clearErrors('root.apiKey')
+                      }}
+                      disabled={busy || !group || keys.isPending}
                     />
+                    {keys.hasNextPage && (
+                      <Button
+                        type='button'
+                        variant='link'
+                        size='sm'
+                        className='w-fit px-0'
+                        disabled={busy || keys.isFetchingNextPage}
+                        onClick={() => void keys.fetchNextPage()}
+                      >
+                        {t('Load more')}
+                      </Button>
+                    )}
                     <FieldDescription id='detector-api-key-description'>
                       {t('Use an active API key for the selected group.')}
                     </FieldDescription>
                   </Field>
                 )}
               </div>
-              {optionsError && (
+              {(optionsError || keyError) && (
                 <Alert variant='destructive'>
                   <AlertDescription>
-                    {getServerErrorMessage(
-                      optionsError,
-                      t('Failed to load detector options.')
-                    )}
+                    {keyError ||
+                      getServerErrorMessage(
+                        optionsError,
+                        t('Failed to load detector options.')
+                      )}
                   </AlertDescription>
                 </Alert>
               )}
@@ -386,7 +483,11 @@ export function DetectionForm(props: DetectionFormProps) {
             </CardContent>
           </Card>
           {props.samples(
-            retry && canRetry ? form.handleSubmit(retry.onSubmit) : undefined
+            retry && canRetry
+              ? form.handleSubmit((input) =>
+                  runWithSelectedKey(input, retry.onSubmit)
+                )
+              : undefined
           )}
           {props.report}
         </div>
@@ -407,7 +508,10 @@ export function DetectionForm(props: DetectionFormProps) {
             <Button
               type='button'
               variant='outline'
-              onClick={props.onCancel}
+              onClick={() => {
+                cancelled.current = true
+                props.onCancel()
+              }}
               className='min-h-9'
             >
               {t('Cancel')}

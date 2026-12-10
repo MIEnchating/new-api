@@ -244,6 +244,7 @@ export function ModelDetection(props: { userId: number }) {
         </div>
       </header>
       <DetectionForm
+        userId={props.userId}
         onSubmit={submit}
         onCancel={cancel}
         onRefreshSamples={() => {

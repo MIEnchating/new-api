@@ -168,9 +168,56 @@ it('keeps console navigation visible when model detection opens directly', async
   expect(screen.getByRole('link', { name: 'API Keys' })).toBeVisible()
 })
 
-function openDetector(userId = 7, defaultModel = 'fixture-model') {
+function openDetector(
+  userId = 7,
+  defaultModel = 'fixture-model',
+  keys = [
+    {
+      id: 11,
+      name: 'Detection key',
+      group: 'default',
+      status: 1,
+      expired_time: -1,
+    },
+    {
+      id: 12,
+      name: 'Disabled key',
+      group: 'default',
+      status: 2,
+      expired_time: -1,
+    },
+    {
+      id: 13,
+      name: 'Other group key',
+      group: 'other',
+      status: 1,
+      expired_time: -1,
+    },
+    {
+      id: 14,
+      name: 'Expired key',
+      group: 'default',
+      status: 1,
+      expired_time: 1,
+    },
+  ]
+) {
   let revisions = 0
   vi.spyOn(api, 'get').mockImplementation(async (path, options) => {
+    if (path.startsWith('/api/token/?')) {
+      const page = Number(new URLSearchParams(path.split('?')[1]).get('p'))
+      return {
+        data: {
+          success: true,
+          data: {
+            items: keys.slice((page - 1) * 100, page * 100),
+            total: keys.length,
+            page,
+            page_size: 100,
+          },
+        },
+      }
+    }
     if (path === '/api/status') {
       return {
         data: {
@@ -278,9 +325,12 @@ it('requires a group before selecting a model and clears the model when the grou
 })
 
 it('runs the selected site endpoint with its prepared prompts and opens the saved report in the history dialog', async () => {
-  const post = vi
-    .spyOn(api, 'post')
-    .mockResolvedValue({ data: { success: true, data: result } })
+  const post = vi.spyOn(api, 'post').mockImplementation(async (path) => ({
+    data: {
+      success: true,
+      data: path === '/api/token/11/key' ? { key: 'fixture-key' } : result,
+    },
+  }))
   const user = userEvent.setup()
   openDetector()
   expect(
@@ -300,7 +350,18 @@ it('runs the selected site endpoint with its prepared prompts and opens the save
     })
   )
   expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
-  await user.type(screen.getByLabelText('API Key'), 'sk-fixture-key')
+  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
+  await waitFor(() => expect(keySelector).toBeEnabled())
+  await user.click(keySelector)
+  expect(
+    await screen.findByRole('option', { name: 'Detection key' })
+  ).toBeVisible()
+  for (const name of ['Disabled key', 'Other group key', 'Expired key']) {
+    expect(screen.queryByRole('option', { name })).not.toBeInTheDocument()
+  }
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(keySelector).toHaveValue('Detection key')
+  expect(post).not.toHaveBeenCalled()
   await user.click(screen.getByRole('switch', { name: 'Parallel requests' }))
   await selectOption(user, 'Reasoning Effort', 'Medium')
   await user.click(screen.getByRole('switch', { name: 'Image mode' }))
@@ -375,6 +436,176 @@ it('runs the selected site endpoint with its prepared prompts and opens the save
     within(historicalSamples).getByRole('button', { name: /Sample 1/ })
   )
   expect(await within(dialog).findByText('123, 234, 345')).toBeInTheDocument()
+})
+
+it('clears the selected key when the group or API address changes', async () => {
+  const user = userEvent.setup()
+  openDetector()
+  await selectModel(user)
+  await selectOption(
+    user,
+    'API address',
+    'Primary route · https://primary.example'
+  )
+  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
+  await waitFor(() => expect(keySelector).toBeEnabled())
+  await user.click(keySelector)
+  await user.click(await screen.findByRole('option', { name: 'Detection key' }))
+  expect(screen.getByRole('button', { name: 'Run detection' })).toBeEnabled()
+  await selectOption(user, 'Group', 'other')
+  await selectOption(user, 'Model Name', 'other-model')
+  expect(keySelector).toHaveValue('')
+  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
+  await user.click(keySelector)
+  await user.click(
+    await screen.findByRole('option', { name: 'Other group key' })
+  )
+  await selectOption(
+    user,
+    'API address',
+    'Backup route · https://backup.example/v1'
+  )
+  expect(keySelector).toHaveValue('')
+  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
+})
+
+it('keeps detection disabled when no eligible keys are available', async () => {
+  const user = userEvent.setup()
+  openDetector(7, 'fixture-model', [])
+  await selectModel(user)
+  await selectOption(
+    user,
+    'API address',
+    'Primary route · https://primary.example'
+  )
+  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
+  await waitFor(() => expect(keySelector).toBeEnabled())
+  await user.click(keySelector)
+  expect(await screen.findByText('No enabled API keys')).toBeVisible()
+  await user.keyboard('{Escape}')
+  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
+})
+
+it('shows a key lookup failure without starting detection and allows retrying', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Key is unavailable' },
+    })
+    .mockResolvedValueOnce({
+      data: { success: true, data: { key: 'sk-fixture-key' } },
+    })
+    .mockResolvedValueOnce({ data: { success: true, data: result } })
+  const user = userEvent.setup()
+  openDetector()
+  await selectModel(user)
+  await selectOption(
+    user,
+    'API address',
+    'Primary route · https://primary.example'
+  )
+  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
+  await waitFor(() => expect(keySelector).toBeEnabled())
+  await user.click(keySelector)
+  await user.click(await screen.findByRole('option', { name: 'Detection key' }))
+  await user.click(screen.getByRole('button', { name: 'Run detection' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Key is unavailable'
+  )
+  expect(post).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByRole('button', { name: 'Run detection' }))
+  expect(
+    await screen.findByRole('region', { name: 'Detection results' })
+  ).toBeVisible()
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/model-detection',
+    expect.objectContaining({ api_key: 'sk-fixture-key' }),
+    expect.anything()
+  )
+})
+
+it('loads eligible keys from later pages without fetching their secrets', async () => {
+  const post = vi.spyOn(api, 'post')
+  const user = userEvent.setup()
+  const keys = Array.from({ length: 101 }, (_, index) => ({
+    id: index + 1,
+    name: `Key ${index + 1}`,
+    group: index === 100 ? 'default' : 'other',
+    status: 1,
+    expired_time: -1,
+  }))
+  openDetector(7, 'fixture-model', keys)
+  await selectModel(user)
+  await selectOption(
+    user,
+    'API address',
+    'Primary route · https://primary.example'
+  )
+  const more = await screen.findByRole('button', { name: 'Load more' })
+  await user.click(more)
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('button', { name: 'Load more' })
+    ).not.toBeInTheDocument()
+  )
+  await selectOption(user, 'API Key', 'Key 101')
+  expect(screen.getByRole('button', { name: 'Run detection' })).toBeEnabled()
+  expect(post).not.toHaveBeenCalled()
+})
+
+it('shows a key list failure and prevents detection for a configured address', async () => {
+  const user = userEvent.setup()
+  openDetector()
+  const get = vi.mocked(api.get)
+  const original = get.getMockImplementation()
+  if (!original) throw new Error('Expected the detector API fixture')
+  get.mockImplementation(async (path, options) =>
+    path.startsWith('/api/token/?')
+      ? { data: { success: false, message: 'Key list is unavailable' } }
+      : original(path, options)
+  )
+  await selectModel(user)
+  await selectOption(
+    user,
+    'API address',
+    'Primary route · https://primary.example'
+  )
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Key list is unavailable'
+  )
+  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
+})
+
+it('does not start detection when key retrieval completes after cancellation', async () => {
+  let resolveKey!: (value: unknown) => void
+  const post = vi.spyOn(api, 'post').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        resolveKey = resolve
+      })
+  )
+  const user = userEvent.setup()
+  openDetector()
+  await selectModel(user)
+  await selectOption(
+    user,
+    'API address',
+    'Primary route · https://primary.example'
+  )
+  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
+  await waitFor(() => expect(keySelector).toBeEnabled())
+  await user.click(keySelector)
+  await user.click(await screen.findByRole('option', { name: 'Detection key' }))
+  await user.click(screen.getByRole('button', { name: 'Run detection' }))
+  expect(await screen.findByRole('button', { name: 'Cancel' })).toBeEnabled()
+  expect(keySelector).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  resolveKey({ data: { success: true, data: { key: 'fixture-key' } } })
+  expect(
+    await screen.findByRole('button', { name: 'Run detection' })
+  ).toBeEnabled()
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(readDetectionHistory(7)).toHaveLength(0)
 })
 
 it('opens a failed history record by keyboard and restores focus to that record on return', async () => {
