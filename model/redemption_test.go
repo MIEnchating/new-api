@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/internal/testdb"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -443,6 +444,9 @@ func TestRandomRedemptionDatabaseMatrix(t *testing.T) {
 				if dsn == "" {
 					t.Skip("test database DSN is not configured")
 				}
+				if dialect != "sqlite" {
+					dsn = testdb.IsolatedDSN(t, dialect)
+				}
 				t.Setenv("PACKET_TEST_DSN", dsn)
 				db, _, err := chooseDB("PACKET_TEST_DSN", false)
 				require.NoError(t, err)
@@ -465,9 +469,6 @@ func TestRandomRedemptionDatabaseMatrix(t *testing.T) {
 				operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
 				operation_setting.USDExchangeRate = 2
 				tables := []any{&RedemptionBatchClaim{}, &Redemption{}, &User{}, &Log{}}
-				for _, table := range tables {
-					require.False(t, db.Migrator().HasTable(table), "use an empty isolated test database")
-				}
 				t.Cleanup(func() {
 					assert.NoError(t, db.Migrator().DropTable(tables...))
 					assert.NoError(t, sqlDB.Close())
@@ -478,6 +479,9 @@ func TestRandomRedemptionDatabaseMatrix(t *testing.T) {
 					*operation_setting.GetGeneralSetting() = oldCurrency
 					operation_setting.USDExchangeRate = oldExchange
 				})
+				for _, table := range tables {
+					require.False(t, db.Migrator().HasTable(table), "use an empty isolated test database")
+				}
 				var version string
 				versionSQL := "SELECT version()"
 				if dialect == "sqlite" {

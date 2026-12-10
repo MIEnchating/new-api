@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/QuantumNous/new-api/internal/testdb"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,6 +29,7 @@ func TestDecemberCheckinBackfillDatabaseMatrix(t *testing.T) {
 				if dsn == "" {
 					t.Skip(envName + " is not configured")
 				}
+				dsn = testdb.IsolatedDSN(t, dialect)
 			}
 			db, err := openBackfillDatabase(dsn, sqlitePath)
 			require.NoError(t, err)

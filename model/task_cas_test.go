@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/internal/testdb"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -38,6 +39,9 @@ func TestTaskPluginPersistenceAcrossDatabases(t *testing.T) {
 			}
 			if dsn == "" {
 				t.Skip("test database DSN is not configured")
+			}
+			if dialect != "sqlite" {
+				dsn = testdb.IsolatedDSN(t, dialect)
 			}
 			t.Setenv("TASK_COMPAT_TEST_DSN", dsn)
 			db, databaseType, err := chooseDB("TASK_COMPAT_TEST_DSN", false)
@@ -229,16 +233,10 @@ func TestUnfinishedTaskQueriesDatabaseMatrix(t *testing.T) {
 			case "sqlite":
 				driver = sqlite.Open(":memory:")
 			case "mysql":
-				dsn := os.Getenv("TEST_MYSQL_DSN")
-				if dsn == "" {
-					t.Skip("TEST_MYSQL_DSN is not configured")
-				}
+				dsn := testdb.IsolatedDSN(t, dialect)
 				driver = mysql.Open(dsn)
 			case "postgres":
-				dsn := os.Getenv("TEST_POSTGRES_DSN")
-				if dsn == "" {
-					t.Skip("TEST_POSTGRES_DSN is not configured")
-				}
+				dsn := testdb.IsolatedDSN(t, dialect)
 				driver = postgres.Open(dsn)
 			}
 			db, err := gorm.Open(driver, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "task_polling_test_"}})

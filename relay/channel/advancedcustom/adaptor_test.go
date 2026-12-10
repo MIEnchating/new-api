@@ -298,6 +298,69 @@ func TestAdaptorSwitchesGeminiGenerateContentURLForStream(t *testing.T) {
 	assert.Equal(t, "sse", parsedURL.Query().Get("alt"))
 	assert.Equal(t, "1", parsedURL.Query().Get("existing"))
 	assert.Equal(t, "sk-test", parsedURL.Query().Get("key"))
+	assert.False(t, info.DisablePing, "OpenAI clients retain their stream heartbeat")
+}
+
+func TestAdaptorNativeGeminiStreamURL(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		upstreamPath string
+		stream       bool
+		wantPath     string
+		wantAlt      string
+	}{
+		{
+			name:         "native stream rewrites generateContent",
+			upstreamPath: "/v1beta/models/{model}:generateContent?existing=1",
+			stream:       true,
+			wantPath:     "/v1beta/models/gemini-2.5-pro:streamGenerateContent",
+			wantAlt:      "sse",
+		},
+		{
+			name:         "native stream normalizes an existing streaming route",
+			upstreamPath: "/v1beta/models/{model}:streamGenerateContent?alt=json&existing=1",
+			stream:       true,
+			wantPath:     "/v1beta/models/gemini-2.5-pro:streamGenerateContent",
+			wantAlt:      "sse",
+		},
+		{
+			name:         "native nonstream preserves generateContent",
+			upstreamPath: "/v1beta/models/{model}:generateContent?existing=1",
+			wantPath:     "/v1beta/models/gemini-2.5-pro:generateContent",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adaptor := &Adaptor{}
+			info := advancedCustomRelayInfo(&dto.AdvancedCustomConfig{
+				Routes: []dto.AdvancedCustomRoute{{
+					IncomingPath: "/v1beta/models/{model}:generateContent",
+					UpstreamPath: tc.upstreamPath,
+					Converter:    relayconvert.ConverterNone,
+					Auth: &dto.AdvancedCustomRouteAuth{
+						Type: dto.AdvancedCustomAuthTypeQuery, Name: "key", Value: "{api_key}",
+					},
+				}},
+			})
+			info.RelayFormat = types.RelayFormatGemini
+			info.RelayMode = relayconstant.RelayModeGemini
+			info.RequestURLPath = "/v1beta/models/gemini-client:generateContent"
+			if tc.stream {
+				info.RequestURLPath = "/v1beta/models/gemini-client:streamGenerateContent?alt=sse"
+			}
+			info.UpstreamModelName = "gemini-2.5-pro"
+			info.IsStream = tc.stream
+
+			requestURL, err := adaptor.GetRequestURL(info)
+			require.NoError(t, err)
+			parsedURL, err := url.Parse(requestURL)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantPath, parsedURL.Path)
+			assert.Equal(t, tc.wantAlt, parsedURL.Query().Get("alt"))
+			assert.Equal(t, "1", parsedURL.Query().Get("existing"))
+			assert.Equal(t, "sk-test", parsedURL.Query().Get("key"))
+			assert.Equal(t, tc.stream, info.DisablePing)
+		})
+	}
 }
 
 func TestAdaptorMatchesGeminiIncomingPathTemplate(t *testing.T) {

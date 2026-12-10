@@ -358,6 +358,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/model-detection":                             accessTokenSessionRule,
 	"GET /api/model-detection/challenges":                   accessTokenSessionRule,
 	"GET /api/user/aff/rewards":                             accessTokenScopeRule("wallet:read"),
+	"POST /api/user/aff/backfill/preview":                   accessTokenScopeRule("user:write"),
+	"POST /api/user/aff/backfill":                           accessTokenScopeRule("user:write"),
 	"GET /api/user/billing/self":                            accessTokenScopeRule("wallet:read"),
 	"GET /api/user/billing":                                 accessTokenScopeRule("billing:read"),
 	"GET /api/user/aff/rewards/all":                         accessTokenScopeRule("billing:read"),

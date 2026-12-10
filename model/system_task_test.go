@@ -3,10 +3,10 @@ package model
 import (
 	"context"
 	"fmt"
-	"os"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/internal/testdb"
 	"github.com/glebarez/sqlite"
 
 	"github.com/stretchr/testify/assert"
@@ -26,16 +26,10 @@ func useSystemTaskMatrixDB(t *testing.T, dialect string) *gorm.DB {
 	case "sqlite":
 		dialector = sqlite.Open(":memory:")
 	case "mysql":
-		dsn := os.Getenv("TEST_MYSQL_DSN")
-		if dsn == "" {
-			t.Skip("TEST_MYSQL_DSN is not configured")
-		}
+		dsn := testdb.IsolatedDSN(t, dialect)
 		dialector = mysql.Open(dsn)
 	case "postgres":
-		dsn := os.Getenv("TEST_POSTGRES_DSN")
-		if dsn == "" {
-			t.Skip("TEST_POSTGRES_DSN is not configured")
-		}
+		dsn := testdb.IsolatedDSN(t, dialect)
 		dialector = postgres.Open(dsn)
 	}
 	db, err := gorm.Open(dialector, &gorm.Config{NamingStrategy: schema.NamingStrategy{TablePrefix: "history_test_"}})
