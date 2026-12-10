@@ -1,3 +1,8 @@
+import {
+  flexRender,
+  getCoreRowModel,
+  useReactTable,
+} from '@tanstack/react-table'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -26,6 +31,8 @@ import {
 import { afterEach, describe, expect, test } from 'vitest'
 
 import type { Redemption } from '../../types'
+import { useRedemptionsColumns } from '../redemptions-columns'
+import { RedemptionsMobileList } from '../redemptions-mobile-list'
 
 const i18n = (await import('i18next')).default
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
@@ -53,6 +60,7 @@ type ApiMethod = (url: string, data?: unknown) => Promise<{ data: unknown }>
 type MockableApi = {
   get: ApiMethod
   put: ApiMethod
+  post: ApiMethod
 }
 type RenderedDrawer = {
   result: RenderResult
@@ -65,6 +73,7 @@ type CurrencyFixture = {
 const apiClient = api as unknown as MockableApi
 const originalGet = apiClient.get
 const originalPut = apiClient.put
+const originalPost = apiClient.post
 const originalConsoleLog = Reflect.get(console, 'log')
 let renderedDrawer: RenderedDrawer | null = null
 
@@ -95,7 +104,7 @@ function deferred<T>() {
   return { promise, reject, resolve }
 }
 
-function drawerTree(currentRow: Redemption, open = true) {
+function drawerTree(currentRow?: Redemption, open = true) {
   return (
     <I18nextProvider i18n={i18n}>
       <RedemptionsProvider>
@@ -111,7 +120,7 @@ function drawerTree(currentRow: Redemption, open = true) {
 }
 
 async function renderDrawer(
-  currentRow: Redemption,
+  currentRow: Redemption | undefined,
   currency: CurrencyFixture = {
     quotaDisplayType: 'USD',
     usdExchangeRate: 1,
@@ -145,6 +154,9 @@ function getSaveButton(): HTMLButtonElement {
   return screen.getByRole('button', { name: 'Save changes' })
 }
 
+function getControlByLabel(
+  labelText: 'Packet total amount' | 'Number of claims' | 'Maximum per claim'
+): HTMLInputElement
 function getControlByLabel(labelText: 'Name'): HTMLInputElement
 function getControlByLabel(labelText: 'Quota (CNY)'): HTMLInputElement
 function getControlByLabel(labelText: 'Quota (USD)'): HTMLInputElement
@@ -185,6 +197,7 @@ async function waitForLoadedForm(): Promise<void> {
 afterEach(() => {
   apiClient.get = originalGet
   apiClient.put = originalPut
+  apiClient.post = originalPost
   Reflect.set(console, 'log', originalConsoleLog)
   toast.dismiss()
   localStorage.clear()
@@ -411,3 +424,153 @@ describe('redemption drawer', () => {
     expect(updates[0]?.quota).toBe(1000001)
   })
 })
+
+describe('random packet redemption', () => {
+  test('creates one shared code with whole amount, claim count and cap', async () => {
+    const requests: unknown[] = []
+    apiClient.post = async (_url, data) => {
+      requests.push(data)
+      return { data: { success: true, data: ['shared-packet-code'] } }
+    }
+    await renderDrawer(undefined)
+    changeInput(screen.getByRole('spinbutton', { name: 'Quantity' }), '101')
+    changeInput(getControlByLabel('Quota (USD)'), '-1')
+    fireEvent.click(screen.getByRole('switch', { name: 'Random packet' }))
+    expect(
+      screen.queryByText('Number of codes to create')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Campaign exclusive')).not.toBeInTheDocument()
+    changeInput(getControlByLabel('Packet total amount'), '50')
+    changeInput(getControlByLabel('Number of claims'), '10')
+    changeInput(getControlByLabel('Maximum per claim'), '10')
+    submitForm()
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]).toEqual(
+      expect.objectContaining({
+        random_amount: true,
+        total_amount: 50,
+        total_count: 10,
+        max_amount: 10,
+        count: 1,
+      })
+    )
+    expect(
+      screen.getByRole('heading', { name: 'Redemption codes created' })
+    ).toBeVisible()
+  })
+
+  test('rejects a fractional total and an impossible cap before creation', async () => {
+    const requests: unknown[] = []
+    apiClient.post = async (_url, data) => {
+      requests.push(data)
+      return { data: { success: true } }
+    }
+    await renderDrawer(undefined)
+    fireEvent.click(screen.getByRole('switch', { name: 'Random packet' }))
+    changeInput(getControlByLabel('Packet total amount'), '50.5')
+    submitForm()
+    await waitFor(() =>
+      expect(document.body).toHaveTextContent('Invalid random packet:')
+    )
+    expect(requests).toHaveLength(0)
+    changeInput(getControlByLabel('Packet total amount'), '50')
+    changeInput(getControlByLabel('Maximum per claim'), '4')
+    submitForm()
+    await waitFor(() =>
+      expect(document.body).toHaveTextContent('Invalid random packet:')
+    )
+    expect(requests).toHaveLength(0)
+  })
+
+  test('keeps issued packet amounts immutable while allowing a name change', async () => {
+    const original = {
+      ...redemption(1),
+      random_amount: true,
+      total_amount: 50,
+      total_count: 10,
+      max_amount: 10,
+      claimed_count: 3,
+      claimed_amount: 12,
+      amount_unit: 'CNY',
+      limit_one_per_user: true,
+    }
+    const requests: unknown[] = []
+    apiClient.get = async () => ({ data: { success: true, data: original } })
+    apiClient.put = async (_url, data) => {
+      requests.push(data)
+      return { data: { success: true, data: original } }
+    }
+    await renderDrawer(original)
+    await waitForLoadedForm()
+    expect(getControlByLabel('Packet total amount')).toBeDisabled()
+    expect(getControlByLabel('Number of claims')).toBeDisabled()
+    expect(getControlByLabel('Maximum per claim')).toBeDisabled()
+    expect(document.body).toHaveTextContent('Packet amounts use CNY.')
+    changeInput(getControlByLabel('Name'), 'renamed')
+    submitForm()
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]).toEqual(
+      expect.objectContaining({ name: 'renamed', quota: original.quota })
+    )
+  })
+})
+
+function PacketProgress(props: { packet: Redemption; mobile: boolean }) {
+  const columns = useRedemptionsColumns()
+  const table = useReactTable({
+    data: [props.packet],
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+  })
+  if (props.mobile) {
+    return <RedemptionsMobileList table={table} isLoading={false} />
+  }
+  return (
+    <table>
+      <tbody>
+        {table.getRowModel().rows.map((row) => (
+          <tr key={row.id}>
+            {row
+              .getVisibleCells()
+              .filter((cell) =>
+                ['quota', 'limit_one_per_user'].includes(cell.column.id)
+              )
+              .map((cell) => (
+                <td key={cell.id}>
+                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                </td>
+              ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+test.each([false, true])(
+  'shows random packet progress on mobile=%s',
+  (mobile) => {
+    const packet = {
+      ...redemption(1),
+      random_amount: true,
+      total_amount: 50,
+      total_count: 10,
+      max_amount: 10,
+      claimed_count: 3,
+      claimed_amount: 12,
+      amount_unit: 'USD',
+      limit_one_per_user: true,
+    }
+    render(
+      <I18nextProvider i18n={i18n}>
+        <RedemptionsProvider>
+          <PacketProgress packet={packet} mobile={mobile} />
+        </RedemptionsProvider>
+      </I18nextProvider>
+    )
+    expect(document.body).toHaveTextContent('Random packet')
+    expect(document.body).toHaveTextContent('Claimed 3 / 10')
+    expect(document.body).toHaveTextContent('Remaining 38 USD')
+    expect(document.body).toHaveTextContent('Maximum 10 USD per claim')
+  }
+)

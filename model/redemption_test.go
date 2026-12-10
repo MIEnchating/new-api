@@ -1,13 +1,18 @@
 package model
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestSearchRedemptionsFiltersAndPaginates(t *testing.T) {
@@ -382,4 +387,243 @@ func TestBatchDeleteRedemptionsRejectsInvalidIDs(t *testing.T) {
 
 	_, err = BatchDeleteRedemptions(make([]int, 1001))
 	require.Error(t, err)
+}
+
+type redemptionBeforeRandom struct {
+	Id                int            `json:"id"`
+	UserId            int            `json:"user_id"`
+	Key               string         `json:"key" gorm:"type:char(32);uniqueIndex"`
+	Status            int            `json:"status" gorm:"default:1"`
+	Name              string         `json:"name" gorm:"index"`
+	Quota             int            `json:"quota" gorm:"default:100"`
+	CreatedTime       int64          `json:"created_time" gorm:"bigint"`
+	RedeemedTime      int64          `json:"redeemed_time" gorm:"bigint"`
+	Count             int            `json:"count" gorm:"-:all"` // only for api request
+	UsedUserId        int            `json:"used_user_id"`
+	DeletedAt         gorm.DeletedAt `gorm:"index"`
+	ExpiredTime       int64          `json:"expired_time" gorm:"bigint"` // 过期时间，0 表示不过期
+	BatchId           string         `json:"batch_id" gorm:"type:varchar(32);index"`
+	LimitOnePerUser   bool           `json:"limit_one_per_user" gorm:"default:false"`
+	InvoiceStatus     int            `json:"invoice_status" gorm:"default:0;index"`
+	InvoicedAt        int64          `json:"invoiced_at" gorm:"bigint;default:0"`
+	InvoicedBy        int            `json:"invoiced_by" gorm:"default:0"`
+	InvoiceReturnedAt int64          `json:"invoice_returned_at" gorm:"bigint;default:0"`
+	InvoiceReturnedBy int            `json:"invoice_returned_by" gorm:"default:0"`
+}
+
+func (redemptionBeforeRandom) TableName() string { return "redemptions" }
+
+type redemptionClaimBeforeRandom struct {
+	Id           int    `json:"id"`
+	BatchId      string `json:"batch_id" gorm:"type:varchar(32);uniqueIndex:idx_redemption_batch_user,priority:1"`
+	UserId       int    `json:"user_id" gorm:"uniqueIndex:idx_redemption_batch_user,priority:2"`
+	RedemptionId int    `json:"redemption_id" gorm:"index"`
+	CreatedTime  int64  `json:"created_time" gorm:"bigint"`
+}
+
+func (redemptionClaimBeforeRandom) TableName() string { return "redemption_batch_claims" }
+
+func TestRandomRedemptionDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		for _, upgrade := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/upgrade=%t", dialect, upgrade), func(t *testing.T) {
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				dbType := common.DatabaseTypeMySQL
+				if dialect == "postgres" {
+					dsn = os.Getenv("TEST_POSTGRES_DSN")
+					dbType = common.DatabaseTypePostgreSQL
+				}
+				if dialect == "sqlite" {
+					dsn = "local"
+					dbType = common.DatabaseTypeSQLite
+					oldPath := common.SQLitePath
+					common.SQLitePath = filepath.Join(t.TempDir(), "packets.db")
+					t.Cleanup(func() { common.SQLitePath = oldPath })
+				}
+				if dsn == "" {
+					t.Skip("test database DSN is not configured")
+				}
+				t.Setenv("PACKET_TEST_DSN", dsn)
+				db, _, err := chooseDB("PACKET_TEST_DSN", false)
+				require.NoError(t, err)
+				sqlDB, err := db.DB()
+				require.NoError(t, err)
+				if dialect == "sqlite" {
+					sqlDB.SetMaxOpenConns(1)
+				} else {
+					sqlDB.SetMaxOpenConns(8)
+				}
+				oldDB, oldLogDB := DB, LOG_DB
+				oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
+				oldUnit := common.QuotaPerUnit
+				oldCurrency := *operation_setting.GetGeneralSetting()
+				oldExchange := operation_setting.USDExchangeRate
+				DB, LOG_DB = db, db
+				common.SetDatabaseTypes(dbType, dbType)
+				initCol()
+				common.QuotaPerUnit = 100
+				operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+				operation_setting.USDExchangeRate = 2
+				tables := []any{&RedemptionBatchClaim{}, &Redemption{}, &User{}, &Log{}}
+				for _, table := range tables {
+					require.False(t, db.Migrator().HasTable(table), "use an empty isolated test database")
+				}
+				t.Cleanup(func() {
+					assert.NoError(t, db.Migrator().DropTable(tables...))
+					assert.NoError(t, sqlDB.Close())
+					DB, LOG_DB = oldDB, oldLogDB
+					common.SetDatabaseTypes(oldMain, oldLog)
+					initCol()
+					common.QuotaPerUnit = oldUnit
+					*operation_setting.GetGeneralSetting() = oldCurrency
+					operation_setting.USDExchangeRate = oldExchange
+				})
+				var version string
+				versionSQL := "SELECT version()"
+				if dialect == "sqlite" {
+					versionSQL = "SELECT sqlite_version()"
+				}
+				require.NoError(t, db.Raw(versionSQL).Scan(&version).Error)
+				t.Logf("database version: %s", version)
+				if upgrade {
+					require.NoError(t, db.AutoMigrate(&redemptionBeforeRandom{}, &redemptionClaimBeforeRandom{}))
+					require.NoError(t, db.Create(&redemptionBeforeRandom{Id: 90, Name: "existing", Key: "existing-code", Quota: 125, Status: common.RedemptionCodeStatusUsed, UsedUserId: 42, BatchId: "existing-batch"}).Error)
+					require.NoError(t, db.Create(&redemptionClaimBeforeRandom{BatchId: "existing-batch", UserId: 42, RedemptionId: 90}).Error)
+				}
+				for range 2 {
+					require.NoError(t, db.AutoMigrate(&Redemption{}, &RedemptionBatchClaim{}))
+				}
+				require.NoError(t, db.AutoMigrate(&User{}, &Log{}))
+				if upgrade {
+					var existing Redemption
+					require.NoError(t, db.First(&existing, 90).Error)
+					assert.Equal(t, 125, existing.Quota)
+					assert.Equal(t, 42, existing.UsedUserId)
+					assert.False(t, existing.RandomAmount)
+					assert.Error(t, db.Create(&Redemption{Key: "existing-code"}).Error, "code uniqueness survives migration")
+					result := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&RedemptionBatchClaim{BatchId: "existing-batch", UserId: 42})
+					require.NoError(t, result.Error)
+					assert.Zero(t, result.RowsAffected, "batch uniqueness survives migration")
+				}
+				users := make([]User, 12)
+				for i := range users {
+					users[i] = User{Username: fmt.Sprintf("packet-user-%d", i), Password: "unused", AffCode: fmt.Sprintf("packet%d", i), Status: common.UserStatusEnabled}
+				}
+				require.NoError(t, db.Create(&users).Error)
+				packet := &Redemption{Name: "packet", RandomAmount: true, Count: 1, TotalAmount: 50, TotalCount: 10, MaxAmount: 10}
+				keys, err := CreateRedemptions(packet)
+				require.NoError(t, err)
+				require.Len(t, keys, 1)
+				assert.Equal(t, 2500, packet.Quota)
+				// Both balance and currency snapshots must survive later setting changes.
+				operation_setting.USDExchangeRate = 4
+				var stored Redemption
+				require.NoError(t, db.Where(commonKeyCol+" = ?", keys[0]).First(&stored).Error)
+				stale := stored
+				// A wallet-limit failure must roll back the unique claim and the draw.
+				require.NoError(t, db.Model(&users[0]).Update("quota", common.MaxWalletQuota).Error)
+				_, err = Redeem(keys[0], users[0].Id)
+				require.Error(t, err)
+				var claims int64
+				require.NoError(t, db.Model(&RedemptionBatchClaim{}).Where("redemption_id = ?", stored.Id).Count(&claims).Error)
+				assert.Zero(t, claims)
+				require.NoError(t, db.Model(&users[0]).Update("quota", 0).Error)
+				// Concurrent submissions by one user still create one credit.
+				quotas := make([]int, 4)
+				var wg sync.WaitGroup
+				for i := range quotas {
+					wg.Go(func() { quotas[i], _ = Redeem(keys[0], users[0].Id) })
+				}
+				wg.Wait()
+				successes := 0
+				for _, quota := range quotas {
+					if quota > 0 {
+						successes++
+					}
+				}
+				assert.Equal(t, 1, successes)
+				_, err = Redeem(keys[0], users[0].Id)
+				require.ErrorIs(t, err, ErrRedemptionBatchLimit)
+				// Distinct users race for the remaining nine shares.
+				outcomes := make([]int, len(users)-1)
+				for i := range outcomes {
+					wg.Go(func() { outcomes[i], _ = Redeem(keys[0], users[i+1].Id) })
+				}
+				wg.Wait()
+				require.NoError(t, db.First(&stored, stored.Id).Error)
+				assert.Equal(t, 10, stored.ClaimedCount)
+				assert.Equal(t, 50, stored.ClaimedAmount)
+				assert.Equal(t, common.RedemptionCodeStatusUsed, stored.Status)
+				var received []RedemptionBatchClaim
+				require.NoError(t, db.Where("redemption_id = ?", stored.Id).Find(&received).Error)
+				require.Len(t, received, 10)
+				total := 0
+				for _, claim := range received {
+					assert.GreaterOrEqual(t, claim.Amount, 1)
+					assert.LessOrEqual(t, claim.Amount, 10)
+					assert.Equal(t, claim.Amount*50, claim.Quota, "issued conversion rate stays frozen")
+					total += claim.Quota
+					var user User
+					require.NoError(t, db.First(&user, claim.UserId).Error)
+					assert.Equal(t, claim.Quota, user.Quota)
+					items, count, statsCount, statsQuota, err := queryRedemptions(BillingHistoryFilter{UserId: user.Id}, 20)
+					require.NoError(t, err)
+					require.Len(t, items, 1)
+					assert.EqualValues(t, 1, count)
+					assert.Equal(t, claim.Quota, items[0].Quota)
+					assert.True(t, items[0].ExcludedFromStats)
+					assert.False(t, items[0].InvoiceEligible)
+					assert.Zero(t, statsCount)
+					assert.Zero(t, statsQuota)
+				}
+				assert.Equal(t, packet.Quota, total)
+				// Saving a previously loaded editor or toggling an exhausted packet cannot reset it.
+				stale.Name = "renamed"
+				require.NoError(t, stale.Update())
+				stale.Status = common.RedemptionCodeStatusEnabled
+				require.NoError(t, stale.SelectUpdate())
+				require.NoError(t, db.First(&stored, stored.Id).Error)
+				assert.Equal(t, 10, stored.ClaimedCount)
+				assert.Equal(t, common.RedemptionCodeStatusUsed, stored.Status)
+				require.NoError(t, stored.Delete())
+				items, _, _, _, err := queryRedemptions(BillingHistoryFilter{UserId: received[0].UserId}, 20)
+				require.NoError(t, err)
+				require.Len(t, items, 1, "deleting the issued code must preserve credit history")
+				// Tight caps force the only valid allocation; every integer remains payable.
+				tight := &Redemption{Name: "tight", RandomAmount: true, Count: 1, TotalAmount: 10, TotalCount: 2, MaxAmount: 5}
+				keys, err = CreateRedemptions(tight)
+				require.NoError(t, err)
+				for i := range 2 {
+					quota, err := Redeem(keys[0], users[i].Id)
+					require.NoError(t, err)
+					assert.Equal(t, 125, quota)
+				}
+				// Fractional quota conversion still conserves the packet total.
+				operation_setting.USDExchangeRate = 3
+				rounded := &Redemption{Name: "rounding", RandomAmount: true, Count: 1, TotalAmount: 5, TotalCount: 5, MaxAmount: 1}
+				keys, err = CreateRedemptions(rounded)
+				require.NoError(t, err)
+				assert.Equal(t, 167, rounded.Quota)
+				credited := 0
+				for i := range 5 {
+					quota, err := Redeem(keys[0], users[i].Id)
+					require.NoError(t, err)
+					assert.Contains(t, []int{33, 34}, quota)
+					credited += quota
+				}
+				assert.Equal(t, rounded.Quota, credited)
+
+			})
+		}
+	}
+}
+
+func TestRandomRedemptionValidation(t *testing.T) {
+	for _, tc := range []struct{ total, count, cap, codes int }{
+		{9, 10, 10, 1}, {50, 10, 4, 1}, {50, 0, 10, 1}, {50, 10, 0, 1}, {50, 10, 10, 2},
+		{1000000001, 10, 1000000000, 1}, {1000001, 1000001, 1, 1}, {50, 10, -1, 1},
+	} {
+		request := &Redemption{RandomAmount: true, TotalAmount: tc.total, TotalCount: tc.count, MaxAmount: tc.cap, Count: tc.codes}
+		require.Error(t, request.PrepareRandomRedemption())
+	}
 }

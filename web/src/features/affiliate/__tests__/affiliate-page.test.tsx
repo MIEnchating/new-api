@@ -108,6 +108,9 @@ test('shows the renamed program, its rules and the referral summary', async () =
   renderAffiliate(() => ({ items: [], total: 0 }))
 
   expect(screen.getByRole('heading', { name: '推荐计划' })).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: i18n.t('Backfill referral rewards') })
+  ).not.toBeInTheDocument()
   expect(await screen.findByText('首充返利')).toBeVisible()
   expect(await screen.findByText(/首笔付费充值按到账额返 20%/)).toBeVisible()
   expect(screen.getByText(/60 天内.*已结算的余额消费返 5%/)).toBeVisible()
@@ -245,6 +248,9 @@ test('preserves visible records while an administrator switches scope and can pa
   renderAffiliate(getRewards)
   const user = userEvent.setup()
   const name = i18n.t('Invitation History')
+  expect(
+    screen.getByRole('button', { name: i18n.t('Backfill referral rewards') })
+  ).toBeVisible()
   await user.click(screen.getByRole('button', { name }))
   const dialog = within(await screen.findByRole('dialog', { name }))
   expect(await dialog.findByText('i****e')).toBeVisible()

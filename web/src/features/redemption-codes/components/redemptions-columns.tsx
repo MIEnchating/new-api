@@ -28,7 +28,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { formatQuota, formatTimestampToDate } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota, formatTimestampToDate } from '@/lib/format'
 
 import { REDEMPTION_FILTER_EXPIRED, REDEMPTION_STATUSES } from '../constants'
 import {
@@ -40,7 +41,8 @@ import type { Redemption } from '../types'
 import { DataTableRowActions } from './data-table-row-actions'
 
 export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   return [
     {
       id: 'select',
@@ -103,7 +105,9 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
         const limited = row.getValue('limit_one_per_user') as boolean
         return (
           <StatusBadge
-            label={t(getRedemptionTypeLabelKey(limited))}
+            label={t(
+              getRedemptionTypeLabelKey(limited, row.original.random_amount)
+            )}
             variant={limited ? 'info' : 'neutral'}
             copyable={false}
             className='-ml-1.5'
@@ -190,6 +194,34 @@ export function useRedemptionsColumns(): ColumnDef<Redemption>[] {
       header: t('Quota'),
       cell: ({ row }) => {
         const quota = row.getValue('quota') as number
+        const packet = row.original
+        if (packet.random_amount) {
+          return (
+            <div className='space-y-1 text-xs'>
+              <div>
+                {t('Claimed {{claimed}} / {{total}}', {
+                  claimed: formatNumber(packet.claimed_count ?? 0, locale),
+                  total: formatNumber(packet.total_count ?? 0, locale),
+                })}
+              </div>
+              <div>
+                {t('Remaining {{amount}} {{unit}}', {
+                  amount: formatNumber(
+                    (packet.total_amount ?? 0) - (packet.claimed_amount ?? 0),
+                    locale
+                  ),
+                  unit: packet.amount_unit,
+                })}
+              </div>
+              <div className='text-muted-foreground'>
+                {t('Maximum {{amount}} {{unit}} per claim', {
+                  amount: formatNumber(packet.max_amount ?? 0, locale),
+                  unit: packet.amount_unit,
+                })}
+              </div>
+            </div>
+          )
+        }
         return (
           <StatusBadge
             label={formatQuota(quota)}

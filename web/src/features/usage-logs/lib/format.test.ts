@@ -26,6 +26,7 @@ import type { LogOtherData } from '../types'
 import {
   formatCacheRate,
   getAuditParamEntries,
+  getCacheUsage,
   getLoginMethodLabel,
   getOptionKeyLabel,
   getSecondFactorMethodLabel,
@@ -38,13 +39,13 @@ import {
 
 describe('usage log cache rate', () => {
   const tokenCases: Array<
-    [string, number, LogOtherData | null, string | null]
+    [string, number, LogOtherData | null, number | null]
   > = [
     [
       'input already includes cache',
       800,
       { cache_tokens: 200, cache_creation_tokens: 500 },
-      '25%',
+      0.25,
     ],
     [
       'normalized input total is recorded',
@@ -54,7 +55,7 @@ describe('usage log cache rate', () => {
         cache_tokens: 400,
         usage_semantic: 'anthropic',
       },
-      '50%',
+      0.5,
     ],
     [
       'Claude records separate cache reads and writes',
@@ -65,7 +66,7 @@ describe('usage log cache rate', () => {
         cache_write_tokens: 100,
         cache_creation_tokens: 100,
       },
-      '40%',
+      0.4,
     ],
     [
       'legacy Claude-derived log has split cache writes',
@@ -76,40 +77,39 @@ describe('usage log cache rate', () => {
         cache_creation_tokens_5m: 60,
         cache_creation_tokens_1h: 40,
       },
-      '40%',
+      0.4,
     ],
-    ['input was uncached', 200, { cache_tokens: 0 }, '0%'],
+    ['input was uncached', 200, { cache_tokens: 0 }, 0],
     ['input usage is missing', 0, {}, null],
     ['cache metadata is missing', 200, null, null],
     ['cache reads exceed total input', 200, { cache_tokens: 300 }, null],
   ]
 
   test.each(tokenCases)(
-    'calculates the display value when %s',
+    'calculates the cache ratio when %s',
     (_name, input, other, expected) => {
-      expect(formatCacheRate(input, other, 'en')).toBe(expected)
+      expect(getCacheUsage(input, other)?.ratio ?? null).toBe(expected)
     }
   )
 
   test.each([
-    ['en', '12.5%'],
-    ['zhCN', '12.5%'],
-    ['zhTW', '12.5%'],
-    ['fr', '12,5\u00a0%'],
-    ['ja', '12.5%'],
-    ['ru', '12,5\u00a0%'],
-    ['vi', '12,5%'],
+    ['en', '12.50%'],
+    ['zhCN', '12.50%'],
+    ['zhTW', '12.50%'],
+    ['fr', '12,50\u00a0%'],
+    ['ja', '12.50%'],
+    ['ru', '12,50\u00a0%'],
+    ['vi', '12,50%'],
     [
       'invalid locale',
       new Intl.NumberFormat(undefined, {
         style: 'percent',
-        maximumFractionDigits: 1,
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
       }).format(0.125),
     ],
   ])('formats a fractional percentage for %s', (language, expected) => {
-    expect(
-      formatCacheRate(800, { cache_tokens: 100 }, toIntlLocale(language))
-    ).toBe(expected)
+    expect(formatCacheRate(0.125, toIntlLocale(language), 2)).toBe(expected)
   })
 })
 

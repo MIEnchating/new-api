@@ -208,6 +208,8 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.DELETE("/invoices/:id/file", middleware.CriticalRateLimit(), controller.DeleteInvoiceFile)
 				adminRoute.PUT("/invoices/:id", middleware.CriticalRateLimit(), controller.ProcessInvoiceRequest)
 				adminRoute.GET("/aff/rewards/all", controller.GetAllAffiliateRewards)
+				adminRoute.POST("/aff/backfill/preview", middleware.CriticalRateLimit(), controller.PreviewAffiliateBackfill)
+				adminRoute.POST("/aff/backfill", middleware.CriticalRateLimit(), controller.BackfillAffiliateRelation)
 				adminRoute.GET("/lottery/config", controller.GetLotteryConfig)
 				adminRoute.PUT("/lottery/config", controller.UpdateLotteryConfig)
 				adminRoute.GET("/lottery/draws", controller.GetAllLotteryDraws)

@@ -35,6 +35,13 @@ export const redemptionSchema = z.object({
   used_user_id: z.number(),
   batch_id: z.string(),
   limit_one_per_user: z.boolean(),
+  random_amount: z.boolean().optional(),
+  total_amount: z.number().optional(),
+  total_count: z.number().optional(),
+  max_amount: z.number().optional(),
+  claimed_amount: z.number().optional(),
+  claimed_count: z.number().optional(),
+  amount_unit: z.string().optional(),
 })
 
 export type Redemption = z.infer<typeof redemptionSchema>
@@ -74,6 +81,10 @@ export interface SearchRedemptionsParams {
 
 export interface RedemptionFormData {
   id?: number
+  random_amount?: boolean
+  total_amount?: number
+  total_count?: number
+  max_amount?: number
   name: string
   quota: number
   expired_time: number

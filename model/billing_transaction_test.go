@@ -13,7 +13,7 @@ import (
 
 func setupBillingHistoryTest(t *testing.T) (int, int) {
 	t.Helper()
-	require.NoError(t, DB.AutoMigrate(&BillingTransaction{}, &TopUp{}, &Redemption{}, &User{}))
+	require.NoError(t, DB.AutoMigrate(&BillingTransaction{}, &TopUp{}, &Redemption{}, &RedemptionBatchClaim{}, &User{}))
 	userOneID := 910001
 	userTwoID := 910002
 	require.NoError(t, DB.Where("user_id IN ?", []int{userOneID, userTwoID}).Delete(&BillingTransaction{}).Error)

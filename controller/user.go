@@ -510,6 +510,41 @@ func GetAllAffiliateRewards(c *gin.Context) {
 	})
 }
 
+func PreviewAffiliateBackfill(c *gin.Context) {
+	backfillAffiliateRelation(c, true)
+}
+
+func BackfillAffiliateRelation(c *gin.Context) {
+	backfillAffiliateRelation(c, false)
+}
+
+func backfillAffiliateRelation(c *gin.Context, preview bool) {
+	var input model.AffiliateBackfillRequest
+	if err := c.ShouldBindJSON(&input); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	result, err := model.BackfillAffiliateRelation(c.Request.Context(), input, c.GetInt("id"), preview)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if !preview {
+		content := common.NewMessage("Referral rewards backfilled for inviter {{inviter}} and invited user {{invitee}}. Reason: {{reason}}", map[string]any{"inviter": input.InviterId, "invitee": input.InviteeId, "reason": strings.TrimSpace(input.Reason)})
+		model.RecordLogWithAdminInfo(c.GetInt("id"), model.LogTypeManage, content.Error(),
+			&model.AuditAdminInfo{AdminID: c.GetInt("id"), AdminUsername: c.GetString("username"), AdminRole: c.GetInt("role")},
+			&model.AuditOperation{Action: "generic", Params: model.AuditFields{
+				"method": c.Request.Method, "route": c.FullPath(),
+				"inviter_id": result.InviterId, "invitee_id": result.InviteeId,
+				"bind_relation": result.BindRelation, "reason": strings.TrimSpace(input.Reason),
+				"registration_quota": result.RegistrationQuota, "first_topup_quota": result.FirstTopUpQuota,
+				"wallet_usage_quota": result.WalletUsageQuota, "invitee_quota": result.InviteeQuota,
+			}}, c)
+		common.SetContextKey(c, constant.ContextKeyAuditLogged, true)
+	}
+	common.ApiSuccess(c, result)
+}
+
 func GetSelf(c *gin.Context) {
 	id := c.GetInt("id")
 	userRole := c.GetInt("role")

@@ -63,6 +63,44 @@ describe('check-in calendar card', () => {
     vi.clearAllMocks()
   })
 
+  it.each([false, true])(
+    'keeps the footer instructions visible when expanded (checked today: %s)',
+    async (checkedToday) => {
+      vi.mocked(getCheckinStatus).mockResolvedValue({
+        success: true,
+        data: {
+          enabled: true,
+          stats: {
+            checked_in_today: checkedToday,
+            total_checkins: 0,
+            total_quota: 0,
+            checkin_count: 0,
+            records: [],
+          },
+        },
+      })
+      const user = userEvent.setup()
+      renderCheckinCard()
+      const toggle = await screen.findByRole('button', {
+        name: /Daily Check-in/,
+      })
+      if (checkedToday) {
+        await user.click(toggle)
+      }
+
+      expect(
+        screen.getByText('You can only check in once per day')
+      ).toBeVisible()
+      for (const text of [
+        'Check in daily to receive random quota rewards',
+        'Rewards will be added directly to your balance',
+        'Do not repeat check-in; only once per day',
+      ]) {
+        expect(screen.getByText(text, { selector: 'li' })).toBeVisible()
+      }
+    }
+  )
+
   it('announces the calendar-month reward and confirms chances when the month is completed', async () => {
     vi.mocked(getCheckinStatus).mockResolvedValue({
       success: true,
@@ -90,6 +128,25 @@ describe('check-in calendar card', () => {
     )
     expect(hint).toBeVisible()
     expect(hint).not.toHaveClass('line-clamp-2')
+    expect(
+      screen.queryByText('Today', { selector: 'span' })
+    ).not.toBeInTheDocument()
+    const calendarDates = screen
+      .getAllByRole('button')
+      .filter((button) => /^\d+$/.test(button.textContent ?? ''))
+    expect(calendarDates.length).toBeGreaterThanOrEqual(35)
+    expect(calendarDates.length).toBeLessThanOrEqual(42)
+    expect(
+      calendarDates.every((button) =>
+        button.classList.contains('aspect-square')
+      )
+    ).toBe(true)
+    const collapseButton = screen.getByRole('button', {
+      name: /Daily Check-in/,
+    })
+    expect(collapseButton).toHaveAttribute('aria-expanded', 'true')
+    await user.click(collapseButton)
+    expect(collapseButton).toHaveAttribute('aria-expanded', 'false')
     await user.click(
       await screen.findByRole('button', { name: 'Check in now' })
     )

@@ -29,6 +29,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
+import { RedemptionSuccessDialog } from './components/dialogs/redemption-success-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
@@ -95,7 +96,8 @@ export function Wallet(props: WalletProps) {
     calculatePaymentAmount,
     processPayment,
   } = usePayment()
-  const { redeeming, redeemCode } = useRedemption()
+  const { redeeming, redeemCode, redeemedQuota, dismissResult } =
+    useRedemption()
   const { processing: creemProcessing, processCreemPayment } = useCreemPayment()
   const { processing: waffoProcessing, processWaffoPayment } = useWaffoPayment()
   const { processing: pancakeProcessing, processWaffoPancakePayment } =
@@ -323,6 +325,13 @@ export function Wallet(props: WalletProps) {
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>
+
+      {redeemedQuota !== null && (
+        <RedemptionSuccessDialog
+          quota={redeemedQuota}
+          onClose={dismissResult}
+        />
+      )}
 
       <PaymentConfirmDialog
         open={confirmDialogOpen}

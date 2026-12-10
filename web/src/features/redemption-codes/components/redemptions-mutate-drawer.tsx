@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { type FormEvent, useEffect, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -109,6 +109,11 @@ export function RedemptionsMutateDrawer({
   const form = useForm<RedemptionFormValues>({
     resolver: zodResolver(getRedemptionFormSchema(t)),
     defaultValues: REDEMPTION_FORM_DEFAULT_VALUES,
+  })
+
+  const randomAmount = useWatch({
+    control: form.control,
+    name: 'random_amount',
   })
 
   // Load existing data when updating
@@ -209,9 +214,11 @@ export function RedemptionsMutateDrawer({
             setCreatedCodes({
               keys: result.data,
               name: basePayload.name,
-              quota: formatQuotaWithCurrency(basePayload.quota, {
-                abbreviate: false,
-              }),
+              quota: data.random_amount
+                ? `${data.total_amount} ${currencyLabel}`
+                : formatQuotaWithCurrency(basePayload.quota, {
+                    abbreviate: false,
+                  }),
             })
           }
           onOpenChange(false)
@@ -231,7 +238,11 @@ export function RedemptionsMutateDrawer({
     if (!isUpdate) {
       const name = form.getValues('name')
       if (!name?.trim()) {
-        const quota = parseQuotaFromDollars(form.getValues('quota_dollars'))
+        const quota = parseQuotaFromDollars(
+          randomAmount
+            ? form.getValues('total_amount')
+            : form.getValues('quota_dollars')
+        )
         form.setValue('name', formatQuota(quota), { shouldValidate: true })
       }
     }
@@ -317,36 +328,114 @@ export function RedemptionsMutateDrawer({
                     )}
                   />
 
-                  <FormField
-                    control={form.control}
-                    name='quota_dollars'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{quotaLabel}</FormLabel>
-                        <FormControl>
-                          <Input
-                            {...field}
-                            type='number'
-                            step={quotaStep}
-                            placeholder={quotaPlaceholder}
-                            onChange={(e) =>
-                              field.onChange(
-                                Number.parseFloat(e.target.value) || 0
-                              )
-                            }
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {tokensOnly
-                            ? t('Enter the quota amount in tokens')
-                            : t('Enter the quota amount in {{currency}}', {
-                                currency: currencyLabel,
-                              })}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  {!isUpdate && (
+                    <FormField
+                      control={form.control}
+                      name='random_amount'
+                      render={({ field }) => (
+                        <FormItem className='flex items-center justify-between gap-4 rounded-md border px-3 py-3'>
+                          <div className='space-y-0.5'>
+                            <FormLabel>{t('Random packet')}</FormLabel>
+                            <FormDescription>
+                              {t(
+                                'One shared code, random whole amounts, one claim per user.'
+                              )}
+                            </FormDescription>
+                          </div>
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                            />
+                          </FormControl>
+                        </FormItem>
+                      )}
+                    />
+                  )}
+                  {randomAmount && (
+                    <>
+                      <p className='text-muted-foreground text-sm'>
+                        {t(
+                          'Packet amounts use {{unit}}. Each claim receives at least 1. Amount and count cannot be changed after creation.',
+                          {
+                            unit:
+                              loadedRedemption?.amount_unit || currencyLabel,
+                          }
+                        )}
+                      </p>
+                      {(
+                        ['total_amount', 'total_count', 'max_amount'] as const
+                      ).map((name) => (
+                        <FormField
+                          key={name}
+                          control={form.control}
+                          name={name}
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>
+                                {name === 'total_amount' &&
+                                  t('Packet total amount')}
+                                {name === 'total_count' &&
+                                  t('Number of claims')}
+                                {name === 'max_amount' &&
+                                  t('Maximum per claim')}
+                              </FormLabel>
+                              <FormControl>
+                                <Input
+                                  {...field}
+                                  type='number'
+                                  step='1'
+                                  min='1'
+                                  max={
+                                    name === 'total_count'
+                                      ? 1000000
+                                      : 1000000000
+                                  }
+                                  disabled={isUpdate}
+                                  onChange={(event) =>
+                                    field.onChange(Number(event.target.value))
+                                  }
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      ))}
+                    </>
+                  )}
+                  {!randomAmount && (
+                    <FormField
+                      control={form.control}
+                      name='quota_dollars'
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>{quotaLabel}</FormLabel>
+                          <FormControl>
+                            <Input
+                              {...field}
+                              type='number'
+                              step={quotaStep}
+                              placeholder={quotaPlaceholder}
+                              onChange={(e) =>
+                                field.onChange(
+                                  Number.parseFloat(e.target.value) || 0
+                                )
+                              }
+                            />
+                          </FormControl>
+                          <FormDescription>
+                            {tokensOnly
+                              ? t('Enter the quota amount in tokens')
+                              : t('Enter the quota amount in {{currency}}', {
+                                  currency: currencyLabel,
+                                })}
+                          </FormDescription>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  )}
 
                   <FormField
                     control={form.control}
@@ -405,7 +494,7 @@ export function RedemptionsMutateDrawer({
                     )}
                   />
 
-                  {!isUpdate && (
+                  {!isUpdate && !randomAmount && (
                     <>
                       <FormField
                         control={form.control}

@@ -72,6 +72,7 @@ import {
   parseAuditLine,
   decodeBillingExprB64,
   formatCacheRate,
+  getCacheUsage,
   getTieredBillingSummary,
   hasAnyCacheTokens,
   isViolationFeeLog,
@@ -486,7 +487,10 @@ function TokenBreakdown(props: { log: UsageLog; other: LogOtherData }) {
   const promptTokens = log.prompt_tokens || 0
   const completionTokens = log.completion_tokens || 0
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const cacheRate = formatCacheRate(promptTokens, other, locale)
+  const cacheUsage = getCacheUsage(promptTokens, other)
+  const cacheRate = cacheUsage
+    ? formatCacheRate(cacheUsage.ratio, locale)
+    : null
   const cacheRead = other.cache_tokens || 0
   const cacheWrite = other.cache_creation_tokens || 0
   const cacheWrite5m = other.cache_creation_tokens_5m || 0

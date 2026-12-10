@@ -45,7 +45,9 @@ export function isRedemptionExpired(
 }
 
 export function getRedemptionTypeLabelKey(
-  limitOnePerUser: boolean
-): 'Campaign' | 'Batch' {
+  limitOnePerUser: boolean,
+  randomAmount = false
+): 'Campaign' | 'Batch' | 'Random packet' {
+  if (randomAmount) return 'Random packet'
   return limitOnePerUser ? 'Campaign' : 'Batch'
 }

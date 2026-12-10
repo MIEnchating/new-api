@@ -84,6 +84,10 @@ func AddRedemption(c *gin.Context) {
 		common.ApiErrorT(c, "Maximum 100 redemption codes can be generated at once")
 		return
 	}
+	if err := redemption.PrepareRandomRedemption(); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	if redemption.Quota <= 0 {
 		common.ApiErrorT(c, "Redemption quota must be positive")
 		return
@@ -104,9 +108,14 @@ func AddRedemption(c *gin.Context) {
 		return
 	}
 	recordManageAudit(c, "redemption.create", map[string]any{
-		"name":  redemption.Name,
-		"count": redemption.Count,
-		"quota": logger.FormatQuota(redemption.Quota),
+		"name":          redemption.Name,
+		"count":         redemption.Count,
+		"quota":         logger.FormatQuota(redemption.Quota),
+		"random_amount": redemption.RandomAmount,
+		"total_amount":  redemption.TotalAmount,
+		"total_count":   redemption.TotalCount,
+		"max_amount":    redemption.MaxAmount,
+		"amount_unit":   redemption.AmountUnit,
 	})
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -158,13 +167,19 @@ func UpdateRedemption(c *gin.Context) {
 		}
 		// If you add more fields, please also update redemption.Update()
 		cleanRedemption.Name = redemption.Name
-		cleanRedemption.Quota = redemption.Quota
+		if !cleanRedemption.RandomAmount {
+			cleanRedemption.Quota = redemption.Quota
+		}
 		cleanRedemption.ExpiredTime = redemption.ExpiredTime
 	}
 	if statusOnly != "" {
 		cleanRedemption.Status = redemption.Status
 	}
-	err = cleanRedemption.Update()
+	if statusOnly != "" {
+		err = cleanRedemption.SelectUpdate()
+	} else {
+		err = cleanRedemption.Update()
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return

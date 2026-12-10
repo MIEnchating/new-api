@@ -31,7 +31,8 @@ import {
   EmptyTitle,
 } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { REDEMPTION_STATUS, REDEMPTION_STATUSES } from '../constants'
@@ -76,7 +77,8 @@ interface RedemptionsMobileListProps {
 }
 
 export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const rows = props.table.getRowModel().rows
 
   if (props.isLoading) return <RedemptionsMobileSkeleton />
@@ -166,14 +168,42 @@ export function RedemptionsMobileList(props: RedemptionsMobileListProps) {
             <div className='flex items-center justify-between gap-2 text-xs'>
               <span className='text-muted-foreground'>{t('Quota')}</span>
               <span className='font-medium tabular-nums'>
-                {formatQuota(redemption.quota)}
+                {redemption.random_amount
+                  ? t('Remaining {{amount}} {{unit}}', {
+                      amount: formatNumber(
+                        (redemption.total_amount ?? 0) -
+                          (redemption.claimed_amount ?? 0),
+                        locale
+                      ),
+                      unit: redemption.amount_unit,
+                    })
+                  : formatQuota(redemption.quota)}
               </span>
             </div>
+
+            {redemption.random_amount && (
+              <div className='text-muted-foreground text-xs'>
+                {t('Claimed {{claimed}} / {{total}}', {
+                  claimed: formatNumber(redemption.claimed_count ?? 0, locale),
+                  total: formatNumber(redemption.total_count ?? 0, locale),
+                })}
+                {' · '}
+                {t('Maximum {{amount}} {{unit}} per claim', {
+                  amount: formatNumber(redemption.max_amount ?? 0, locale),
+                  unit: redemption.amount_unit,
+                })}
+              </div>
+            )}
 
             <div className='flex items-center justify-between gap-2 text-xs'>
               <span className='text-muted-foreground'>{t('Type')}</span>
               <span className='font-medium'>
-                {t(getRedemptionTypeLabelKey(redemption.limit_one_per_user))}
+                {t(
+                  getRedemptionTypeLabelKey(
+                    redemption.limit_one_per_user,
+                    redemption.random_amount
+                  )
+                )}
               </span>
             </div>
           </div>

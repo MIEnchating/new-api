@@ -172,11 +172,10 @@ export function parseLogOther(other: string): LogOtherData | null {
   }
 }
 
-export function formatCacheRate(
+export function getCacheUsage(
   promptTokens: number,
-  other: LogOtherData | null,
-  locale: string | undefined
-): string | null {
+  other: LogOtherData | null
+): { cacheRead: number; totalInput: number; ratio: number } | null {
   if (!other) return null
   const cacheRead = other.cache_tokens ?? 0
   let totalInput = other.input_tokens_total ?? promptTokens
@@ -208,10 +207,19 @@ export function formatCacheRate(
     return null
   }
 
+  return { cacheRead, totalInput, ratio: cacheRead / totalInput }
+}
+
+export function formatCacheRate(
+  ratio: number,
+  locale: string | undefined,
+  fractionDigits?: number
+): string {
   return new Intl.NumberFormat(locale, {
     style: 'percent',
-    maximumFractionDigits: 1,
-  }).format(cacheRead / totalInput)
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits ?? 1,
+  }).format(ratio)
 }
 
 function normalizeLogDiagnosticMessage(message: unknown): string {

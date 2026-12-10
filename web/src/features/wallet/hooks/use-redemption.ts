@@ -20,8 +20,6 @@ import i18next from 'i18next'
 import { useState, useCallback } from 'react'
 import { toast } from 'sonner'
 
-import { getSelf } from '@/lib/api'
-import { formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { redeemTopupCode } from '../api'
@@ -32,6 +30,7 @@ import { redeemTopupCode } from '../api'
 
 export function useRedemption() {
   const [redeeming, setRedeeming] = useState(false)
+  const [redeemedQuota, setRedeemedQuota] = useState<number | null>(null)
 
   const redeemCode = useCallback((code: string): Promise<boolean> => {
     if (!code || code.trim() === '') {
@@ -47,12 +46,8 @@ export function useRedemption() {
           return false
         }
 
-        toast.success(
-          i18next.t('Redemption successful! Added: {{quota}}', {
-            quota: formatQuota(response.data),
-          })
-        )
-        return getSelf().then(() => true)
+        setRedeemedQuota(response.data)
+        return true
       })
       .catch((_error) => {
         handleServerError(_error, i18next.t('Redemption failed'))
@@ -64,5 +59,7 @@ export function useRedemption() {
   return {
     redeeming,
     redeemCode,
+    redeemedQuota,
+    dismissResult: () => setRedeemedQuota(null),
   }
 }

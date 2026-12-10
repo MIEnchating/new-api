@@ -291,52 +291,52 @@ export function CheckinCalendarCard({
 
       <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
         {/* Header */}
-        <div className='border-b p-4 sm:p-6'>
-          <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4'>
+        <div className='border-b p-4 sm:p-5'>
+          <div className='grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-3'>
+            <IconBadge
+              tone='primary'
+              size='lg'
+              className='row-span-2 sm:row-span-1 sm:mt-0.5'
+            >
+              <CalendarDays strokeWidth={2} />
+            </IconBadge>
             <button
               type='button'
-              className='flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left whitespace-normal outline-none'
+              className='min-w-0 rounded-lg text-left whitespace-normal outline-none'
               onClick={() => setCollapsed((v) => !v)}
+              aria-expanded={!collapsed}
             >
-              <IconBadge tone='neutral' size='lg' className='sm:size-11'>
-                <CalendarDays
-                  className='h-4 w-4 sm:h-5 sm:w-5'
-                  strokeWidth={2}
-                />
-              </IconBadge>
-              <div className='min-w-0 flex-1'>
-                <div className='flex flex-wrap items-center gap-1.5 sm:gap-2'>
-                  <h3 className='text-base font-semibold tracking-tight sm:text-lg'>
-                    {t('Daily Check-in')}
-                  </h3>
-                  {checkedToday && (
-                    <div className='inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 sm:gap-1.5 sm:px-2.5 sm:text-xs dark:text-emerald-400'>
-                      <Sparkles className='h-2.5 w-2.5 sm:h-3 sm:w-3' />
-                      {t('Checked in')}
-                    </div>
-                  )}
-                  <span className='text-muted-foreground inline-flex items-center'>
-                    {collapsed ? (
-                      <ChevronDown className='h-4 w-4' />
-                    ) : (
-                      <ChevronUp className='h-4 w-4' />
-                    )}
+              <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+                <h3 className='text-base font-semibold tracking-tight sm:text-lg'>
+                  {t('Daily Check-in')}
+                </h3>
+                {checkedToday && (
+                  <span className='bg-success/10 text-success inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium sm:text-xs'>
+                    <Sparkles className='size-3' />
+                    {t('Checked in')}
                   </span>
-                </div>
-                <p className='text-muted-foreground mt-1 text-xs break-words sm:text-sm'>
-                  {checkedToday && todayAward !== undefined
-                    ? `${t('Today')} +${formatQuotaWithCurrency(todayAward)}`
-                    : t(
-                        'Daily check-ins earn random quota rewards. A full calendar month also earns 10 lottery chances.'
-                      )}
-                </p>
+                )}
+                <span className='text-muted-foreground inline-flex items-center'>
+                  {collapsed ? (
+                    <ChevronDown className='size-4' />
+                  ) : (
+                    <ChevronUp className='size-4' />
+                  )}
+                </span>
               </div>
+              <p className='text-muted-foreground mt-1 text-xs leading-relaxed break-words sm:text-sm'>
+                {checkedToday && todayAward !== undefined
+                  ? `${t('Today')} +${formatQuotaWithCurrency(todayAward)}`
+                  : t(
+                      'Daily check-ins earn random quota rewards. A full calendar month also earns 10 lottery chances.'
+                    )}
+              </p>
             </button>
             <Button
               onClick={() => doCheckin()}
               disabled={checkinLoading || checkedToday}
               size='sm'
-              className='w-full shrink-0 sm:w-auto'
+              className='col-span-2 w-full sm:col-start-3 sm:row-span-2 sm:row-start-1 sm:w-auto sm:self-center'
             >
               {checkinButtonLabel}
             </Button>
@@ -346,25 +346,25 @@ export function CheckinCalendarCard({
         {!collapsed ? (
           <>
             {/* Stats */}
-            <div className='grid grid-cols-3 gap-px border-b'>
-              <div className='bg-card p-3 text-center sm:p-5'>
-                <div className='text-xl font-semibold tracking-tight tabular-nums sm:text-2xl'>
+            <div className='grid grid-cols-3 divide-x border-b'>
+              <div className='min-w-0 px-2 py-3 text-center sm:px-4 sm:py-4'>
+                <div className='text-lg font-semibold tracking-tight tabular-nums sm:text-2xl'>
                   {checkinData?.stats?.total_checkins || 0}
                 </div>
-                <div className='text-muted-foreground mt-0.5 text-[10px] font-medium sm:mt-1 sm:text-xs'>
+                <div className='text-muted-foreground mt-0.5 text-[10px] leading-tight font-medium sm:mt-1 sm:text-xs'>
                   {t('Total check-ins')}
                 </div>
               </div>
-              <div className='bg-card p-3 text-center sm:p-5'>
-                <div className='text-xl font-semibold tracking-tight tabular-nums sm:text-2xl'>
+              <div className='min-w-0 px-2 py-3 text-center sm:px-4 sm:py-4'>
+                <div className='text-lg font-semibold tracking-tight tabular-nums sm:text-2xl'>
                   {formatQuotaWithCurrency(monthlyQuota, { digitsLarge: 0 })}
                 </div>
-                <div className='text-muted-foreground mt-0.5 text-[10px] font-medium sm:mt-1 sm:text-xs'>
+                <div className='text-muted-foreground mt-0.5 text-[10px] leading-tight font-medium sm:mt-1 sm:text-xs'>
                   {t('This month')}
                 </div>
               </div>
-              <div className='bg-card p-3 text-center sm:p-5'>
-                <div className='text-xl font-semibold tracking-tight tabular-nums sm:text-2xl'>
+              <div className='min-w-0 px-2 py-3 text-center sm:px-4 sm:py-4'>
+                <div className='text-lg font-semibold tracking-tight tabular-nums sm:text-2xl'>
                   {formatQuotaWithCurrency(
                     checkinData?.stats?.total_quota || 0,
                     {
@@ -372,15 +372,15 @@ export function CheckinCalendarCard({
                     }
                   )}
                 </div>
-                <div className='text-muted-foreground mt-0.5 text-[10px] font-medium sm:mt-1 sm:text-xs'>
+                <div className='text-muted-foreground mt-0.5 text-[10px] leading-tight font-medium sm:mt-1 sm:text-xs'>
                   {t('Total earned')}
                 </div>
               </div>
             </div>
 
             {/* Calendar */}
-            <div className='p-4 sm:p-6'>
-              <div className='space-y-3 sm:space-y-4'>
+            <div className='p-4 sm:p-5'>
+              <div className='space-y-3'>
                 {/* Month navigation */}
                 <div className='flex items-center justify-between'>
                   <h4 className='text-xs font-semibold sm:text-sm'>
@@ -407,12 +407,12 @@ export function CheckinCalendarCard({
                 </div>
 
                 {/* Calendar grid */}
-                <div className='grid grid-cols-7 gap-0.5 sm:gap-1'>
+                <div className='grid grid-cols-7 gap-1 sm:gap-1.5'>
                   {/* Week day headers */}
                   {weekDays.map((day) => (
                     <div
                       key={day}
-                      className='text-muted-foreground flex h-7 items-center justify-center text-[10px] font-medium sm:h-8 sm:text-xs'
+                      className='text-muted-foreground flex aspect-square max-h-9 items-center justify-center text-[10px] font-medium sm:text-xs'
                     >
                       {day}
                     </div>
@@ -436,7 +436,7 @@ export function CheckinCalendarCard({
                         variant={isToday ? 'default' : 'ghost'}
                         disabled={!dayObj.isCurrentMonth}
                         className={cn(
-                          'relative flex h-9 w-full flex-col items-center justify-center rounded-lg px-0 text-xs font-medium sm:h-10 sm:text-sm',
+                          'relative flex aspect-square h-auto max-h-10 w-full flex-col items-center justify-center rounded-lg px-0 text-xs font-medium sm:text-sm',
                           !dayObj.isCurrentMonth &&
                             'text-muted-foreground/40 cursor-default',
                           !isToday && isCheckedIn && 'font-semibold'
@@ -471,13 +471,11 @@ export function CheckinCalendarCard({
                   })}
                 </div>
 
-                {/* Footer hint */}
-                <div className='text-muted-foreground border-t pt-3 text-center text-[11px] sm:pt-4 sm:text-xs'>
+                <p className='text-muted-foreground border-t pt-3 text-center text-xs leading-relaxed'>
                   {t('You can only check in once per day')}
-                </div>
-
-                <div className='bg-muted/30 text-muted-foreground rounded-lg border p-3 text-xs'>
-                  <ul className='list-disc space-y-1 pl-5'>
+                </p>
+                <div className='bg-muted/30 text-muted-foreground rounded-lg border p-3 text-xs leading-relaxed'>
+                  <ul className='list-disc space-y-1 pl-4'>
                     <li>
                       {t('Check in daily to receive random quota rewards')}
                     </li>

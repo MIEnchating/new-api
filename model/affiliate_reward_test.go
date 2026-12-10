@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -156,6 +157,190 @@ func TestAffiliateAccountingDatabase(t *testing.T) {
 			oldReward := common.QuotaForInviter
 			common.QuotaForInviter = 200
 			t.Cleanup(func() { common.QuotaForInviter = oldReward })
+
+			t.Run("manual referral backfill binds and credits only unpaid settled rewards", func(t *testing.T) {
+				const operatorID, inviterID, inviteeID = 6100, 6101, 6102
+				cleanupAffiliateBackfillTestUsers(t, operatorID, inviterID, inviteeID)
+				if dialect != "sqlite" {
+					sqlDB.SetMaxOpenConns(4)
+					t.Cleanup(func() { sqlDB.SetMaxOpenConns(1) })
+				}
+				insertInviteRebateUser(t, operatorID, "backfill_admin", 0)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", operatorID).Update("role", common.RoleAdminUser).Error)
+				insertInviteRebateUser(t, inviterID, "backfill_inviter", 0)
+				insertInviteRebateUser(t, inviteeID, "backfill_invitee", 0)
+				joinedAt := common.GetTimestamp() - 86400
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviteeID).Update("created_at", joinedAt).Error)
+				oldInviteeQuota := common.QuotaForInvitee
+				common.QuotaForInvitee = 50
+				t.Cleanup(func() { common.QuotaForInvitee = oldInviteeQuota })
+				topup := TopUp{UserId: inviteeID, Amount: 10, Money: 10, TradeNo: "backfill-first", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, CompleteTime: joinedAt + 10}
+				require.NoError(t, DB.Create(&topup).Error)
+				require.NoError(t, DB.Create(&TopUp{UserId: inviteeID, Amount: 100, Money: 100, TradeNo: "backfill-second", PaymentProvider: PaymentProviderEpay, Status: common.TopUpStatusSuccess, CompleteTime: joinedAt + 20}).Error)
+				for _, log := range []Log{
+					{UserId: inviteeID, Type: LogTypeConsume, CreatedAt: joinedAt + 30, Quota: 1009, RequestId: "backfill-wallet", Other: `{"billing_source":"wallet"}`},
+					{UserId: inviteeID, Type: LogTypeConsume, CreatedAt: joinedAt + 30, Quota: 1009, RequestId: "backfill-wallet", Other: `{"billing_source":"wallet"}`},
+					{UserId: inviteeID, Type: LogTypeConsume, CreatedAt: joinedAt + 31, Quota: 9000, RequestId: "backfill-subscription", Other: `{"billing_source":"subscription"}`},
+					{UserId: inviteeID, Type: LogTypeConsume, CreatedAt: joinedAt + 32, Quota: 3000, RequestId: "backfill-task-request", Other: `{"billing_source":"wallet","task_id":"backfill-task","is_task":true}`},
+					{UserId: inviteeID, Type: LogTypeConsume, CreatedAt: joinedAt + 33, Quota: 9999, RequestId: "backfill-legacy", Other: `{}`},
+					{UserId: inviteeID, Type: LogTypeRefund, CreatedAt: joinedAt + 34, Quota: 800, RequestId: "backfill-refund", Other: `{"billing_source":"wallet"}`},
+					{UserId: inviteeID, Type: LogTypeConsume, CreatedAt: joinedAt - 1, Quota: 9999, RequestId: "backfill-before", Other: `{"billing_source":"wallet"}`},
+				} {
+					require.NoError(t, LOG_DB.Create(&log).Error)
+				}
+				for _, task := range []Task{
+					{UserId: inviteeID, TaskID: "backfill-task", Quota: 2009, Status: TaskStatusSuccess, FinishTime: joinedAt + 50, PrivateData: TaskPrivateData{BillingSource: "wallet"}},
+					{UserId: inviteeID, TaskID: "backfill-sub-task", Quota: 9999, Status: TaskStatusSuccess, FinishTime: joinedAt + 50, PrivateData: TaskPrivateData{BillingSource: "subscription"}},
+					{UserId: inviteeID, TaskID: "backfill-legacy-sub-task", Quota: 9999, Status: TaskStatusSuccess, FinishTime: joinedAt + 50, PrivateData: TaskPrivateData{SubscriptionId: 123}},
+					{UserId: inviteeID, TaskID: "backfill-failed", Quota: 9999, Status: TaskStatusFailure, FinishTime: joinedAt + 50},
+					{UserId: inviteeID, TaskID: "backfill-outside-window", Quota: 9999, Status: TaskStatusSuccess, FinishTime: joinedAt + operation_setting.AffiliateUsageRewardDays*86400},
+				} {
+					require.NoError(t, DB.Create(&task).Error)
+				}
+				require.NoError(t, DB.Create(&Midjourney{UserId: inviteeID, MjId: "backfill-mj", Status: TaskStatusSuccess, Quota: 800, SubmitTime: (joinedAt + 40) * 1000, FinishTime: (joinedAt + 60) * 1000}).Error)
+				require.NoError(t, DB.Create(&PendingAffiliateUsageReward{EventKey: "wallet-usage:request:backfill-pending", InviterId: inviterID, InviteeId: inviteeID, Quota: 7, SettledAt: joinedAt + 70}).Error)
+				input := AffiliateBackfillRequest{InviterId: inviterID, InviteeId: inviteeID, Reason: "Missing invitation code"}
+				preview, err := BackfillAffiliateRelation(t.Context(), input, operatorID, true)
+				require.NoError(t, err)
+				assert.True(t, preview.BindRelation)
+				assert.Equal(t, 200, preview.RegistrationQuota)
+				assert.Equal(t, 200, preview.FirstTopUpQuota)
+				assert.Equal(t, 197, preview.WalletUsageQuota)
+				assert.Equal(t, 50, preview.InviteeQuota)
+				assert.Equal(t, 6, preview.RewardCount)
+				assert.Equal(t, 1, preview.UnverifiedLogs)
+				assert.Zero(t, getInviteRebateUser(t, inviteeID).InviterId)
+				assert.Zero(t, getInviteRebateUser(t, inviterID).AffQuota)
+				// Overflow after relationship/bonus writes must roll everything back.
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviterID).Update("aff_quota", common.MaxWalletQuota).Error)
+				_, err = BackfillAffiliateRelation(t.Context(), input, operatorID, false)
+				require.ErrorIs(t, err, ErrWalletQuotaLimitExceeded)
+				assert.Zero(t, getInviteRebateUser(t, inviteeID).InviterId)
+				assert.Zero(t, getInviteRebateUser(t, inviteeID).Quota)
+				var count int64
+				require.NoError(t, DB.Model(&AffiliateReward{}).Where("invitee_id = ?", inviteeID).Count(&count).Error)
+				assert.Zero(t, count)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviterID).Update("aff_quota", 0).Error)
+				result, err := BackfillAffiliateRelation(t.Context(), input, operatorID, false)
+				require.NoError(t, err)
+				assert.Equal(t, preview, result)
+				assert.Equal(t, inviterID, getInviteRebateUser(t, inviteeID).InviterId)
+				assert.Equal(t, 50, getInviteRebateUser(t, inviteeID).Quota)
+				assert.Equal(t, 597, getInviteRebateUser(t, inviterID).AffQuota)
+				assert.Equal(t, 597, getInviteRebateUser(t, inviterID).AffHistoryQuota)
+				var bonus BillingTransaction
+				require.NoError(t, DB.Where("event_key = ?", fmt.Sprintf("affiliate-invitee:%d", inviteeID)).First(&bonus).Error)
+				assert.Equal(t, operatorID, bonus.OperatorUserId)
+				assert.Equal(t, input.Reason, bonus.Detail)
+				// Concurrent requests and the outbox worker must all deduplicate.
+				var wg sync.WaitGroup
+				for range 2 {
+					wg.Go(func() { _, e := BackfillAffiliateRelation(t.Context(), input, operatorID, false); assert.NoError(t, e) })
+				}
+				wg.Wait()
+				require.NoError(t, RetryPendingAffiliateUsageRewards(t.Context(), common.GetTimestamp()))
+				retry, err := BackfillAffiliateRelation(t.Context(), input, operatorID, false)
+				require.NoError(t, err)
+				assert.False(t, retry.BindRelation)
+				assert.Zero(t, retry.RewardCount)
+				assert.Zero(t, retry.InviteeQuota)
+				assert.Equal(t, 50, getInviteRebateUser(t, inviteeID).Quota)
+				assert.Equal(t, 597, getInviteRebateUser(t, inviterID).AffQuota)
+			})
+
+			t.Run("manual referral backfill rejects reassignment cycles unauthorized users and unconfirmed compliance", func(t *testing.T) {
+				const operatorID, inviterID, inviteeID, otherID = 6200, 6201, 6202, 6203
+				cleanupAffiliateBackfillTestUsers(t, operatorID, inviterID, inviteeID, otherID)
+				for i, id := range []int{operatorID, inviterID, inviteeID, otherID} {
+					insertInviteRebateUser(t, id, fmt.Sprintf("backfill_validation_%d", i), 0)
+				}
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", operatorID).Update("role", common.RoleAdminUser).Error)
+				input := AffiliateBackfillRequest{InviterId: inviterID, InviteeId: inviteeID, Reason: "Missing code"}
+				_, err := BackfillAffiliateRelation(t.Context(), input, otherID, false)
+				require.Error(t, err)
+				for _, invalid := range []AffiliateBackfillRequest{
+					{InviterId: inviterID, InviteeId: inviterID, Reason: "Self invitation"},
+					{InviterId: inviterID, InviteeId: inviteeID, Reason: " "},
+					{InviterId: -1, InviteeId: inviteeID, Reason: "Invalid ID"},
+					{InviterId: inviterID, InviteeId: 999999, Reason: "Missing user"},
+				} {
+					_, err := BackfillAffiliateRelation(t.Context(), invalid, operatorID, false)
+					require.Error(t, err)
+				}
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviteeID).Update("inviter_id", otherID).Error)
+				_, err = BackfillAffiliateRelation(t.Context(), input, operatorID, false)
+				require.Error(t, err)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviteeID).Update("inviter_id", 0).Error)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviterID).Update("inviter_id", inviteeID).Error)
+				_, err = BackfillAffiliateRelation(t.Context(), input, operatorID, false)
+				require.Error(t, err)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviterID).Update("inviter_id", 0).Error)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviterID).Update("status", common.UserStatusDisabled).Error)
+				_, err = BackfillAffiliateRelation(t.Context(), input, operatorID, false)
+				require.Error(t, err)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviterID).Update("status", common.UserStatusEnabled).Error)
+				setting := operation_setting.GetPaymentSetting()
+				setting.ComplianceConfirmed = false
+				_, err = BackfillAffiliateRelation(t.Context(), input, operatorID, false)
+				setting.ComplianceConfirmed = true
+				require.Error(t, err)
+				assert.Zero(t, getInviteRebateUser(t, inviteeID).InviterId)
+				assert.Zero(t, getInviteRebateUser(t, inviterID).AffQuota)
+			})
+
+			t.Run("manual backfill preserves pending amounts when disabled and does not reward a later topup after a refund", func(t *testing.T) {
+				const operatorID, inviterID, inviteeID = 6300, 6301, 6302
+				cleanupAffiliateBackfillTestUsers(t, operatorID, inviterID, inviteeID)
+				insertInviteRebateUser(t, operatorID, "backfill_pending_admin", 0)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", operatorID).Update("role", common.RoleAdminUser).Error)
+				insertInviteRebateUser(t, inviterID, "backfill_pending_inviter", 0)
+				insertInviteRebateUser(t, inviteeID, "backfill_pending_invitee", inviterID)
+				require.NoError(t, DB.Create(&TopUp{UserId: inviteeID, Amount: 10, Money: 10, TradeNo: "backfill-refunded-first", Status: TopUpStatusRefunded, CompleteTime: 10}).Error)
+				require.NoError(t, DB.Create(&TopUp{UserId: inviteeID, Amount: 100, Money: 100, TradeNo: "backfill-refunded-second", Status: common.TopUpStatusSuccess, CompleteTime: 20}).Error)
+				original, err := common.Marshal(operation_setting.GetAffiliateUsageRewardSetting())
+				require.NoError(t, err)
+				t.Cleanup(func() { assert.NoError(t, operation_setting.UpdateAffiliateUsageRewardSetting(string(original))) })
+				require.NoError(t, operation_setting.UpdateAffiliateUsageRewardSetting(`{"enabled":false,"rate_percent":0}`))
+				require.NoError(t, DB.Create(&PendingAffiliateUsageReward{EventKey: "wallet-usage:request:backfill-disabled-pending", InviterId: inviterID, InviteeId: inviteeID, Quota: 17, SettledAt: common.GetTimestamp() - 100}).Error)
+				result, err := BackfillAffiliateRelation(t.Context(), AffiliateBackfillRequest{InviterId: inviterID, InviteeId: inviteeID, Reason: "Retry missing rewards"}, operatorID, false)
+				require.NoError(t, err)
+				assert.False(t, result.BindRelation)
+				assert.Zero(t, result.InviteeQuota, "existing relationships cannot prove whether the signup bonus was already paid")
+				assert.Zero(t, result.FirstTopUpQuota)
+				assert.Equal(t, 17, result.WalletUsageQuota)
+				assert.Equal(t, 217, getInviteRebateUser(t, inviterID).AffQuota)
+			})
+
+			t.Run("manual backfill reads wallet charges from a separate log database", func(t *testing.T) {
+				const operatorID, inviterID, inviteeID = 6400, 6401, 6402
+				cleanupAffiliateBackfillTestUsers(t, operatorID, inviterID, inviteeID)
+				insertInviteRebateUser(t, operatorID, "backfill_separate_admin", 0)
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", operatorID).Update("role", common.RoleAdminUser).Error)
+				insertInviteRebateUser(t, inviterID, "backfill_separate_inviter", 0)
+				insertInviteRebateUser(t, inviteeID, "backfill_separate_invitee", 0)
+				joinedAt := common.GetTimestamp() - 86400
+				require.NoError(t, DB.Model(&User{}).Where("id = ?", inviteeID).Update("created_at", joinedAt).Error)
+				logs, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+				require.NoError(t, err)
+				conn, err := logs.DB()
+				require.NoError(t, err)
+				conn.SetMaxOpenConns(1)
+				require.NoError(t, logs.AutoMigrate(&Log{}))
+				originalLogDB := LOG_DB
+				originalMain, originalLog := common.MainDatabaseType(), common.LogDatabaseType()
+				LOG_DB = logs
+				common.SetDatabaseTypes(originalMain, common.DatabaseTypeSQLite)
+				t.Cleanup(func() {
+					LOG_DB = originalLogDB
+					common.SetDatabaseTypes(originalMain, originalLog)
+					assert.NoError(t, conn.Close())
+				})
+				require.NoError(t, logs.Create(&Log{UserId: inviteeID, Type: LogTypeConsume, Quota: 1000, CreatedAt: joinedAt + 10, RequestId: "backfill-separate-log", Other: `{"billing_source":"wallet"}`}).Error)
+				result, err := BackfillAffiliateRelation(t.Context(), AffiliateBackfillRequest{InviterId: inviterID, InviteeId: inviteeID, Reason: "Missing code"}, operatorID, false)
+				require.NoError(t, err)
+				assert.Equal(t, 50, result.WalletUsageQuota)
+				assert.Equal(t, 250, getInviteRebateUser(t, inviterID).AffQuota)
+			})
 
 			t.Run("failed outbox write rolls back wallet adjustment and task completion", func(t *testing.T) {
 				const inviterID, inviteeID = 371, 372
@@ -500,4 +685,21 @@ func TestAffiliateAccountingDatabase(t *testing.T) {
 			})
 		})
 	}
+}
+
+func cleanupAffiliateBackfillTestUsers(t *testing.T, ids ...int) {
+	t.Helper()
+	t.Cleanup(func() {
+		for _, item := range []struct {
+			model  any
+			column string
+		}{
+			{&AffiliateReward{}, "invitee_id"}, {&PendingAffiliateUsageReward{}, "invitee_id"},
+			{&BillingTransaction{}, "user_id"}, {&TopUp{}, "user_id"}, {&Task{}, "user_id"}, {&Midjourney{}, "user_id"},
+		} {
+			assert.NoError(t, DB.Where(item.column+" IN ?", ids).Delete(item.model).Error)
+		}
+		assert.NoError(t, LOG_DB.Where("user_id IN ?", ids).Delete(&Log{}).Error)
+		assert.NoError(t, DB.Unscoped().Where("id IN ?", ids).Delete(&User{}).Error)
+	})
 }

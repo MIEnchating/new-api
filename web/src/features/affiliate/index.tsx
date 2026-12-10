@@ -36,6 +36,7 @@ import { TransferDialog } from '@/features/wallet/components/dialogs/transfer-di
 import { useTopupInfo } from '@/features/wallet/hooks/use-topup-info'
 import { generateAffiliateLink } from '@/features/wallet/lib'
 import type { UserWalletData } from '@/features/wallet/types'
+import { useIsAdmin } from '@/hooks/use-admin'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
@@ -44,12 +45,14 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
+import { AffiliateBackfillDialog } from './backfill-dialog'
 import { InvitationHistoryDialog } from './invitation-history-dialog'
 import { getReferralProgramRewards } from './referral-program'
 import { ReferralProgramRules } from './referral-program-rules'
 
 export function Affiliate() {
   const { t } = useTranslation()
+  const isAdmin = useIsAdmin()
   const { status } = useStatus()
   const rewards = getReferralProgramRewards(status?.referral_program)
   const { currency } = useSystemConfig()
@@ -133,7 +136,15 @@ export function Affiliate() {
                   {t('Referral Program')}
                 </h1>
               </div>
-              <InvitationHistoryDialog />
+              <div className='flex flex-wrap gap-2'>
+                {isAdmin ? (
+                  <AffiliateBackfillDialog
+                    onSuccess={loadUser}
+                    disabled={!complianceConfirmed}
+                  />
+                ) : null}
+                <InvitationHistoryDialog />
+              </div>
             </header>
           </CardStaggerItem>
 

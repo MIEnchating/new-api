@@ -33,23 +33,72 @@ import type { RedemptionFormData, Redemption } from '../types'
 
 export function getRedemptionFormSchema(t: TFunction) {
   const msg = getRedemptionFormErrorMessages(t)
-  return z.object({
-    name: z
-      .string()
-      .min(REDEMPTION_VALIDATION.NAME_MIN_LENGTH, msg.NAME_LENGTH_INVALID)
-      .max(REDEMPTION_VALIDATION.NAME_MAX_LENGTH, msg.NAME_LENGTH_INVALID),
-    quota_dollars: z.number().min(0, t('Quota must be a positive number')),
-    expired_time: z.date().nullable(),
-    count: z
-      .number()
-      .min(REDEMPTION_VALIDATION.COUNT_MIN, msg.COUNT_INVALID)
-      .max(REDEMPTION_VALIDATION.COUNT_MAX, msg.COUNT_INVALID)
-      .optional(),
-    limit_one_per_user: z.boolean(),
-  })
+  return z
+    .object({
+      random_amount: z.boolean(),
+      total_amount: z.number(),
+      total_count: z.number(),
+      max_amount: z.number(),
+      name: z
+        .string()
+        .min(REDEMPTION_VALIDATION.NAME_MIN_LENGTH, msg.NAME_LENGTH_INVALID)
+        .max(REDEMPTION_VALIDATION.NAME_MAX_LENGTH, msg.NAME_LENGTH_INVALID),
+      quota_dollars: z.number(),
+      expired_time: z.date().nullable(),
+      count: z.number().optional(),
+      limit_one_per_user: z.boolean(),
+    })
+    .superRefine((data, ctx) => {
+      if (!data.random_amount) {
+        if (data.quota_dollars < 0) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['quota_dollars'],
+            message: t('Quota must be a positive number'),
+          })
+        }
+        if (
+          data.count !== undefined &&
+          (!Number.isInteger(data.count) ||
+            data.count < REDEMPTION_VALIDATION.COUNT_MIN ||
+            data.count > REDEMPTION_VALIDATION.COUNT_MAX)
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['count'],
+            message: msg.COUNT_INVALID,
+          })
+        }
+        return
+      }
+      const valid =
+        Number.isSafeInteger(data.total_amount) &&
+        Number.isSafeInteger(data.total_count) &&
+        Number.isSafeInteger(data.max_amount) &&
+        data.total_count >= 1 &&
+        data.total_count <= 1000000 &&
+        data.total_amount >= data.total_count &&
+        data.total_amount <= 1000000000 &&
+        data.max_amount >= 1 &&
+        data.max_amount <= 1000000000 &&
+        data.total_amount <= data.total_count * data.max_amount
+      if (!valid) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['total_amount'],
+          message: t(
+            'Invalid random packet: use whole amounts, 1-1000000 claims, and a total between the claim count and claim count times the maximum'
+          ),
+        })
+      }
+    })
 }
 
 export type RedemptionFormValues = {
+  random_amount: boolean
+  total_amount: number
+  total_count: number
+  max_amount: number
   name: string
   quota_dollars: number
   expired_time: Date | null
@@ -62,6 +111,10 @@ export type RedemptionFormValues = {
 // ============================================================================
 
 export const REDEMPTION_FORM_DEFAULT_VALUES: RedemptionFormValues = {
+  random_amount: false,
+  total_amount: 50,
+  total_count: 10,
+  max_amount: 10,
   name: '',
   quota_dollars: 10,
   expired_time: null,
@@ -80,13 +133,19 @@ export function transformFormDataToPayload(
   data: RedemptionFormValues
 ): RedemptionFormData {
   return {
+    random_amount: data.random_amount,
+    total_amount: data.random_amount ? data.total_amount : 0,
+    total_count: data.random_amount ? data.total_count : 0,
+    max_amount: data.random_amount ? data.max_amount : 0,
     name: data.name,
-    quota: parseQuotaFromDollars(data.quota_dollars),
+    quota: parseQuotaFromDollars(
+      data.random_amount ? data.total_amount : data.quota_dollars
+    ),
     expired_time: data.expired_time
       ? Math.floor(data.expired_time.getTime() / 1000)
       : 0,
-    count: data.count || 1,
-    limit_one_per_user: data.limit_one_per_user,
+    count: data.random_amount ? 1 : data.count || 1,
+    limit_one_per_user: data.random_amount || data.limit_one_per_user,
   }
 }
 
@@ -97,6 +156,10 @@ export function transformRedemptionToFormDefaults(
   redemption: Redemption
 ): RedemptionFormValues {
   return {
+    random_amount: redemption.random_amount ?? false,
+    total_amount: redemption.total_amount ?? 50,
+    total_count: redemption.total_count ?? 10,
+    max_amount: redemption.max_amount ?? 10,
     name: redemption.name,
     quota_dollars: quotaUnitsToEditableAmount(redemption.quota),
     expired_time:

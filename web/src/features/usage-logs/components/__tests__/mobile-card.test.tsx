@@ -25,9 +25,10 @@ import {
 import { act, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
+import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
 
-import { DataTableView } from '@/components/data-table'
+import { DataTableView, DataTableViewOptions } from '@/components/data-table'
 import fr from '@/i18n/locales/fr.json'
 
 import { usageLogSchema, type UsageLog } from '../../data/schema'
@@ -68,11 +69,15 @@ function Fixture(props: {
 }) {
   const columns = useCommonLogsColumns(props.admin ?? true, false)
   const context = useUsageLogsContext()
+  const [columnVisibility, setColumnVisibility] = useState(
+    props.visibility ?? {}
+  )
   const table = useReactTable({
     data: props.logs ?? [log],
     columns,
     getCoreRowModel: getCoreRowModel(),
-    state: { columnVisibility: props.visibility ?? {} },
+    state: { columnVisibility },
+    onColumnVisibilityChange: setColumnVisibility,
   })
   return (
     <>
@@ -80,7 +85,10 @@ function Fixture(props: {
         Hide sensitive data
       </button>
       {props.desktop ? (
-        <DataTableView table={table} isLoading={props.loading} />
+        <>
+          <DataTableViewOptions table={table} />
+          <DataTableView table={table} isLoading={props.loading} />
+        </>
       ) : (
         <UsageLogsMobileList
           table={table}
@@ -236,7 +244,7 @@ it('keeps input, output and cache quantities readable without empty metric cells
 })
 
 it.each(['desktop', 'mobile'])(
-  'keeps the cache percentage beside its count and localizes it on %s',
+  'puts the localized percentage in its own cache display on %s',
   async (view) => {
     const originalLanguage = i18next.language
     i18next.addResourceBundle('fr', 'translation', fr.translation)
@@ -254,16 +262,10 @@ it.each(['desktop', 'mobile'])(
           },
         ],
       })
-      expect(screen.getByText('Cache↓100 12.5%')).toBeVisible()
+      expect(screen.getByText('Cache↓100')).toBeVisible()
+      expect(screen.getByText('12.50%')).toBeVisible()
       await act(() => i18next.changeLanguage('fr'))
-      expect(
-        screen
-          .getAllByText(
-            (_, element) =>
-              element?.textContent?.replaceAll(/\s/g, '') === 'Cache↓10012,5%'
-          )
-          .some((element) => element.tagName === 'SPAN')
-      ).toBe(true)
+      expect(screen.getByText(/^12,50\s%$/)).toBeVisible()
     } finally {
       await act(() => i18next.changeLanguage(originalLanguage))
       i18next.removeResourceBundle('fr', 'translation')
@@ -271,9 +273,51 @@ it.each(['desktop', 'mobile'])(
   }
 )
 
-it('hides the mobile cache percentage with the token column', () => {
+it('keeps the cache display on mobile when the token column is hidden', () => {
   renderLogs({ visibility: { prompt_tokens: false } })
-  expect(screen.queryByText(/Cache/)).not.toBeInTheDocument()
+  expect(screen.queryByText('Input')).not.toBeInTheDocument()
+  expect(screen.getByText('17.65%')).toBeVisible()
+})
+
+it('shows cache evidence when a keyboard user opens the popup', async () => {
+  const user = userEvent.setup()
+  renderLogs({ desktop: true })
+  const trigger = screen.getByRole('button', { name: 'Cache' })
+  trigger.focus()
+  await user.keyboard('{Enter}')
+  const popup = await screen.findByRole('dialog', { name: 'Cache' })
+  expect(within(popup).getByText('Cache Read')).toBeVisible()
+  expect(within(popup).getByText('300')).toBeVisible()
+  expect(within(popup).getByText('Total Input')).toBeVisible()
+  expect(within(popup).getByText('1,700')).toBeVisible()
+
+  await user.keyboard('{Escape}')
+  await waitFor(() => {
+    expect(
+      screen.queryByRole('dialog', { name: 'Cache' })
+    ).not.toBeInTheDocument()
+  })
+  expect(trigger).toHaveFocus()
+})
+
+it('lets desktop users hide the cache column independently of Tokens', async () => {
+  const user = userEvent.setup()
+  renderLogs({ desktop: true })
+  expect(screen.getByRole('columnheader', { name: 'Cache' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'View' }))
+  await user.click(screen.getByRole('menuitemcheckbox', { name: 'Cache' }))
+  expect(
+    screen.queryByRole('columnheader', { name: 'Cache' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('Cache↓300')).toBeVisible()
+})
+
+it('shows a zero percentage when the log reports zero cached tokens', () => {
+  renderLogs({
+    desktop: true,
+    logs: [{ ...log, other: JSON.stringify({ cache_tokens: 0 }) }],
+  })
+  expect(screen.getByText('0.00%')).toBeVisible()
 })
 
 it('does not add a cache line when the request has no cache tokens', () => {

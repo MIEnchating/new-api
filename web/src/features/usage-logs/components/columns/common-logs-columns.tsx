@@ -42,7 +42,6 @@ import {
 import { pluginUsageSchema } from '@/features/pricing/lib/plugin-pricing'
 import { taskUsageUnitLabel } from '@/features/pricing/lib/task-price-display'
 import type { BillingUsageSchema } from '@/features/pricing/types'
-import { toIntlLocale } from '@/i18n/languages'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
@@ -53,11 +52,11 @@ import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
   formatAuditParamValue,
-  formatCacheRate,
   formatModelName,
   getSecondFactorMethodLabel,
   decodeBillingExprB64,
   getTieredBillingSummary,
+  getCacheUsage,
   hasAnyCacheTokens,
   parseLogOther,
   isViolationFeeLog,
@@ -72,6 +71,7 @@ import {
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
+import { CacheUsageCell } from '../cache-usage-cell'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogCostDisplay } from '../log-cost-display'
 import { ModelBadge } from '../model-badge'
@@ -374,8 +374,7 @@ export function useCommonLogsColumns(
   isRoot: boolean,
   showBillingSource = false
 ): ColumnDef<UsageLog>[] {
-  const { t, i18n } = useTranslation()
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const { t } = useTranslation()
   const currency = useSystemConfigStore((state) => state.config.currency)
   // Keep the stateful cell mounted when translated headers or currency change.
   const detailsCell = useMemo(
@@ -875,14 +874,11 @@ export function useCommonLogsColumns(
           const cacheWriteTokens = hasSplitCache
             ? cacheWrite5m + cacheWrite1h
             : other?.cache_creation_tokens || 0
-          const cacheRate =
-            cacheReadTokens > 0 || cacheWriteTokens > 0
-              ? formatCacheRate(promptTokens, other, locale)
-              : null
           if (
             promptTokens === 0 &&
             completionTokens === 0 &&
-            cacheRate == null
+            cacheReadTokens === 0 &&
+            cacheWriteTokens === 0
           ) {
             return <span className='text-muted-foreground text-xs'>-</span>
           }
@@ -893,34 +889,41 @@ export function useCommonLogsColumns(
                 {promptTokens.toLocaleString()} /{' '}
                 {completionTokens.toLocaleString()}
               </span>
-              {(cacheReadTokens > 0 ||
-                cacheWriteTokens > 0 ||
-                cacheRate != null) && (
+              {(cacheReadTokens > 0 || cacheWriteTokens > 0) && (
                 <div className='flex items-center gap-1 text-[11px]'>
                   {cacheReadTokens > 0 && (
                     <span className='text-muted-foreground/60'>
                       {t('Cache')}↓{cacheReadTokens.toLocaleString()}
-                      {cacheRate != null && ` ${cacheRate}`}
                     </span>
                   )}
                   {cacheWriteTokens > 0 && (
                     <span className='text-muted-foreground/60'>
                       ↑ {cacheWriteTokens.toLocaleString()}
-                      {cacheReadTokens === 0 &&
-                        cacheRate != null &&
-                        ` ${t('Cache')} ${cacheRate}`}
                     </span>
                   )}
-                  {cacheReadTokens === 0 &&
-                    cacheWriteTokens === 0 &&
-                    cacheRate != null && (
-                      <span className='text-muted-foreground/60'>
-                        {t('Cache')} {cacheRate}
-                      </span>
-                    )}
                 </div>
               )}
             </div>
+          )
+        },
+      },
+      {
+        id: 'cache',
+        accessorKey: 'other',
+        header: t('Cache'),
+        enableSorting: false,
+        cell: ({ row }) => {
+          const log = row.original
+          if (!isDisplayableLogType(log.type)) return null
+          const other = parseLogOther(log.other)
+          const usage =
+            other?.cache_tokens == null
+              ? null
+              : getCacheUsage(log.prompt_tokens, other)
+          return usage ? (
+            <CacheUsageCell usage={usage} />
+          ) : (
+            <span className='text-muted-foreground'>–</span>
           )
         },
       },
@@ -976,5 +979,5 @@ export function useCommonLogsColumns(
     return columns
     // Currency formatters read the store internally; invalidate cells when it changes.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [t, locale, isAdmin, isRoot, showBillingSource, currency, detailsCell])
+  }, [t, isAdmin, isRoot, showBillingSource, currency, detailsCell])
 }

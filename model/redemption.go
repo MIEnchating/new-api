@@ -1,17 +1,30 @@
 package model
 
 import (
+	"crypto/rand"
 	"errors"
+	"math"
+	"math/big"
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/shopspring/decimal"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 type Redemption struct {
+	RandomAmount      bool           `json:"random_amount"`
+	TotalAmount       int            `json:"total_amount"`
+	TotalCount        int            `json:"total_count"`
+	MaxAmount         int            `json:"max_amount"`
+	ClaimedAmount     int            `json:"claimed_amount"`
+	ClaimedCount      int            `json:"claimed_count"`
+	AmountUnit        string         `json:"amount_unit" gorm:"type:varchar(32)"`
+	QuotaPerAmount    string         `json:"quota_per_amount" gorm:"type:varchar(64)"`
 	Id                int            `json:"id"`
 	UserId            int            `json:"user_id"`
 	Key               string         `json:"key" gorm:"type:char(32);uniqueIndex"`
@@ -34,6 +47,8 @@ type Redemption struct {
 }
 
 type RedemptionBatchClaim struct {
+	Quota        int    `json:"quota"`
+	Amount       int    `json:"amount"`
 	Id           int    `json:"id"`
 	BatchId      string `json:"batch_id" gorm:"type:varchar(32);uniqueIndex:idx_redemption_batch_user,priority:1"`
 	UserId       int    `json:"user_id" gorm:"uniqueIndex:idx_redemption_batch_user,priority:2"`
@@ -177,7 +192,7 @@ func Redeem(key string, userId int) (quota int, err error) {
 		if redemption.ExpiredTime != 0 && redemption.ExpiredTime < common.GetTimestamp() {
 			return ErrRedemptionExpired
 		}
-		if redemption.LimitOnePerUser {
+		if redemption.LimitOnePerUser || redemption.RandomAmount {
 			if redemption.BatchId == "" {
 				return errors.New("兑换码批次编号为空")
 			}
@@ -195,23 +210,69 @@ func Redeem(key string, userId int) (quota int, err error) {
 				return ErrRedemptionBatchLimit
 			}
 		}
-		// Compare-and-swap on status: only the transaction that flips
-		// enabled -> used may credit quota, so a concurrent redeem of the
-		// same code loses here even without a row lock (e.g. on SQLite).
-		result := tx.Model(&Redemption{}).
-			Where("id = ? AND status = ?", redemption.Id, common.RedemptionCodeStatusEnabled).
-			Updates(map[string]any{
-				"redeemed_time": common.GetTimestamp(),
-				"status":        common.RedemptionCodeStatusUsed,
-				"used_user_id":  userId,
-			})
+		quota = redemption.Quota
+		amount := 0
+		updates := map[string]any{
+			"redeemed_time": common.GetTimestamp(),
+			"status":        common.RedemptionCodeStatusUsed,
+			"used_user_id":  userId,
+		}
+		query := tx.Model(&Redemption{}).Where("id = ? AND status = ?", redemption.Id, common.RedemptionCodeStatusEnabled)
+		if redemption.RandomAmount {
+			remaining := redemption.TotalAmount - redemption.ClaimedAmount
+			count := redemption.TotalCount - redemption.ClaimedCount
+			if remaining <= 0 || count <= 0 {
+				return ErrRedemptionUsed
+			}
+			// Keep enough for all remaining claims, including when the cap is tight.
+			lower := max(int64(1), int64(remaining)-int64(count-1)*int64(redemption.MaxAmount))
+			upper := min(int64(redemption.MaxAmount), int64(remaining-count+1))
+			if lower > upper {
+				return errors.New("invalid random redemption balance")
+			}
+			draw, err := rand.Int(rand.Reader, big.NewInt(upper-lower+1))
+			if err != nil {
+				return err
+			}
+			amount = int(lower + draw.Int64())
+			rate, err := decimal.NewFromString(redemption.QuotaPerAmount)
+			if err != nil || !rate.IsPositive() {
+				return errors.New("invalid random redemption rate")
+			}
+			before, err := common.WalletQuotaFromDecimalStrict(rate.Mul(decimal.NewFromInt(int64(redemption.ClaimedAmount))))
+			if err != nil {
+				return err
+			}
+			after, err := common.WalletQuotaFromDecimalStrict(rate.Mul(decimal.NewFromInt(int64(redemption.ClaimedAmount + amount))))
+			if err != nil {
+				return err
+			}
+			quota = after - before
+			if quota <= 0 {
+				return errors.New("invalid random redemption quota")
+			}
+			updates["claimed_amount"] = redemption.ClaimedAmount + amount
+			updates["claimed_count"] = redemption.ClaimedCount + 1
+			if count > 1 {
+				updates["status"] = common.RedemptionCodeStatusEnabled
+			}
+			// SQLite has no FOR UPDATE; this predicate also prevents stale draws.
+			query = query.Where("claimed_count = ? AND claimed_amount = ?", redemption.ClaimedCount, redemption.ClaimedAmount)
+		}
+		result := query.Updates(updates)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
 			return ErrRedemptionUsed
 		}
-		return creditTopUpQuota(tx, userId, redemption.Quota, nil)
+		if redemption.RandomAmount {
+			if err := tx.Model(&RedemptionBatchClaim{}).Where("batch_id = ? AND user_id = ?", redemption.BatchId, userId).
+				Updates(map[string]any{"quota": quota, "amount": amount}).Error; err != nil {
+				return err
+			}
+		}
+		return creditTopUpQuota(tx, userId, quota, nil)
 	})
 	if err != nil {
 		common.SysError(common.LogText("redemption failed: %s", err.Error()))
@@ -223,12 +284,58 @@ func Redeem(key string, userId int) (quota int, err error) {
 		}
 		return 0, ErrRedeemFailed
 	}
-	syncCreditUserQuotaCache(userId, redemption.Quota, common.LogText("redemption"))
-	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatQuota(redemption.Quota), "id": redemption.Id}))
-	return redemption.Quota, nil
+	syncCreditUserQuotaCache(userId, quota, common.LogText("redemption"))
+	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatQuota(quota), "id": redemption.Id}))
+	return quota, nil
+}
+
+// PrepareRandomRedemption freezes the denomination and conversion at creation.
+// Later currency-setting changes must not change the value of an issued packet.
+func (redemption *Redemption) PrepareRandomRedemption() error {
+	if !redemption.RandomAmount {
+		return nil
+	}
+	if redemption.Count != 1 || redemption.TotalCount < 1 || redemption.TotalCount > 1000000 ||
+		redemption.TotalAmount < redemption.TotalCount || redemption.TotalAmount > 1000000000 ||
+		redemption.MaxAmount < 1 || redemption.MaxAmount > 1000000000 ||
+		int64(redemption.MaxAmount)*int64(redemption.TotalCount) < int64(redemption.TotalAmount) {
+		return common.NewMessage("Invalid random packet: use whole amounts, 1-1000000 claims, and a total between the claim count and claim count times the maximum")
+	}
+	unit := operation_setting.GetQuotaDisplayType()
+	rate := common.QuotaPerUnit
+	exchange := 1.0
+	switch unit {
+	case operation_setting.QuotaDisplayTypeCNY:
+		exchange = operation_setting.USDExchangeRate
+	case operation_setting.QuotaDisplayTypeCustom:
+		exchange = operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
+		unit = operation_setting.GetGeneralSetting().CustomCurrencySymbol
+	case operation_setting.QuotaDisplayTypeTokens:
+		rate = 1
+	}
+	if math.IsNaN(rate) || math.IsInf(rate, 0) || rate <= 0 || math.IsNaN(exchange) || math.IsInf(exchange, 0) || exchange <= 0 {
+		return common.NewMessage("Invalid random packet currency settings")
+	}
+	quotaRate := decimal.NewFromFloat(rate).Div(decimal.NewFromFloat(exchange))
+	if quotaRate.LessThan(decimal.NewFromInt(1)) {
+		return common.NewMessage("Invalid random packet currency settings")
+	}
+	quota, err := common.WalletQuotaFromDecimalStrict(quotaRate.Mul(decimal.NewFromInt(int64(redemption.TotalAmount))))
+	if err != nil {
+		return err
+	}
+	redemption.Quota = quota
+	redemption.QuotaPerAmount = quotaRate.String()
+	redemption.AmountUnit = unit
+	redemption.LimitOnePerUser = true
+	redemption.ClaimedAmount, redemption.ClaimedCount = 0, 0
+	return nil
 }
 
 func CreateRedemptions(redemption *Redemption) ([]string, error) {
+	if err := redemption.PrepareRandomRedemption(); err != nil {
+		return nil, err
+	}
 	if redemption.Count <= 0 {
 		return nil, errors.New("兑换码数量必须大于 0")
 	}
@@ -246,6 +353,12 @@ func CreateRedemptions(redemption *Redemption) ([]string, error) {
 	for i := range redemptions {
 		keys[i] = common.GetUUID()
 		redemptions[i] = Redemption{
+			RandomAmount:    redemption.RandomAmount,
+			TotalAmount:     redemption.TotalAmount,
+			TotalCount:      redemption.TotalCount,
+			MaxAmount:       redemption.MaxAmount,
+			AmountUnit:      redemption.AmountUnit,
+			QuotaPerAmount:  redemption.QuotaPerAmount,
 			UserId:          redemption.UserId,
 			Name:            redemption.Name,
 			Key:             keys[i],
@@ -279,11 +392,15 @@ func (redemption *Redemption) Insert() error {
 }
 
 func (redemption *Redemption) SelectUpdate() error {
-	// This can update zero values
-	return DB.Model(redemption).Select("redeemed_time", "status").Updates(redemption).Error
+	// An exhausted random packet must not be reopened by a stale admin edit.
+	query := DB.Model(redemption)
+	if redemption.RandomAmount {
+		query = query.Where("claimed_count < total_count")
+	}
+	return query.Select("status").Updates(redemption).Error
 }
 
-// Update Make sure your token's fields is completed, because this will update non-zero values
+// Update edits redemption metadata without resetting concurrent claim progress.
 func (redemption *Redemption) Update() error {
 	if redemption.Quota <= 0 {
 		return errors.New("redemption quota must be positive")
@@ -291,9 +408,7 @@ func (redemption *Redemption) Update() error {
 	if err := common.ValidateWalletQuota(redemption.Quota); err != nil {
 		return err
 	}
-	var err error
-	err = DB.Model(redemption).Select("name", "status", "quota", "redeemed_time", "expired_time").Updates(redemption).Error
-	return err
+	return DB.Model(redemption).Select("name", "quota", "expired_time").Updates(redemption).Error
 }
 
 func (redemption *Redemption) Delete() error {

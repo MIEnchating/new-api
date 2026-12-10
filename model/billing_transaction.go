@@ -437,7 +437,16 @@ func queryRedemptions(filter BillingHistoryFilter, limit int) ([]BillingHistoryI
 	if (len(filter.Statuses) > 0 && !slices.Contains(filter.Statuses, common.TopUpStatusSuccess)) || len(filter.PaymentMethods) > 0 {
 		return []BillingHistoryItem{}, 0, 0, 0, nil
 	}
-	query := DB.Unscoped().Table("redemptions AS r").
+	// Random packets have one credit per claim; never attribute their total
+	// budget to the last recipient. Include soft-deleted packets in history.
+	regular := DB.Unscoped().Model(&Redemption{}).
+		Select("id, user_id, used_user_id, name, quota, redeemed_time, limit_one_per_user, invoice_status, invoiced_at, invoiced_by, invoice_returned_at, invoice_returned_by, 0 AS claim_id").
+		Where("random_amount = ? OR random_amount IS NULL", false)
+	packets := DB.Table("redemptions AS p").
+		Joins("JOIN redemption_batch_claims AS c ON c.redemption_id = p.id").
+		Where("p.random_amount = ?", true).
+		Select("p.id, p.user_id, c.user_id AS used_user_id, p.name, c.quota, c.created_time AS redeemed_time, p.limit_one_per_user, p.invoice_status, p.invoiced_at, p.invoiced_by, p.invoice_returned_at, p.invoice_returned_by, c.id AS claim_id")
+	query := DB.Table("(? UNION ALL ?) AS r", regular, packets).
 		Joins("LEFT JOIN users AS u ON u.id = r.used_user_id").
 		Where("r.used_user_id > 0 AND r.redeemed_time > 0")
 	var err error
@@ -476,6 +485,7 @@ func queryRedemptions(filter BillingHistoryFilter, limit int) ([]BillingHistoryI
 		return nil, 0, 0, 0, err
 	}
 	type row struct {
+		ClaimId           int
 		Id                int
 		CreatorUserId     int
 		UsedUserId        int
@@ -493,8 +503,8 @@ func queryRedemptions(filter BillingHistoryFilter, limit int) ([]BillingHistoryI
 	}
 	rows := make([]row, 0)
 	if err := query.Session(&gorm.Session{}).
-		Select("r.id, r.user_id AS creator_user_id, r.used_user_id, COALESCE(u.username, '') AS username, COALESCE(u.display_name, '') AS display_name, r.name, r.quota, r.redeemed_time, r.limit_one_per_user, COALESCE(r.invoice_status, 0) AS invoice_status, COALESCE(r.invoiced_at, 0) AS invoiced_at, COALESCE(r.invoiced_by, 0) AS invoiced_by, COALESCE(r.invoice_returned_at, 0) AS invoice_returned_at, COALESCE(r.invoice_returned_by, 0) AS invoice_returned_by").
-		Order("r.redeemed_time DESC, r.id DESC").Limit(limit).Scan(&rows).Error; err != nil {
+		Select("r.id, r.claim_id, r.user_id AS creator_user_id, r.used_user_id, COALESCE(u.username, '') AS username, COALESCE(u.display_name, '') AS display_name, r.name, r.quota, r.redeemed_time, r.limit_one_per_user, COALESCE(r.invoice_status, 0) AS invoice_status, COALESCE(r.invoiced_at, 0) AS invoiced_at, COALESCE(r.invoiced_by, 0) AS invoiced_by, COALESCE(r.invoice_returned_at, 0) AS invoice_returned_at, COALESCE(r.invoice_returned_by, 0) AS invoice_returned_by").
+		Order("r.redeemed_time DESC, r.id DESC, r.claim_id DESC").Limit(limit).Scan(&rows).Error; err != nil {
 		return nil, 0, 0, 0, err
 	}
 	items := make([]BillingHistoryItem, 0, len(rows))
@@ -515,6 +525,9 @@ func queryRedemptions(filter BillingHistoryFilter, limit int) ([]BillingHistoryI
 			InvoicedBy:        redemption.InvoicedBy,
 			InvoiceReturnedAt: redemption.InvoiceReturnedAt,
 			InvoiceReturnedBy: redemption.InvoiceReturnedBy,
+		}
+		if redemption.ClaimId > 0 {
+			item.Id = fmt.Sprintf("redemption-claim:%d", redemption.ClaimId)
 		}
 		items = append(items, item)
 	}
