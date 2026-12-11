@@ -1,7 +1,10 @@
 package model
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sync"
@@ -593,6 +596,20 @@ func TestRandomRedemptionDatabaseMatrix(t *testing.T) {
 				items, _, _, _, err := queryRedemptions(BillingHistoryFilter{UserId: received[0].UserId}, 20)
 				require.NoError(t, err)
 				require.Len(t, items, 1, "deleting the issued code must preserve credit history")
+				// A high configured cap must not let the first user drain a
+				// packet whose per-user average is only two whole units.
+				balanced := &Redemption{Name: "balanced", RandomAmount: true, Count: 1, TotalAmount: 50, TotalCount: 25, MaxAmount: 12}
+				keys, err = CreateRedemptions(balanced)
+				require.NoError(t, err)
+				quota, err := Redeem(keys[0], users[0].Id)
+				require.NoError(t, err)
+				assert.Contains(t, []int{25, 50, 75, 100}, quota)
+				var balancedCode Redemption
+				require.NoError(t, db.Where(commonKeyCol+" = ?", keys[0]).First(&balancedCode).Error)
+				var firstClaim RedemptionBatchClaim
+				require.NoError(t, db.Where("user_id = ? AND redemption_id = ?", users[0].Id, balancedCode.Id).First(&firstClaim).Error)
+				assert.Contains(t, []int{1, 2, 3, 4}, firstClaim.Amount)
+
 				// Tight caps force the only valid allocation; every integer remains payable.
 				tight := &Redemption{Name: "tight", RandomAmount: true, Count: 1, TotalAmount: 10, TotalCount: 2, MaxAmount: 5}
 				keys, err = CreateRedemptions(tight)
@@ -629,5 +646,75 @@ func TestRandomRedemptionValidation(t *testing.T) {
 	} {
 		request := &Redemption{RandomAmount: true, TotalAmount: tc.total, TotalCount: tc.count, MaxAmount: tc.cap, Count: tc.codes}
 		require.Error(t, request.PrepareRandomRedemption())
+	}
+}
+
+// Enumerate the finite draw space to verify the integer double-mean
+// distribution without random sampling or statistical tolerances.
+func TestRandomRedemptionAmountDistribution(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		remaining, count, cap, draws int
+		weights                      map[int]int
+	}{
+		{"first claim with a high cap", 50, 25, 12, 4, map[int]int{1: 1, 2: 1, 3: 1, 4: 1}},
+		{"fractional average", 11, 4, 12, 5, map[int]int{1: 1, 2: 1, 3: 1, 4: 1, 5: 1}},
+		{"near the single claim cap", 23, 2, 12, 2, map[int]int{11: 1, 12: 1}},
+		{"near the minimum", 5, 4, 12, 2, map[int]int{1: 1, 2: 1}},
+		{"last claim", 9, 1, 12, 1, map[int]int{9: 1}},
+		{"depleted packet from screenshot", 10, 10, 12, 1, map[int]int{1: 1}},
+		{"tight cap", 10, 2, 5, 1, map[int]int{5: 1}},
+		{"cap below double mean", 50, 10, 6, 6, map[int]int{1: 1, 2: 1, 3: 1, 4: 1, 5: 1, 6: 1}},
+		{"reserve enough to fit remaining caps", 29, 3, 10, 2, map[int]int{9: 1, 10: 1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			weights := make(map[int]int)
+			byteCount := (big.NewInt(int64(tc.draws-1)).BitLen() + 7) / 8
+			for rank := range tc.draws {
+				entropy := big.NewInt(int64(rank)).FillBytes(make([]byte, byteCount))
+				amount, err := randomRedemptionAmount(bytes.NewReader(entropy), tc.remaining, tc.count, tc.cap)
+				require.NoError(t, err)
+				require.Contains(t, tc.weights, amount, "draw must stay within the double-mean range")
+				require.GreaterOrEqual(t, amount, 1)
+				require.LessOrEqual(t, amount, tc.cap)
+				remainder := tc.remaining - amount
+				assert.GreaterOrEqual(t, remainder, tc.count-1, "reserve a positive amount per remaining user")
+				assert.LessOrEqual(t, remainder, (tc.count-1)*tc.cap, "remaining budget must fit the cap")
+				weights[amount]++
+			}
+			assert.Equal(t, tc.weights, weights)
+		})
+	}
+}
+
+func TestRandomRedemptionAmountRejectsInvalidBalance(t *testing.T) {
+	for _, tc := range []struct{ remaining, count, cap int }{
+		{0, 1, 12}, {10, 0, 12}, {10, 2, 0}, {9, 10, 12}, {25, 2, 12},
+		{1000000001, 1, 1000000000}, {1000001, 1000001, 12}, {10, 2, 1000000001},
+	} {
+		_, err := randomRedemptionAmount(bytes.NewReader(nil), tc.remaining, tc.count, tc.cap)
+		require.Error(t, err)
+	}
+	_, err := randomRedemptionAmount(bytes.NewReader(nil), 50, 25, 12)
+	require.ErrorIs(t, err, io.EOF, "entropy failure must not issue an amount")
+}
+
+func TestRandomRedemptionAmountLargeBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		rank                        int64
+		remaining, count, cap, want int
+		bytes                       int
+	}{
+		{"largest budget, first draw", 0, 1000000000, 1000000, 1000000000, 1, 2},
+		{"largest budget, last draw", 1999, 1000000000, 1000000, 1000000000, 2000, 2},
+		{"one remaining user", 0, 1000000000, 1, 1000000000, 1000000000, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entropy := big.NewInt(tc.rank).FillBytes(make([]byte, tc.bytes))
+			amount, err := randomRedemptionAmount(bytes.NewReader(entropy), tc.remaining, tc.count, tc.cap)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, amount)
+		})
 	}
 }

@@ -3,6 +3,7 @@ package model
 import (
 	"crypto/rand"
 	"errors"
+	"io"
 	"math"
 	"math/big"
 	"strconv"
@@ -224,17 +225,10 @@ func Redeem(key string, userId int) (quota int, err error) {
 			if remaining <= 0 || count <= 0 {
 				return ErrRedemptionUsed
 			}
-			// Keep enough for all remaining claims, including when the cap is tight.
-			lower := max(int64(1), int64(remaining)-int64(count-1)*int64(redemption.MaxAmount))
-			upper := min(int64(redemption.MaxAmount), int64(remaining-count+1))
-			if lower > upper {
-				return errors.New("invalid random redemption balance")
-			}
-			draw, err := rand.Int(rand.Reader, big.NewInt(upper-lower+1))
+			amount, err = randomRedemptionAmount(rand.Reader, remaining, count, redemption.MaxAmount)
 			if err != nil {
 				return err
 			}
-			amount = int(lower + draw.Int64())
 			rate, err := decimal.NewFromString(redemption.QuotaPerAmount)
 			if err != nil || !rate.IsPositive() {
 				return errors.New("invalid random redemption rate")
@@ -287,6 +281,25 @@ func Redeem(key string, userId int) (quota int, err error) {
 	syncCreditUserQuotaCache(userId, quota, common.LogText("redemption"))
 	RecordLog(userId, LogTypeTopup, common.NewMessage("Topped up {{quota}} with a redemption code, code ID {{id}}", map[string]any{"quota": logger.FormatQuota(quota), "id": redemption.Id}))
 	return quota, nil
+}
+
+// randomRedemptionAmount implements the integer double-mean method:
+// draw uniformly up to twice the remaining average, subject to the claim cap
+// and leaving a feasible positive amount for every remaining claimant.
+func randomRedemptionAmount(entropy io.Reader, remaining, count, maxAmount int) (int, error) {
+	if count < 1 || count > 1000000 || remaining < count || remaining > 1000000000 ||
+		maxAmount < 1 || maxAmount > 1000000000 || int64(remaining) > int64(count)*int64(maxAmount) {
+		return 0, errors.New("invalid random redemption balance")
+	}
+	budget, shares, cap := int64(remaining), int64(count), int64(maxAmount)
+	lower := max(int64(1), budget-(shares-1)*cap)
+	upper := min(cap, budget-shares+1, 2*budget/shares)
+	// With one share left, both bounds equal the entire remaining budget.
+	draw, err := rand.Int(entropy, big.NewInt(upper-lower+1))
+	if err != nil {
+		return 0, err
+	}
+	return int(lower + draw.Int64()), nil
 }
 
 // PrepareRandomRedemption freezes the denomination and conversion at creation.
