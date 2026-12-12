@@ -56,7 +56,6 @@ import {
   getSecondFactorMethodLabel,
   decodeBillingExprB64,
   getTieredBillingSummary,
-  getCacheUsage,
   getThroughputMetrics,
   hasAnyCacheTokens,
   parseLogOther,
@@ -72,7 +71,7 @@ import {
   isPerCallBilling,
 } from '../../lib/utils'
 import type { LogOtherData } from '../../types'
-import { CacheUsageCell } from '../cache-usage-cell'
+import { LogCacheCell } from '../cache-usage-cell'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogCostDisplay } from '../log-cost-display'
 import { ModelBadge, ReasoningEffortBadge } from '../model-badge'
@@ -921,20 +920,7 @@ export function useCommonLogsColumns(
         accessorKey: 'other',
         header: t('Cache'),
         enableSorting: false,
-        cell: ({ row }) => {
-          const log = row.original
-          if (!isDisplayableLogType(log.type)) return null
-          const other = parseLogOther(log.other)
-          const usage =
-            other?.cache_tokens == null
-              ? null
-              : getCacheUsage(log.prompt_tokens, other)
-          return usage ? (
-            <CacheUsageCell usage={usage} />
-          ) : (
-            <span className='text-muted-foreground'>–</span>
-          )
-        },
+        cell: LogCacheCell,
       },
       {
         accessorKey: 'quota',

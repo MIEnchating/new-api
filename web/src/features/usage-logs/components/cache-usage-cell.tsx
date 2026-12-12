@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { CellContext } from '@tanstack/react-table'
 import { Info } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
@@ -32,7 +33,9 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { formatCacheRate } from '../lib/format'
+import type { UsageLog } from '../data/schema'
+import { formatCacheRate, getCacheUsage, parseLogOther } from '../lib/format'
+import { isDisplayableLogType } from '../lib/utils'
 
 interface CacheUsageCellProps {
   usage: { cacheRead: number; totalInput: number; ratio: number }
@@ -100,5 +103,18 @@ export function CacheUsageCell(props: CacheUsageCellProps) {
         />
       </div>
     </div>
+  )
+}
+
+export function LogCacheCell({ row }: CellContext<UsageLog, unknown>) {
+  const log = row.original
+  if (!isDisplayableLogType(log.type)) return null
+  const other = parseLogOther(log.other)
+  const usage =
+    other?.cache_tokens == null ? null : getCacheUsage(log.prompt_tokens, other)
+  return usage ? (
+    <CacheUsageCell usage={usage} />
+  ) : (
+    <span className='text-muted-foreground'>–</span>
   )
 }

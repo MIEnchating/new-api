@@ -332,8 +332,8 @@ it('shows cache evidence when a keyboard user opens the popup', async () => {
   const user = userEvent.setup()
   renderLogs({ desktop: true })
   const trigger = screen.getByRole('button', { name: 'Cache' })
-  await user.pointer({ target: document.body })
   trigger.focus()
+  expect(trigger).toHaveFocus()
   await user.keyboard('{Enter}')
   const popup = await screen.findByRole('dialog', { name: 'Cache' })
   expect(within(popup).getByText('Cache Read')).toBeVisible()
@@ -346,8 +346,8 @@ it('shows cache evidence when a keyboard user opens the popup', async () => {
     expect(
       screen.queryByRole('dialog', { name: 'Cache' })
     ).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
   })
-  expect(trigger).toHaveFocus()
 })
 
 it('lets desktop users hide the cache column independently of Tokens', async () => {
