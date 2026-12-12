@@ -17,11 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import { PasswordInput } from '@/components/password-input'
 import {
   Form,
   FormControl,
@@ -32,6 +33,14 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 
 import {
@@ -44,9 +53,16 @@ import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 
 const botProtectionSchema = z.object({
-  TurnstileCheckEnabled: z.boolean(),
+  AliyunCaptchaRegion: z.enum(['cn', 'sgp']),
+  AliyunCaptchaPrefix: z.string().trim(),
+  AliyunCaptchaSceneId: z.string().trim(),
+  AliyunCaptchaAccessKeyId: z.string(),
+  AliyunCaptchaAccessKeySecret: z.string(),
+  AliyunCaptchaCredentialsConfigured: z.boolean(),
   TurnstileSiteKey: z.string().optional(),
   TurnstileSecretKey: z.string().optional(),
+  CaptchaProvider: z.enum(['turnstile', 'aliyun']),
+  TurnstileCheckEnabled: z.boolean(),
 })
 
 type BotProtectionFormValues = z.infer<typeof botProtectionSchema>
@@ -65,29 +81,137 @@ export function BotProtectionSection({
     resolver: zodResolver(botProtectionSchema),
     defaultValues,
   })
+  const previousDefaultValues = useRef(defaultValues)
+
+  const isAliyun = form.watch('CaptchaProvider') === 'aliyun'
+  const providers = [
+    { value: 'turnstile', label: 'Cloudflare Turnstile' },
+    { value: 'aliyun', label: t('Alibaba Cloud CAPTCHA 2.0') },
+  ]
+  const regions = [
+    { value: 'cn', label: t('China (Shanghai)') },
+    { value: 'sgp', label: t('Singapore') },
+  ]
 
   useEffect(() => {
-    form.reset(defaultValues)
+    if (previousDefaultValues.current === defaultValues) return
+    previousDefaultValues.current = defaultValues
+    if (!form.formState.isDirty && !form.formState.isSubmitting) {
+      form.reset(defaultValues)
+    }
   }, [defaultValues, form])
 
   const onSubmit = async (data: BotProtectionFormValues) => {
-    const updates = Object.entries(data).filter(
-      ([key, value]) =>
-        value !== defaultValues[key as keyof BotProtectionFormValues]
-    )
-    const turnstileEnableUpdate = updates.find(
-      ([key, value]) => key === 'TurnstileCheckEnabled' && value === true
-    )
-    const orderedUpdates = turnstileEnableUpdate
-      ? [
-          ...updates.filter(([key]) => key !== 'TurnstileCheckEnabled'),
-          turnstileEnableUpdate,
-        ]
-      : updates
-
-    for (const [key, value] of orderedUpdates) {
-      await updateOption.mutateAsync({ key, value: value ?? '' })
+    const aliyun = data.CaptchaProvider === 'aliyun'
+    const keys: (keyof BotProtectionFormValues)[] = aliyun
+      ? ['AliyunCaptchaRegion', 'AliyunCaptchaPrefix', 'AliyunCaptchaSceneId']
+      : ['TurnstileSiteKey', 'TurnstileSecretKey']
+    const accessKeyId = data.AliyunCaptchaAccessKeyId.trim()
+    const accessKeySecret = data.AliyunCaptchaAccessKeySecret.trim()
+    if (Boolean(accessKeyId) !== Boolean(accessKeySecret)) {
+      form.setError(
+        accessKeyId
+          ? 'AliyunCaptchaAccessKeySecret'
+          : 'AliyunCaptchaAccessKeyId',
+        { message: t('Enter both the AccessKey ID and AccessKey Secret.') },
+        { shouldFocus: true }
+      )
+      return
     }
+    if (
+      aliyun &&
+      data.TurnstileCheckEnabled &&
+      !data.AliyunCaptchaCredentialsConfigured &&
+      !accessKeyId
+    ) {
+      form.setError(
+        'AliyunCaptchaAccessKeyId',
+        { message: t('Enter both the AccessKey ID and AccessKey Secret.') },
+        { shouldFocus: true }
+      )
+      return
+    }
+    if (aliyun && data.TurnstileCheckEnabled) {
+      for (const key of [
+        'AliyunCaptchaPrefix',
+        'AliyunCaptchaSceneId',
+      ] as const) {
+        if (!/^[a-zA-Z0-9_-]{1,128}$/.test(data[key])) {
+          form.setError(
+            key,
+            { message: t('Invalid parameters') },
+            { shouldFocus: true }
+          )
+          return
+        }
+      }
+    }
+    // Configure the inactive provider before switching live traffic to it.
+    if (!data.TurnstileCheckEnabled && defaultValues.TurnstileCheckEnabled) {
+      try {
+        await updateOption.mutateAsync({
+          key: 'TurnstileCheckEnabled',
+          value: false,
+        })
+      } catch {
+        return
+      }
+    }
+
+    for (const key of keys) {
+      if (data[key] === defaultValues[key]) continue
+      try {
+        await updateOption.mutateAsync({ key, value: data[key] ?? '' })
+      } catch {
+        // useUpdateOption already displayed the error. Keep the previous provider active.
+        return
+      }
+    }
+    if (accessKeyId && accessKeySecret) {
+      try {
+        await updateOption.mutateAsync({
+          key: 'AliyunCaptchaCredentialsSecret',
+          value: JSON.stringify({
+            access_key_id: accessKeyId,
+            access_key_secret: accessKeySecret,
+          }),
+        })
+        form.setValue('AliyunCaptchaCredentialsConfigured', true)
+        form.setValue('AliyunCaptchaAccessKeyId', '')
+        form.setValue('AliyunCaptchaAccessKeySecret', '')
+      } catch {
+        return
+      }
+    }
+    if (data.CaptchaProvider !== defaultValues.CaptchaProvider) {
+      try {
+        await updateOption.mutateAsync({
+          key: 'CaptchaProvider',
+          value: data.CaptchaProvider,
+        })
+      } catch {
+        return
+      }
+    }
+    if (data.TurnstileCheckEnabled && !defaultValues.TurnstileCheckEnabled) {
+      try {
+        await updateOption.mutateAsync({
+          key: 'TurnstileCheckEnabled',
+          value: data.TurnstileCheckEnabled,
+        })
+      } catch {
+        return
+      }
+    }
+
+    form.reset({
+      ...data,
+      AliyunCaptchaCredentialsConfigured:
+        data.AliyunCaptchaCredentialsConfigured ||
+        Boolean(accessKeyId && accessKeySecret),
+      AliyunCaptchaAccessKeyId: '',
+      AliyunCaptchaAccessKeySecret: '',
+    })
   }
 
   return (
@@ -96,7 +220,36 @@ export function BotProtectionSection({
         <SettingsForm onSubmit={form.handleSubmit(onSubmit)} autoComplete='off'>
           <SettingsPageFormActions
             onSave={form.handleSubmit(onSubmit)}
-            isSaving={updateOption.isPending}
+            isSaving={form.formState.isSubmitting || updateOption.isPending}
+          />
+          <FormField
+            control={form.control}
+            name='CaptchaProvider'
+            render={({ field }) => (
+              <FormItem>
+                <FormLabel>{t('Provider')}</FormLabel>
+                <Select
+                  items={providers}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                >
+                  <FormControl>
+                    <SelectTrigger ref={field.ref} onBlur={field.onBlur}>
+                      <SelectValue />
+                    </SelectTrigger>
+                  </FormControl>
+                  <SelectContent alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {providers.map((provider) => (
+                        <SelectItem key={provider.value} value={provider.value}>
+                          {provider.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </FormItem>
+            )}
           />
           <FormField
             control={form.control}
@@ -104,11 +257,19 @@ export function BotProtectionSection({
             render={({ field }) => (
               <SettingsSwitchItem>
                 <SettingsSwitchContent>
-                  <FormLabel>{t('Enable Turnstile')}</FormLabel>
+                  <FormLabel>
+                    {isAliyun
+                      ? t('Enable Alibaba Cloud CAPTCHA')
+                      : t('Enable Turnstile')}
+                  </FormLabel>
                   <FormDescription>
-                    {t(
-                      'Protect login and registration with Cloudflare Turnstile'
-                    )}
+                    {isAliyun
+                      ? t(
+                          'Use a live Web/H5 scene. The credential is encrypted in the local data directory; keep data/aliyun-captcha.key in backups.'
+                        )
+                      : t(
+                          'Protect login and registration with Cloudflare Turnstile'
+                        )}
                   </FormDescription>
                 </SettingsSwitchContent>
                 <FormControl>
@@ -121,42 +282,151 @@ export function BotProtectionSection({
             )}
           />
 
-          <FormField
-            control={form.control}
-            name='TurnstileSiteKey'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Site Key')}</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder={t('Your Turnstile site key')}
-                    autoComplete='off'
-                    {...field}
+          {isAliyun ? (
+            <>
+              <FormField
+                control={form.control}
+                name='AliyunCaptchaRegion'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Deployment Region')}</FormLabel>
+                    <Select
+                      items={regions}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                    >
+                      <FormControl>
+                        <SelectTrigger ref={field.ref} onBlur={field.onBlur}>
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent alignItemWithTrigger={false}>
+                        <SelectGroup>
+                          {regions.map((region) => (
+                            <SelectItem key={region.value} value={region.value}>
+                              {region.label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </FormItem>
+                )}
+              />
+              {(['AliyunCaptchaPrefix', 'AliyunCaptchaSceneId'] as const).map(
+                (key) => (
+                  <FormField
+                    key={key}
+                    control={form.control}
+                    name={key}
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {key === 'AliyunCaptchaPrefix'
+                            ? t('CAPTCHA identity prefix')
+                            : t('Scene ID')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            {...field}
+                            autoComplete='off'
+                            maxLength={128}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
                   />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+                )
+              )}
+              <FormField
+                control={form.control}
+                name='AliyunCaptchaAccessKeyId'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('AccessKey ID')}</FormLabel>
+                    <FormControl>
+                      <PasswordInput
+                        {...field}
+                        autoComplete='off'
+                        placeholder={
+                          form.getValues('AliyunCaptchaCredentialsConfigured')
+                            ? t('Configured')
+                            : t('Enter AccessKey ID')
+                        }
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Leave both fields blank to keep the current AccessKey pair.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name='AliyunCaptchaAccessKeySecret'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('AccessKey Secret')}</FormLabel>
+                    <FormControl>
+                      <PasswordInput
+                        {...field}
+                        autoComplete='new-password'
+                        placeholder={
+                          form.getValues('AliyunCaptchaCredentialsConfigured')
+                            ? t('Configured')
+                            : t('Enter AccessKey Secret')
+                        }
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </>
+          ) : (
+            <>
+              <FormField
+                control={form.control}
+                name='TurnstileSiteKey'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Site Key')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder={t('Your Turnstile site key')}
+                        autoComplete='off'
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
 
-          <FormField
-            control={form.control}
-            name='TurnstileSecretKey'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Secret Key')}</FormLabel>
-                <FormControl>
-                  <Input
-                    type='password'
-                    placeholder={t('Your Turnstile secret key')}
-                    autoComplete='new-password'
-                    {...field}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
+              <FormField
+                control={form.control}
+                name='TurnstileSecretKey'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Secret Key')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='password'
+                        placeholder={t('Your Turnstile secret key')}
+                        autoComplete='new-password'
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </>
+          )}
         </SettingsForm>
       </Form>
     </SettingsSection>

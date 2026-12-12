@@ -11,11 +11,11 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/go-redis/redis/v8"
@@ -38,17 +38,19 @@ type SettingsUpdate struct {
 }
 
 type PublicSettingsFields struct {
-	Enabled      bool   `json:"enabled"`
-	AppID        string `json:"app_id"`
-	Groups       string `json:"groups"`
-	NotifyGroups string `json:"notify_groups"`
-	SiteURL      string `json:"site_url"`
-	ChatModel    string `json:"chat_model"`
-	ChatSource   string `json:"chat_source"`
-	ChatProtocol string `json:"chat_protocol"`
-	ChatBaseURL  string `json:"chat_base_url"`
-	ChatTokenID  int    `json:"chat_token_id"`
-	ChatGroup    string `json:"chat_group"`
+	Enabled         bool              `json:"enabled"`
+	AppID           string            `json:"app_id"`
+	Groups          string            `json:"groups"`
+	NotifyGroups    string            `json:"notify_groups"`
+	AdmissionGroups string            `json:"admission_groups"`
+	ManagedGroups   []string          `json:"managed_groups,omitempty"`
+	GroupRemarks    map[string]string `json:"group_remarks,omitempty"`
+	ChatModel       string            `json:"chat_model"`
+	ChatSource      string            `json:"chat_source"`
+	ChatProtocol    string            `json:"chat_protocol"`
+	ChatBaseURL     string            `json:"chat_base_url"`
+	ChatTokenID     int               `json:"chat_token_id"`
+	ChatGroup       string            `json:"chat_group"`
 }
 
 type PublicSettings struct {
@@ -71,6 +73,7 @@ type Runtime struct {
 	redis       *redis.Client
 	claims      callbackClaims
 	discovery   groupDiscovery
+	groupInfo   groupInfoCache
 	mu          sync.Mutex
 	bot         *Bot
 	revision    string
@@ -237,8 +240,28 @@ func (r *Runtime) PrepareUpdate(encoded string, input SettingsUpdate, ownerID in
 			input.ChatKey = previous.ChatKey
 		}
 	}
-	if _, err := input.compile(r.host, r.port); err != nil {
+	if input.ManagedGroups == nil && previous.AppID == input.AppID {
+		input.ManagedGroups = previous.ManagedGroups
+	}
+	cfg, err := input.compile(r.host, r.port)
+	if err != nil {
 		return "", err
+	}
+	// Older clients omit remarks. An explicit empty map clears them.
+	remarks := input.GroupRemarks
+	if remarks == nil && previous.AppID == input.AppID {
+		remarks = previous.GroupRemarks
+	}
+	input.GroupRemarks = make(map[string]string)
+	for id := range cfg.managedGroups {
+		remark := strings.TrimSpace(remarks[id])
+		if remark == "" {
+			continue
+		}
+		if utf8.RuneCountInString(remark) > 64 || strings.ContainsAny(remark, "\r\n") {
+			return "", common.NewMessage("Invalid parameters")
+		}
+		input.GroupRemarks[id] = remark
 	}
 	raw, err := common.Marshal(input)
 	if err != nil {
@@ -303,7 +326,7 @@ func (s *SettingsUpdate) normalize() {
 	s.AppSecret = strings.TrimSpace(s.AppSecret)
 	s.Groups = strings.TrimSpace(s.Groups)
 	s.NotifyGroups = strings.TrimSpace(s.NotifyGroups)
-	s.SiteURL = strings.TrimSpace(s.SiteURL)
+	s.AdmissionGroups = strings.TrimSpace(s.AdmissionGroups)
 	s.ChatModel = strings.TrimSpace(s.ChatModel)
 	s.ChatKey = strings.TrimSpace(s.ChatKey)
 	s.ChatGroup = strings.TrimSpace(s.ChatGroup)
@@ -322,11 +345,11 @@ func (s *SettingsUpdate) normalize() {
 func (s SettingsUpdate) compile(host, port string) (config, error) {
 	cfg := config{
 		appID: s.AppID, appSecret: s.AppSecret, groups: make(map[string]struct{}),
-		siteURL: s.SiteURL, chatModel: s.ChatModel, chatKey: s.ChatKey,
+		chatModel: s.ChatModel, chatKey: s.ChatKey,
 		chatProtocol: s.ChatProtocol, chatSource: s.ChatSource,
 		chatTokenID: s.ChatTokenID, chatOwnerID: s.ChatOwnerID, chatGroup: s.ChatGroup,
 	}
-	if s.ChatTokenID < 0 || len(s.AppSecret) > 1024 || len(s.ChatKey) > 1024 || len(s.Groups) > 8192 || len(s.NotifyGroups) > 2048 || len(s.SiteURL) > 2048 || len(s.ChatModel) > 256 {
+	if s.ChatTokenID < 0 || len(s.AppSecret) > 1024 || len(s.ChatKey) > 1024 || len(s.Groups) > 8192 || len(s.NotifyGroups) > 2048 || len(s.AdmissionGroups) > 2048 || len(s.ChatModel) > 256 {
 		return config{}, common.NewMessage("Invalid parameters")
 	}
 	if s.AppID != "" && !groupOpenID.MatchString(s.AppID) {
@@ -345,6 +368,21 @@ func (s SettingsUpdate) compile(host, port string) (config, error) {
 		}
 		cfg.groups[group] = struct{}{}
 	}
+	// The directory also contains groups that cannot yet receive messages.
+	cfg.managedGroups = maps.Clone(cfg.groups)
+	for _, id := range s.ManagedGroups {
+		if !groupOpenID.MatchString(id) {
+			return config{}, common.NewMessage("Invalid parameters")
+		}
+		cfg.managedGroups[id] = struct{}{}
+	}
+	size := 0
+	for id := range cfg.managedGroups {
+		size += len(id) + 1
+	}
+	if size > 8193 {
+		return config{}, common.NewMessage("Invalid parameters")
+	}
 	notifyGroups := make(map[string]struct{})
 	for group := range strings.SplitSeq(s.NotifyGroups, ",") {
 		group = strings.TrimSpace(group)
@@ -359,11 +397,16 @@ func (s SettingsUpdate) compile(host, port string) (config, error) {
 			cfg.notifyGroups = append(cfg.notifyGroups, group)
 		}
 	}
-	if s.SiteURL != "" {
-		site, err := url.Parse(s.SiteURL)
-		if err != nil || site.Scheme != "https" || site.Hostname() == "" || site.User != nil {
-			return config{}, common.NewMessage("The website URL must use HTTPS.")
+	cfg.admissionGroups = make(map[string]struct{})
+	for group := range strings.SplitSeq(s.AdmissionGroups, ",") {
+		group = strings.TrimSpace(group)
+		if group == "" {
+			continue
 		}
+		if _, allowed := cfg.groups[group]; !allowed {
+			return config{}, common.NewMessage("Auto-approval groups must be in the allowed QQ groups.")
+		}
+		cfg.admissionGroups[group] = struct{}{}
 	}
 	path := ChatPath(s.ChatProtocol)
 	if path == "" {
@@ -425,7 +468,7 @@ func settingsFromEnv() (SettingsUpdate, error) {
 	settings := SettingsUpdate{
 		PublicSettingsFields: PublicSettingsFields{
 			Enabled: common.GetEnvOrDefaultBool("QQ_BOT_ENABLED", false), AppID: os.Getenv("QQ_BOT_APP_ID"),
-			Groups: os.Getenv("QQ_BOT_GROUP_OPENIDS"), SiteURL: os.Getenv("QQ_BOT_SITE_URL"),
+			Groups:    os.Getenv("QQ_BOT_GROUP_OPENIDS"),
 			ChatModel: os.Getenv("QQ_BOT_CHAT_MODEL"),
 		},
 	}

@@ -23,7 +23,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance, type i18n } from 'i18next'
 import { useState } from 'react'
@@ -38,15 +38,25 @@ import type { UpdateOptionRequest } from '../../types'
 import { BotProtectionSection } from '../bot-protection-section'
 
 const defaults = {
+  CaptchaProvider: 'turnstile' as const,
+  AliyunCaptchaRegion: 'cn' as const,
+  AliyunCaptchaPrefix: '',
+  AliyunCaptchaSceneId: '',
+  AliyunCaptchaCredentialsConfigured: false,
+  AliyunCaptchaAccessKeyId: '',
+  AliyunCaptchaAccessKeySecret: '',
   TurnstileCheckEnabled: false,
   TurnstileSiteKey: '',
   TurnstileSecretKey: '',
 }
 
 let testI18n: i18n
+let refreshSettings: (settings: typeof defaults) => void = () => {}
 
 function Fixture() {
   const [container, setContainer] = useState<HTMLDivElement | null>(null)
+  const [settings, setSettings] = useState(defaults)
+  refreshSettings = setSettings
   const [client] = useState(
     () => new QueryClient({ defaultOptions: { mutations: { retry: false } } })
   )
@@ -56,7 +66,7 @@ function Fixture() {
       <QueryClientProvider client={client}>
         <div ref={setContainer} />
         <SettingsPageProvider actionsContainer={container}>
-          <BotProtectionSection defaultValues={defaults} />
+          <BotProtectionSection defaultValues={settings} />
         </SettingsPageProvider>
       </QueryClientProvider>
     </I18nextProvider>
@@ -85,6 +95,39 @@ beforeEach(async () => {
 })
 
 describe('Bot Protection settings saves', () => {
+  it('keeps edited values while an option update refreshes settings', async () => {
+    let resolveFirstUpdate!: (response: {
+      data: { success: boolean; message: string }
+    }) => void
+    vi.mocked(api.put).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstUpdate = resolve
+        }) as never
+    )
+    const user = userEvent.setup()
+    await renderSettings()
+    await user.type(
+      screen.getByRole('textbox', { name: 'Site Key' }),
+      'site-key'
+    )
+    await user.type(screen.getByLabelText('Secret Key'), 'secret-key')
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
+
+    await act(async () => {
+      refreshSettings({ ...defaults, TurnstileSiteKey: 'site-key' })
+    })
+    expect(screen.getByRole('textbox', { name: 'Site Key' })).toHaveValue(
+      'site-key'
+    )
+    expect(screen.getByLabelText('Secret Key')).toHaveValue('secret-key')
+
+    resolveFirstUpdate({ data: { success: true, message: '' } })
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2))
+    expect(screen.getByLabelText('Secret Key')).toHaveValue('secret-key')
+  })
+
   it('saves both keys before enabling Turnstile in one save', async () => {
     const savedOptions: Record<string, string | number | boolean> = {}
     const put = vi.spyOn(api, 'put').mockImplementation(async (_url, body) => {
@@ -115,5 +158,133 @@ describe('Bot Protection settings saves', () => {
       TurnstileSecretKey: 'secret-key',
       TurnstileCheckEnabled: true,
     })
+  })
+})
+
+it('requires a Web scene before enabling Alibaba Cloud and defaults to Shanghai', async () => {
+  const user = userEvent.setup()
+  await renderSettings()
+  const provider = screen.getByRole('combobox', { name: 'Provider' })
+  expect(provider).toHaveTextContent('Cloudflare Turnstile')
+  await user.click(provider)
+  expect(provider).toHaveAttribute('aria-expanded', 'true')
+  await user.click(
+    await screen.findByRole('option', { name: 'Alibaba Cloud CAPTCHA 2.0' })
+  )
+  expect(provider).toHaveTextContent('Alibaba Cloud CAPTCHA 2.0')
+  const region = screen.getByRole('combobox', { name: 'Deployment Region' })
+  expect(region).toHaveTextContent('China (Shanghai)')
+  await user.click(region)
+  await screen.findByRole('option', { name: 'Singapore' })
+  await user.keyboard('{End}{Enter}')
+  expect(region).toHaveTextContent('Singapore')
+  expect(region).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByLabelText('Secret Key')).toBeNull()
+  await user.type(screen.getByLabelText('CAPTCHA identity prefix'), 'example')
+  await user.type(screen.getByLabelText('Scene ID'), 'scene')
+  await user.click(
+    screen.getByRole('switch', { name: 'Enable Alibaba Cloud CAPTCHA' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(
+    await screen.findByText('Enter both the AccessKey ID and AccessKey Secret.')
+  ).toBeVisible()
+  expect(api.put).not.toHaveBeenCalled()
+  await user.type(screen.getByLabelText('AccessKey ID'), 'ram-test-id')
+  await user.type(screen.getByLabelText('AccessKey Secret'), 'ram-test-secret')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalledTimes(6))
+  expect(vi.mocked(api.put).mock.calls.map(([, body]) => body)).toEqual([
+    { key: 'AliyunCaptchaRegion', value: 'sgp' },
+    { key: 'AliyunCaptchaPrefix', value: 'example' },
+    { key: 'AliyunCaptchaSceneId', value: 'scene' },
+    {
+      key: 'AliyunCaptchaCredentialsSecret',
+      value: JSON.stringify({
+        access_key_id: 'ram-test-id',
+        access_key_secret: 'ram-test-secret',
+      }),
+    },
+    { key: 'CaptchaProvider', value: 'aliyun' },
+    { key: 'TurnstileCheckEnabled', value: true },
+  ])
+})
+
+it('stops before switching providers if saving the scene fails', async () => {
+  const user = userEvent.setup()
+  await renderSettings()
+  await user.click(screen.getByRole('combobox', { name: 'Provider' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'Alibaba Cloud CAPTCHA 2.0' })
+  )
+  await user.type(screen.getByLabelText('CAPTCHA identity prefix'), 'example')
+  await user.type(screen.getByLabelText('Scene ID'), 'scene')
+  await user.type(screen.getByLabelText('AccessKey ID'), 'ram-test-id')
+  await user.type(screen.getByLabelText('AccessKey Secret'), 'ram-test-secret')
+  await user.click(
+    screen.getByRole('switch', { name: 'Enable Alibaba Cloud CAPTCHA' })
+  )
+  vi.mocked(api.put)
+    .mockResolvedValueOnce({ data: { success: true } })
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Invalid parameters' },
+    })
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
+  )
+  expect(vi.mocked(api.put).mock.calls.map(([, body]) => body)).toEqual([
+    { key: 'AliyunCaptchaPrefix', value: 'example' },
+    { key: 'AliyunCaptchaSceneId', value: 'scene' },
+  ])
+})
+
+it('requires both credentials and preserves the active provider on failed credential updates', async () => {
+  const user = userEvent.setup()
+  await renderSettings()
+  await user.click(screen.getByRole('combobox', { name: 'Provider' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'Alibaba Cloud CAPTCHA 2.0' })
+  )
+  await user.type(screen.getByLabelText('CAPTCHA identity prefix'), 'example')
+  await user.type(screen.getByLabelText('Scene ID'), 'scene')
+  await user.click(
+    screen.getByRole('switch', { name: 'Enable Alibaba Cloud CAPTCHA' })
+  )
+  await user.type(screen.getByLabelText('AccessKey ID'), 'ram-test-id')
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(
+    await screen.findByText('Enter both the AccessKey ID and AccessKey Secret.')
+  ).toBeVisible()
+  expect(api.put).not.toHaveBeenCalled()
+
+  await user.type(screen.getByLabelText('AccessKey Secret'), 'ram-test-secret')
+  vi.mocked(api.put)
+    .mockResolvedValueOnce({
+      data: { success: true },
+    })
+    .mockResolvedValueOnce({
+      data: { success: true },
+    })
+    .mockResolvedValueOnce({
+      data: { success: false, message: 'Unable to save credentials' },
+    })
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() => expect(api.put).toHaveBeenCalledTimes(3))
+  expect(
+    vi
+      .mocked(api.put)
+      .mock.calls.map(([, body]) => (body as UpdateOptionRequest).key)
+  ).toEqual([
+    'AliyunCaptchaPrefix',
+    'AliyunCaptchaSceneId',
+    'AliyunCaptchaCredentialsSecret',
+  ])
+  expect(vi.mocked(api.put).mock.calls[2]?.[1]).toEqual({
+    key: 'AliyunCaptchaCredentialsSecret',
+    value: JSON.stringify({
+      access_key_id: 'ram-test-id',
+      access_key_secret: 'ram-test-secret',
+    }),
   })
 })

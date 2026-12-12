@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CreditCard } from 'lucide-react'
+import { CreditCard, ReceiptText } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -25,6 +25,7 @@ import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import {
   getPaymentMethodName,
   getStatusConfig,
@@ -63,7 +64,9 @@ function DetailItem({
       className={cn('min-w-0 space-y-1', className)}
     >
       <div className='text-muted-foreground text-xs'>{label}</div>
-      <div className='min-h-5 min-w-0 text-sm'>{value}</div>
+      <div className='min-h-5 min-w-0 text-sm [overflow-wrap:anywhere]'>
+        {value}
+      </div>
     </div>
   )
 }
@@ -99,10 +102,19 @@ export function TopUpStatsDetailsDialog({
     <Dialog
       open
       onOpenChange={onOpenChange}
-      title={t('Details')}
-      description={item.reference}
+      title={
+        <>
+          <IconBadge tone='primary' size='title'>
+            <ReceiptText />
+          </IconBadge>
+          {t('Details')}
+        </>
+      }
+      headerClassName='border-b pb-3 pe-7'
+      titleClassName='flex items-center gap-2.5 font-semibold leading-snug'
+      footerClassName='sm:py-4'
       showCloseButton
-      contentClassName='sm:max-w-3xl'
+      contentClassName='sm:max-w-2xl'
       footer={
         <Button
           type='button'
@@ -113,13 +125,41 @@ export function TopUpStatsDetailsDialog({
         </Button>
       }
     >
-      <div className='grid gap-4 sm:grid-cols-2'>
+      <div className='grid grid-cols-2 gap-x-4 gap-y-5'>
+        <div className='bg-primary/5 border-primary/15 col-span-2 grid grid-cols-2 gap-3 rounded-xl border p-3 sm:p-4'>
+          <DetailItem
+            label={t('Payment amount')}
+            value={
+              item.type === 'online_topup' ? (
+                <span className='text-lg font-semibold tabular-nums sm:text-xl'>
+                  {formatNumber(item.money)}
+                </span>
+              ) : (
+                <span className='text-muted-foreground'>-</span>
+              )
+            }
+          />
+          <DetailItem
+            label={t('Quota Change')}
+            value={
+              <span
+                className={cn(
+                  'text-lg font-semibold tabular-nums sm:text-xl',
+                  item.quota < 0 ? 'text-destructive' : 'text-success'
+                )}
+              >
+                {item.quota > 0 ? '+' : ''}
+                {formatQuota(item.quota)}
+              </span>
+            }
+          />
+        </div>
         <DetailItem
           label={t('Order number / reference')}
-          className='sm:col-span-2'
+          className='col-span-2'
           value={
             <div className='flex min-w-0 items-center gap-2'>
-              <code className='bg-muted/60 min-w-0 truncate rounded px-2 py-1 font-mono text-xs'>
+              <code className='bg-muted/60 min-w-0 rounded px-2 py-1 font-mono text-xs break-all'>
                 {item.reference || '-'}
               </code>
               {item.reference && (
@@ -172,7 +212,10 @@ export function TopUpStatsDetailsDialog({
           label={t('Top-up method')}
           value={
             item.type === 'online_topup' ? (
-              <Badge variant='outline' className='bg-muted/40 font-normal'>
+              <Badge
+                variant='outline'
+                className='bg-muted/40 max-w-full font-normal whitespace-normal'
+              >
                 <CreditCard data-icon='inline-start' />
                 {paymentMethod}
               </Badge>
@@ -189,32 +232,6 @@ export function TopUpStatsDetailsDialog({
             ) : (
               <span className='text-muted-foreground'>-</span>
             )
-          }
-        />
-        <DetailItem
-          label={t('Payment amount')}
-          value={
-            item.type === 'online_topup' ? (
-              <span className='font-semibold tabular-nums'>
-                {formatNumber(item.money)}
-              </span>
-            ) : (
-              <span className='text-muted-foreground'>-</span>
-            )
-          }
-        />
-        <DetailItem
-          label={t('Quota Change')}
-          value={
-            <span
-              className={cn(
-                'font-semibold tabular-nums',
-                item.quota < 0 ? 'text-destructive' : 'text-success'
-              )}
-            >
-              {item.quota > 0 ? '+' : ''}
-              {formatQuota(item.quota)}
-            </span>
           }
         />
         <DetailItem
@@ -289,7 +306,7 @@ export function TopUpStatsDetailsDialog({
         {detail ? (
           <DetailItem
             label={t('Details')}
-            className='sm:col-span-2'
+            className='col-span-2'
             value={
               <div className='bg-muted/40 rounded-md border px-3 py-2 break-words whitespace-pre-wrap'>
                 {detail}

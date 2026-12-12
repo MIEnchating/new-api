@@ -58,7 +58,7 @@ export function TopUpStatsSummaryRail(props: TopUpStatsSummaryRailProps) {
   return (
     <div
       data-mobile-summary-rail
-      className='no-scrollbar -mx-1 flex min-w-0 gap-2 overflow-x-auto px-1 pb-0.5 sm:mx-0 sm:flex-1 sm:flex-wrap sm:items-center sm:overflow-visible sm:px-0 sm:pb-0'
+      className='no-scrollbar flex w-full min-w-0 shrink-0 gap-2 overflow-x-auto pb-0.5 sm:w-auto sm:flex-1 sm:flex-wrap sm:items-center sm:overflow-visible sm:pb-0'
     >
       <TypeQuotaBadge
         label={t('Online payment')}
@@ -167,7 +167,7 @@ export function TopUpStatsSummaryDialog(props: TopUpStatsSummaryDialogProps) {
           />
         </div>
 
-        <div className='border-border/70 rounded-lg border px-1.5 pt-2 pb-1 sm:px-4 sm:pt-3 sm:pb-2'>
+        <div className='border-border/70 bg-muted/15 rounded-xl border px-1.5 pt-2 pb-1 sm:px-4 sm:pt-3 sm:pb-2'>
           {props.dailyStatsLoading ? (
             <div role='status' className={chartHeight}>
               <span className='sr-only'>{t('Loading...')}</span>

@@ -23,16 +23,18 @@ const (
 	groupMessageCreate   = "GROUP_MESSAGE_CREATE"
 	groupAddRobot        = "GROUP_ADD_ROBOT"
 	privateMessageCreate = "C2C_MESSAGE_CREATE"
+	groupJoinRequestType = "GROUP_JOIN_REQUEST"
 )
 
 var challengeToken = regexp.MustCompile(`^[A-Za-z0-9_=-]{1,128}$`)
 
 type groupMessage struct {
-	ID      string `json:"id"`
-	GroupID string `json:"group_openid"`
-	Content string `json:"content"`
-	Private bool   `json:"-"`
-	Author  struct {
+	ID        string            `json:"id"`
+	GroupID   string            `json:"group_openid"`
+	Content   string            `json:"content"`
+	Private   bool              `json:"-"`
+	Admission *groupJoinRequest `json:"-"`
+	Author    struct {
 		OpenID     string `json:"member_openid"`
 		UserOpenID string `json:"user_openid"`
 		Bot        bool   `json:"bot"`
@@ -97,6 +99,22 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if *payload.Op == 0 && payload.Type == groupJoinRequestType {
+		var join groupJoinRequest
+		if common.Unmarshal(payload.Data, &join) != nil || !groupOpenID.MatchString(join.GroupID) ||
+			!groupOpenID.MatchString(join.MemberID) || !joinRequestID.MatchString(join.ID) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if _, allowed := b.admissionGroups[join.GroupID]; allowed {
+			ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+			defer cancel()
+			if err := b.accept(ctx, groupMessage{ID: "join:" + join.ID, GroupID: join.GroupID, Admission: &join}); err != nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+		}
+	}
 	if *payload.Op == 0 && payload.Type == privateMessageCreate {
 		var event groupMessage
 		if common.Unmarshal(payload.Data, &event) != nil || event.ID == "" || len(event.ID) > 512 ||
@@ -124,7 +142,7 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !event.Author.Bot {
 			command, argument := accountCommand(event.Content)
 			plainCommand := payload.Type == groupMessageCreate &&
-				((command != "" && (command == "bind" || argument == "")) || isGroupSlashCommand(event.Content))
+				((command != "" && command != "confirm-bind" && command != "admission" && (command == "bind" || command == "lottery" || argument == "")) || isGroupCommand(event.Content))
 			if (payload.Type == groupAtMessageCreate || plainCommand) &&
 				(event.ID == "" || len(event.ID) > 512 || !groupOpenID.MatchString(event.Author.OpenID)) {
 				w.WriteHeader(http.StatusBadRequest)
@@ -163,21 +181,20 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, `{"op":12}`)
 }
 
-// isGroupSlashCommand recognizes text entered through QQ's group command panel.
-func isGroupSlashCommand(text string) bool {
+// isGroupCommand recognizes site and menu commands in full-message callbacks.
+func isGroupCommand(text string) bool {
 	body, slash := strings.CutPrefix(strings.TrimSpace(text), "/")
-	if !slash {
-		return false
-	}
 	name := body
 	if i := strings.IndexFunc(body, unicode.IsSpace); i >= 0 {
 		name = body[:i]
 	}
 	switch strings.ToLower(name) {
-	case "models", "模型", "price", "价格", "價格", "channels", "渠道状态", "渠道狀態":
+	case "models", "模型", "price", "价格", "價格", "channels", "渠道状态", "渠道狀態", "status", "状态", "狀態", "网站状态", "網站狀態":
 		return true
-	case "", "help", "帮助", "幫助", "菜单", "選單", "status", "状态", "狀態", "site", "官网", "官網":
-		return strings.TrimSpace(body) == name
+	case "help", "帮助", "幫助", "菜单", "選單":
+		return body == name
+	case "":
+		return slash && body == ""
 	}
 	return false
 }

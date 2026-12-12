@@ -243,6 +243,55 @@ it('keeps input, output and cache quantities readable without empty metric cells
   expect(screen.getByText('Cache ↑ 200')).toBeVisible()
 })
 
+it('shows the reasoning effort below the model name', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        other: JSON.stringify({ reasoning_effort: 'medium' }),
+      },
+    ],
+  })
+  expect(screen.getByText('medium')).toBeVisible()
+})
+
+it('shows end-to-end and model-generation throughput for streaming logs', () => {
+  renderLogs({
+    logs: [
+      {
+        ...log,
+        is_stream: true,
+        use_time: 27,
+        completion_tokens: 1269,
+        other: JSON.stringify({ frt: 2400 }),
+      },
+    ],
+  })
+  expect(screen.getByText('47 t/s')).toHaveClass('text-success')
+  expect(screen.getByText('52 t/s')).toHaveClass('text-success')
+})
+
+it('keeps stream mode and throughput together in one desktop column', () => {
+  renderLogs({
+    desktop: true,
+    logs: [
+      {
+        ...log,
+        is_stream: true,
+        use_time: 27,
+        completion_tokens: 1269,
+        other: JSON.stringify({ frt: 2400 }),
+      },
+    ],
+  })
+  expect(screen.getByRole('columnheader', { name: 'Stream' })).toBeVisible()
+  expect(
+    screen.queryByRole('columnheader', { name: 'TPS' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('47 t/s')).toHaveClass('text-success')
+  expect(screen.getByText('52 t/s')).toHaveClass('text-success')
+})
+
 it.each(['desktop', 'mobile'])(
   'puts the localized percentage in its own cache display on %s',
   async (view) => {

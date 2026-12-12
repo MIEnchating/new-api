@@ -59,6 +59,20 @@ function renderAddresses(status: StatusData) {
   )
 }
 
+it('offers both official downloads in a single tool menu', async () => {
+  const user = userEvent.setup()
+  renderAddresses({ server_address: 'https://example.com' })
+  await user.click(screen.getByRole('button', { name: 'Download tools' }))
+  expect(screen.getByRole('menuitem', { name: 'CC Switch' })).toHaveAttribute(
+    'href',
+    'https://github.com/farion1231/cc-switch/releases/latest'
+  )
+  expect(screen.getByRole('menuitem', { name: 'Magpie' })).toHaveAttribute(
+    'href',
+    'https://github.com/yetone/magpie-releases/releases/latest'
+  )
+})
+
 it('shows every configured address and copies only the chosen visible URL', async () => {
   const user = userEvent.setup()
   const writeText = vi.spyOn(navigator.clipboard, 'writeText')

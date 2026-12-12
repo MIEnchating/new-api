@@ -503,7 +503,10 @@ func TestIntelligenceMonitorDatabase(t *testing.T) {
 	assert.Equal(t, "second-model", gjson.Get(multiTask.Result, "channels.1.model").String())
 	publicMulti, err := publishedIntelligenceTask(multiTask, false, false)
 	require.NoError(t, err)
-	assert.Equal(t, []gin.H{{"group": "vip", "model": "gpt-4o-mini", "endpoint": "openai"}, {"group": "vip", "model": "second-model", "endpoint": "openai"}}, publicMulti["groups"])
+	assert.Equal(t, []gin.H{
+		{"group": "vip", "model": "gpt-4o-mini", "endpoint": "openai", "reasoning_effort": "low"},
+		{"group": "vip", "model": "second-model", "endpoint": "openai", "reasoning_effort": "low"},
+	}, publicMulti["groups"])
 
 	t.Run("a completed question can retry while another question of the same model runs", func(t *testing.T) {
 		blockSecondQuestion.Store(true)
@@ -1309,6 +1312,25 @@ func TestIntelligenceHistoryRetention(t *testing.T) {
 			assert.Zero(t, removed)
 		})
 	}
+}
+
+func TestIntelligencePublishedReasoningEffort(t *testing.T) {
+	task := &model.SystemTask{Payload: `{"groups":[
+		{"group":"vip","models":["a","b"],"reasoning_effort":"high"},
+		{"group":"default","model":"a"}
+	]}`}
+	response, err := publishedIntelligenceTask(task, false, false)
+	require.NoError(t, err)
+	encoded, err := common.Marshal(response)
+	require.NoError(t, err)
+	assert.Equal(t, "high", gjson.GetBytes(encoded, "groups.0.reasoning_effort").String())
+	assert.Equal(t, "high", gjson.GetBytes(encoded, "groups.1.reasoning_effort").String())
+	assert.Equal(t, "low", gjson.GetBytes(encoded, "groups.2.reasoning_effort").String())
+
+	task.Payload = `{"group":"legacy","model":"a","reasoning_effort":"medium"}`
+	response, err = publishedIntelligenceTask(task, false, false)
+	require.NoError(t, err)
+	assert.Equal(t, "medium", response["reasoning_effort"])
 }
 
 func TestIntelligencePublicResultHidesInternalErrors(t *testing.T) {

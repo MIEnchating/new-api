@@ -160,7 +160,7 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
         loading={isLoading}
         disabled={apiKey.status !== API_KEY_STATUS.ENABLED}
         onClick={handleImport}
-        aria-label={t('Import to CC Switch')}
+        aria-label={t('One-click import')}
       />
     </div>
   )

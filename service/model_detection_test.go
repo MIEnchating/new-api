@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,11 +51,80 @@ func TestModelDetectionMissingCLI(t *testing.T) {
 	require.ErrorIs(t, err, ErrModelDetectionUnavailable)
 }
 
+func TestModelDetectionCLIPath(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		configured bool
+		onPath     bool
+		local      bool
+		wantError  bool
+	}{
+		{name: "project installation", local: true},
+		{name: "PATH installation", onPath: true, local: true},
+		{name: "configured installation", configured: true, onPath: true, local: true},
+		{name: "invalid explicit path is not overridden", configured: true, local: true, wantError: true},
+		{name: "missing installation", wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			bin := filepath.Join(root, "bin")
+			require.NoError(t, os.MkdirAll(bin, 0755))
+			t.Setenv("PATH", bin)
+			t.Setenv("MODEL_DETECTION_CLI_PATH", "")
+			expected := ""
+			if tc.local {
+				expected = filepath.Join(root, "scripts", "model-detection", "node_modules", ".bin", "fpd")
+				require.NoError(t, os.MkdirAll(filepath.Dir(expected), 0755))
+				require.NoError(t, os.WriteFile(expected, []byte("#!/bin/sh\nexit 0\n"), 0755))
+			}
+			if tc.onPath {
+				expected = filepath.Join(bin, "fpd")
+				require.NoError(t, os.WriteFile(expected, []byte("#!/bin/sh\nexit 0\n"), 0755))
+			}
+			if tc.configured {
+				configured := filepath.Join(root, "configured-fpd")
+				t.Setenv("MODEL_DETECTION_CLI_PATH", configured)
+				if !tc.wantError {
+					require.NoError(t, os.WriteFile(configured, []byte("#!/bin/sh\nexit 0\n"), 0755))
+					expected = configured
+				}
+			}
+			executable, err := modelDetectionCLIPath()
+			if tc.wantError {
+				require.ErrorIs(t, err, ErrModelDetectionUnavailable)
+				assert.Empty(t, executable)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, expected, executable)
+		})
+	}
+}
+
 func TestModelDetectionCLI(t *testing.T) {
 	executable := os.Getenv("MODEL_DETECTION_TEST_CLI_PATH")
 	if executable == "" {
 		t.Skip("set MODEL_DETECTION_TEST_CLI_PATH to the pinned fpd executable")
 	}
+	t.Run("project installation works without CLI environment configuration", func(t *testing.T) {
+		root, err := filepath.Abs("..")
+		require.NoError(t, err)
+		localCLI := filepath.Join(root, "scripts", "model-detection", "node_modules", ".bin", "fpd")
+		if _, err := os.Stat(localCLI); err != nil {
+			t.Skip("install the pinned CLI in scripts/model-detection to exercise discovery")
+		}
+		node, err := exec.LookPath("node")
+		require.NoError(t, err)
+		bin := t.TempDir()
+		require.NoError(t, os.Symlink(node, filepath.Join(bin, "node")))
+		t.Setenv("PATH", bin)
+		t.Setenv("MODEL_DETECTION_CLI_PATH", "")
+		t.Chdir(root)
+		challenges, err := PrepareModelDetectionChallenges(t.Context())
+		require.NoError(t, err)
+		assert.Len(t, challenges, 3)
+	})
 	t.Setenv("MODEL_DETECTION_CLI_PATH", executable)
 	challenges, err := PrepareModelDetectionChallenges(t.Context())
 	require.NoError(t, err)

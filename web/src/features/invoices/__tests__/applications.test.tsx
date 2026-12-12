@@ -178,6 +178,64 @@ it('lets administrators mark a paid order as invoiced from invoice management', 
   })
 })
 
+it('keeps individual and bulk invoice actions accessible after collapsing mobile filters', async () => {
+  const media = window.matchMedia
+  vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+    ...media(query),
+    matches: query === '(max-width: 640px)' || media(query).matches,
+  }))
+  const user = userEvent.setup()
+  const order = {
+    id: 'payment-4',
+    topup_id: 4,
+    invoice_eligible: true,
+    type: 'online_topup',
+    status: 'success',
+    money: 10,
+    user_id: 8,
+    reference: 'PAY'.repeat(40),
+    invoice_status: 1,
+    created_at: 1,
+  }
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        items: [
+          order,
+          {
+            ...order,
+            id: 'excluded',
+            reference: 'excluded',
+            invoice_eligible: false,
+            invoice_status: 0,
+          },
+        ],
+        total: 2,
+      },
+    },
+  })
+  renderInvoice(<InvoiceOrderManagement />)
+  const action = await screen.findByRole('button', { name: 'Return invoice' })
+  await user.click(screen.getByRole('button', { name: 'Collapse' }))
+  expect(screen.getByRole('button', { name: 'Expand' })).toHaveAttribute(
+    'aria-expanded',
+    'false'
+  )
+  expect(action).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Mark as invoiced' })
+  ).toBeDisabled()
+  await user.click(screen.getByRole('checkbox', { name: 'Select row 1' }))
+  const bulk = within(screen.getByRole('toolbar'))
+  expect(bulk.getByRole('button', { name: 'Mark as invoiced' })).toBeDisabled()
+  await user.click(bulk.getByRole('button', { name: 'Return invoice' }))
+  const dialog = within(screen.getByRole('alertdialog'))
+  expect(dialog.getByRole('button', { name: 'Confirm return' })).toBeDisabled()
+  await user.click(dialog.getByRole('checkbox'))
+  expect(dialog.getByRole('button', { name: 'Confirm return' })).toBeEnabled()
+})
+
 it('searches admin applications by applicant, keyword and date range and resets all filters', async () => {
   const user = userEvent.setup()
   const get = vi.spyOn(api, 'get').mockResolvedValue({
@@ -288,6 +346,14 @@ it('disables completion during upload and retains the uploaded file when issuing
     .mockResolvedValue({ data: { success: true, data: pending } })
   renderInvoice(
     <InvoiceProcessDialog request={pending} action='issued' onClose={vi.fn()} />
+  )
+  const fields = screen.getByRole('region', { name: 'Invoice details' })
+  expect(fields).toHaveClass('min-h-0', 'overflow-y-auto')
+  expect(fields).not.toContainElement(
+    screen.getByRole('button', { name: 'Confirm' })
+  )
+  expect(fields).not.toContainElement(
+    screen.getByRole('button', { name: 'Cancel' })
   )
   expect(screen.getByRole('switch', { name: 'Send to email' })).toBeChecked()
   const file = new File(['%PDF-1.7 invoice'], 'invoice.pdf', {
@@ -1174,6 +1240,9 @@ it('opens a selected application in a drawer and returns to the compact list', a
   const drawer = screen.getByRole('dialog', {
     name: 'Application details · #5',
   })
+  expect(within(drawer).getByLabelText('Invoice amount')).toHaveTextContent(
+    '10'
+  )
   expect(within(drawer).getByText('SECOND-TAX')).toBeVisible()
   expect(within(drawer).getByText(longTitle.trim())).toBeVisible()
   await user.click(within(drawer).getAllByRole('button', { name: 'Close' })[0])

@@ -36,6 +36,26 @@ type userModelsResponse struct {
 	Data    []string `json:"data"`
 }
 
+func TestImportModelKindUsesPrimaryEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		id        string
+		endpoints []constant.EndpointType
+		want      string
+	}{
+		{"studio-alias", []constant.EndpointType{constant.EndpointTypeImageGeneration, constant.EndpointTypeOpenAI}, "image"},
+		{"gpt-image-chat", []constant.EndpointType{constant.EndpointTypeOpenAIResponse, constant.EndpointTypeImageGeneration}, "chat"},
+		{"vector-alias", []constant.EndpointType{constant.EndpointTypeEmbeddings, constant.EndpointTypeOpenAI}, "other"},
+		{"video-alias", []constant.EndpointType{constant.EndpointTypeOpenAIVideo}, "other"},
+		{"search-alias", []constant.EndpointType{constant.EndpointTypeJinaRerank}, "other"},
+		{"vendor/gpt-image-2.5-sunburst", nil, "image"},
+		{"gemini-3-pro-image-preview", nil, "image"},
+		{"text-embedding-3-small", nil, "other"},
+		{"custom-chat", nil, "chat"},
+	} {
+		assert.Equal(t, tc.want, importModelKind(tc.id, tc.endpoints), tc.id)
+	}
+}
+
 func setupModelListControllerTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 

@@ -61,8 +61,17 @@ describe('order management mobile summary rail', () => {
     const rail = container.querySelector<HTMLElement>(
       '[data-mobile-summary-rail]'
     )
-    expect(rail).toHaveClass('overflow-x-auto', 'no-scrollbar')
-    expect(rail?.querySelectorAll('[data-summary-item]')).toHaveLength(5)
+    expect(rail).toHaveClass(
+      'overflow-x-auto',
+      'no-scrollbar',
+      'shrink-0',
+      'sm:flex-wrap'
+    )
+    const badges = container.querySelectorAll('[data-summary-item]')
+    expect(badges).toHaveLength(5)
+    for (const badge of badges) {
+      expect(badge).toHaveClass('inline-flex', 'items-center', 'h-8', 'sm:h-9')
+    }
     expect(screen.getByText('Lottery amount')).toBeVisible()
     expect(screen.getByText('Total Quota')).toBeVisible()
     expect(screen.queryByText('Successful orders')).toBeNull()

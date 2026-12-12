@@ -16,20 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Database, Eye, Wallet } from 'lucide-react'
+import { Eye, Wallet } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
+import { EmptyState } from '@/components/empty-state'
 import { StatusBadge } from '@/components/status-badge'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Empty,
-  EmptyDescription,
-  EmptyHeader,
-  EmptyMedia,
-  EmptyTitle,
-} from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getStatusConfig } from '@/features/wallet/lib/billing'
 import { formatNumber, formatQuota, formatTimestamp } from '@/lib/format'
@@ -86,24 +80,19 @@ export function TopUpStatsMobileList({
 
   if (rows.length === 0) {
     return (
-      <div className='rounded-lg border p-6'>
-        <Empty className='border-none p-0'>
-          <EmptyHeader>
-            <EmptyMedia variant='icon'>
-              <Database className='size-6' />
-            </EmptyMedia>
-            <EmptyTitle>{emptyTitle}</EmptyTitle>
-            <EmptyDescription>{emptyDescription}</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      </div>
+      <EmptyState
+        bordered
+        className='min-h-40'
+        title={emptyTitle}
+        description={emptyDescription}
+      />
     )
   }
 
   return (
     <div
       className={cn(
-        'bg-card divide-y overflow-hidden rounded-lg border transition-opacity',
+        'grid gap-2.5 transition-opacity',
         isFetching && 'pointer-events-none opacity-60'
       )}
     >
@@ -114,7 +103,10 @@ export function TopUpStatsMobileList({
         const invoiceConfig = getInvoiceStatusConfig(row.invoice_status, t)
 
         return (
-          <article key={row.id} className='px-3 py-2.5'>
+          <article
+            key={row.id}
+            className='bg-card min-w-0 rounded-xl border p-3'
+          >
             <div className='flex min-w-0 items-center gap-2'>
               <code
                 className='bg-muted/60 min-w-0 flex-1 truncate rounded px-2 py-1.5 font-mono text-xs'
@@ -130,31 +122,14 @@ export function TopUpStatsMobileList({
                   tooltip={t('Copy reference')}
                 />
               )}
-              {row.type === 'online_topup' ? (
+              {row.type === 'online_topup' && (
                 <StatusBadge
                   label={t(statusConfig.label)}
                   variant={statusConfig.variant}
                   showDot
                   copyable={false}
+                  className='max-w-[55%] whitespace-normal'
                 />
-              ) : (
-                <div className='flex shrink-0 items-center gap-1'>
-                  <StatusBadge
-                    label={typeConfig.label}
-                    icon={typeConfig.icon}
-                    variant={typeConfig.variant}
-                    copyable={false}
-                  />
-                  {row.excluded_from_stats && (
-                    <Badge
-                      variant='outline'
-                      className='border-warning/40 bg-warning/10 text-warning'
-                      title={t('Not included in statistics')}
-                    >
-                      {t('Campaign exclusive')}
-                    </Badge>
-                  )}
-                </div>
               )}
             </div>
 
@@ -174,7 +149,7 @@ export function TopUpStatsMobileList({
                 </div>
               </div>
 
-              <div className='text-right'>
+              <div className='min-w-0 text-right [overflow-wrap:anywhere]'>
                 <div className='text-muted-foreground text-[11px] leading-4'>
                   {row.type === 'online_topup'
                     ? t('Payment amount')
@@ -225,7 +200,7 @@ export function TopUpStatsMobileList({
               </div>
             </div>
 
-            <div className='mt-2.5 flex items-center justify-between gap-2 border-t pt-2.5'>
+            <div className='mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5'>
               <div>
                 {row.invoice_eligible && (
                   <StatusBadge
@@ -235,6 +210,8 @@ export function TopUpStatsMobileList({
                     copyable={false}
                   />
                 )}
+              </div>
+              <div className='flex flex-wrap items-center gap-2'>
                 {row.refund_supported && (
                   <Button
                     type='button'
@@ -247,8 +224,6 @@ export function TopUpStatsMobileList({
                     {row.status === 'success' ? t('Refund') : t('Sync status')}
                   </Button>
                 )}
-              </div>
-              <div className='flex items-center gap-1.5'>
                 <Button
                   type='button'
                   variant='outline'

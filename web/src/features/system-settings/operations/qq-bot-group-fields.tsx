@@ -16,29 +16,69 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import {
+  RefreshIcon,
+  Settings01Icon,
+  Delete02Icon,
+} from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
+import {
+  experimental_streamedQuery as streamedQuery,
+  useQuery,
+} from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
 import { useFormContext, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
+import { Dialog } from '@/components/dialog'
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
-import { Combobox } from '@/components/ui/combobox'
+import { ComboboxInput } from '@/components/ui/combobox-input'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { toIntlLocale } from '@/i18n/languages'
 import { api } from '@/lib/api'
+import { formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
-import type { QQBotFormValues, QQBotSettings } from './lib/qq-bot-settings'
-import { QQBotTextField } from './qq-bot-chat-fields'
+import {
+  managedQQGroups,
+  qqGroupIDs,
+  type QQBotFormValues,
+  type QQBotSettings,
+} from './lib/qq-bot-settings'
 
-export function QQBotGroupFields(props: { settings: QQBotSettings }) {
-  const { t } = useTranslation()
+type GroupInfo = {
+  status: 'available' | 'permission_required' | 'rate_limited' | 'unavailable'
+  name?: string
+  member_count?: number
+}
+
+export function QQBotGroupFields(props: {
+  settings: QQBotSettings
+  children: ReactNode
+}) {
+  const { t, i18n } = useTranslation()
   const form = useFormContext<QQBotFormValues>()
   const userID = useAuthStore((state) => state.auth.user?.id)
-  const [appID, groups] = useWatch({
+  const [appID, groups, remarks, notify, admission, managed] = useWatch({
     control: form.control,
-    name: ['app_id', 'groups'],
+    name: [
+      'app_id',
+      'groups',
+      'group_remarks',
+      'notify_groups',
+      'admission_groups',
+      'managed_groups',
+    ],
   })
-  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState<{
+    ids: string[]
+    remarks: Record<string, string>
+  } | null>(null)
+  const [pendingID, setPendingID] = useState('')
+  const open = draft !== null
   const canDiscover =
     props.settings.enabled && appID.trim() === props.settings.app_id
   const query = useQuery({
@@ -55,15 +95,101 @@ export function QQBotGroupFields(props: { settings: QQBotSettings }) {
       return requireServerSuccess(response.data).data
     },
   })
-  const allowed = new Set(
-    groups
-      .split(',')
-      .map((group) => group.trim())
-      .filter(Boolean)
+  const sameApp =
+    !props.settings.app_id || appID.trim() === props.settings.app_id
+  const allowedIDs = sameApp ? qqGroupIDs(groups) : []
+  const allowed = new Set(allowedIDs)
+  const discovered = canDiscover ? (query.data ?? []) : []
+  // Only IDs acknowledged by the server are eligible. Typing and editing
+  // remarks must never cause lookups or restart the current request.
+  const known = canDiscover
+    ? [...new Set([...managedQQGroups(props.settings), ...discovered])].sort()
+    : []
+  const details = useQuery({
+    queryKey: ['qq-bot-group-info', userID, props.settings.revision, known],
+    enabled: known.length > 0,
+    staleTime: 300_000,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    meta: { errorToast: false },
+    queryFn: streamedQuery<GroupInfo & { id: string }>({
+      async *streamFn({ signal }) {
+        for (const id of known) {
+          const response = await api.get<{ success: boolean; data: GroupInfo }>(
+            '/api/option/qqbot/group-info',
+            {
+              signal,
+              params: { app_id: props.settings.app_id, group_openid: id },
+            }
+          )
+          const info = requireServerSuccess(response.data).data
+          yield { id, ...info }
+          if (
+            info.status === 'permission_required' ||
+            info.status === 'rate_limited'
+          ) {
+            break
+          }
+        }
+      },
+    }),
+    refetchInterval: (query) =>
+      query.state.data?.some((item) => item.status === 'rate_limited')
+        ? 60_000
+        : false,
+  })
+  const byID = new Map(details.data?.map((info) => [info.id, info]))
+  const memberLabel = (count: number) =>
+    t('Members · {{number}}', {
+      number: formatNumber(count, toIntlLocale(i18n.language)),
+    })
+  const options = discovered
+    .filter((id) => !draft?.ids.includes(id))
+    .map((value) => {
+      const info = byID.get(value)
+      return {
+        value,
+        label: info?.name
+          ? [
+              info.name,
+              info.member_count != null && memberLabel(info.member_count),
+              value,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : value,
+      }
+    })
+  const groupOptions = (sameApp ? managed : []).map((value) => {
+    const remark =
+      sameApp && Object.hasOwn(remarks, value) ? remarks[value] : ''
+    const label = remark.trim() || byID.get(value)?.name || value
+    return { value, label, hint: label !== value ? value : undefined, remark }
+  })
+  const searchableGroups = new Map(
+    groupOptions.map(({ value, remark }) => [
+      value,
+      [value, remark, byID.get(value)?.name].join(' ').toLowerCase(),
+    ])
   )
-  const options = (query.data ?? [])
-    .filter((openID) => !allowed.has(openID))
-    .map((openID) => ({ value: openID, label: openID }))
+  const searchGroups = (id: string, query: string) =>
+    searchableGroups.get(id)?.includes(query.trim().toLowerCase()) ?? false
+  let notice: string | undefined
+  if (details.data?.some((item) => item.status === 'permission_required')) {
+    notice = t(
+      'QQ has not granted this bot access to group details. You can add a remark instead.'
+    )
+  } else if (details.data?.some((item) => item.status === 'rate_limited')) {
+    notice = t('QQ group lookup is rate limited. Retrying in a minute.')
+  } else if (
+    details.isError ||
+    details.data?.some((item) => item.status === 'unavailable')
+  ) {
+    notice = t(
+      'Some QQ group details are unavailable. You can still add remarks.'
+    )
+  }
   const submitting = form.formState.isSubmitting
   const discoveredLabel = t('Select a discovered QQ group')
   let status: string | undefined
@@ -77,50 +203,309 @@ export function QQBotGroupFields(props: { settings: QQBotSettings }) {
     }
   }
 
+  const change = { shouldDirty: true, shouldValidate: true }
+  function setAllowed(ids: string[]) {
+    const next = new Set(ids)
+    form.setValue('groups', ids.join(','), change)
+    form.setValue(
+      'notify_groups',
+      qqGroupIDs(notify)
+        .filter((id) => next.has(id))
+        .join(','),
+      change
+    )
+    form.setValue(
+      'admission_groups',
+      qqGroupIDs(admission)
+        .filter((id) => next.has(id))
+        .join(','),
+      change
+    )
+  }
+
+  const candidate = pendingID.trim()
+  let candidateError: string | undefined
+  if (candidate && draft) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(candidate)) {
+      candidateError = t('Enter a valid group OpenID.')
+    } else if (draft.ids.includes(candidate)) {
+      candidateError = t('This group is already in the list.')
+    } else if ([...draft.ids, candidate].join(',').length > 8192) {
+      candidateError = t('The group list is full.')
+    }
+  }
+  const allowedOptions = groupOptions.filter((option) =>
+    allowed.has(option.value)
+  )
+  const fields = [
+    {
+      name: 'groups',
+      label: t('Allowed QQ groups'),
+      options: groupOptions,
+      selected: allowedIDs,
+      description: t(
+        'Manage the group list and remarks, then select the groups where the bot can reply.'
+      ),
+    },
+    {
+      name: 'notify_groups',
+      label: t('Channel notification QQ groups'),
+      options: allowedOptions,
+      selected: qqGroupIDs(notify).filter((id) => allowed.has(id)),
+      description: t(
+        'Select groups for channel, pricing, and model availability notices. Leave empty to disable.'
+      ),
+    },
+    {
+      name: 'admission_groups',
+      label: t('QQ groups with automatic admission'),
+      options: allowedOptions,
+      selected: qqGroupIDs(admission).filter((id) => allowed.has(id)),
+      description: t(
+        'Make the bot a group admin, subscribe to GROUP_JOIN_REQUEST and set the only review question to 网站用户名. Any active username is accepted without verifying ownership.'
+      ),
+    },
+  ] as const
+
   return (
-    <div className='grid gap-2'>
-      <QQBotTextField
-        name='groups'
-        label={t('Allowed QQ group OpenIDs')}
-        maxLength={8192}
-        description={t('Separate group OpenIDs with commas.')}
-      />
-      <div className='flex flex-wrap items-center gap-2 sm:flex-nowrap'>
+    <>
+      <div className='flex items-center justify-between gap-2'>
+        {props.children}
         <Button
           type='button'
           variant='outline'
           size='sm'
-          disabled={!canDiscover || query.isFetching || submitting}
+          disabled={submitting || !sameApp}
           onClick={() => {
-            if (open) void query.refetch()
-            else setOpen(true)
+            setPendingID('')
+            setDraft({ ids: managed, remarks })
           }}
         >
-          {open ? t('Refresh') : t('Discover QQ groups')}
-        </Button>
-        {open && canDiscover && options.length > 0 && (
-          <Combobox
-            className='min-w-0 flex-1'
-            aria-label={discoveredLabel}
-            placeholder={discoveredLabel}
-            options={options}
-            disabled={submitting}
-            onValueChange={(openID: string | null) => {
-              if (!openID) return
-              allowed.add(openID)
-              form.setValue('groups', [...allowed].join(', '), {
-                shouldDirty: true,
-                shouldValidate: true,
-              })
-            }}
+          <HugeiconsIcon
+            icon={Settings01Icon}
+            data-icon='inline-start'
+            aria-hidden='true'
           />
-        )}
+          {t('Manage')}
+        </Button>
       </div>
-      {status && (
-        <p className='text-muted-foreground text-xs' role='status'>
-          {status}
+      {!sameApp && (
+        <p className='text-destructive text-xs' role='alert'>
+          {t(
+            'Saving a different App ID clears the current group list and remarks.'
+          )}
         </p>
       )}
-    </div>
+      <div className='grid grid-cols-1 items-start gap-4 @min-[72rem]:grid-cols-2'>
+        {fields.map(({ name, label, options, selected, description }) => (
+          <div
+            key={name}
+            className={
+              name === 'groups'
+                ? 'col-span-full grid min-w-0 grid-cols-1 gap-2'
+                : 'grid min-w-0 grid-cols-1 gap-2'
+            }
+          >
+            <Label htmlFor={name}>{label}</Label>
+            <MultiSelect
+              id={name}
+              aria-label={label}
+              placeholder={t('Select QQ groups')}
+              showTrigger
+              className='[&_[data-slot=combobox-chip]]:max-w-full'
+              options={options}
+              filter={searchGroups}
+              selected={selected}
+              onChange={(ids) =>
+                name === 'groups'
+                  ? setAllowed(ids)
+                  : form.setValue(name, ids.join(','), change)
+              }
+              maxVisibleChips={3}
+              disabled={submitting || options.length === 0}
+            />
+            {form.formState.errors[name] && (
+              <p role='alert' className='text-destructive text-xs'>
+                {t('Select fewer QQ groups.')}
+              </p>
+            )}
+            <p className='text-muted-foreground text-xs leading-5 wrap-anywhere'>
+              {description}
+            </p>
+          </div>
+        ))}
+      </div>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) setDraft(null)
+        }}
+        title={t('QQ group management')}
+        description={t(
+          'Apply your changes, then save the settings on the main page.'
+        )}
+        bodyClassName='grid gap-4'
+        initialFocus={false}
+        footer={
+          <>
+            <Button
+              type='button'
+              variant='outline'
+              onClick={() => setDraft(null)}
+            >
+              {t('Cancel')}
+            </Button>
+            <Button
+              type='button'
+              disabled={!!candidate}
+              onClick={() => {
+                if (!draft) return
+                form.setValue('managed_groups', draft.ids, change)
+                form.setValue('group_remarks', draft.remarks, change)
+                setAllowed(allowedIDs.filter((id) => draft.ids.includes(id)))
+                setDraft(null)
+              }}
+            >
+              {t('Apply')}
+            </Button>
+          </>
+        }
+      >
+        {draft && (
+          <>
+            <div className='grid gap-2'>
+              <div className='flex items-center justify-between gap-2'>
+                <Label htmlFor='qq-discovered'>{t('Discover QQ groups')}</Label>
+                <Button
+                  type='button'
+                  size='sm'
+                  variant='ghost'
+                  disabled={!canDiscover || query.isFetching}
+                  onClick={() => void query.refetch()}
+                >
+                  <HugeiconsIcon
+                    icon={RefreshIcon}
+                    data-icon='inline-start'
+                    aria-hidden='true'
+                  />
+                  {t('Refresh')}
+                </Button>
+              </div>
+              <div className='flex items-center gap-2'>
+                <ComboboxInput
+                  id='qq-discovered'
+                  aria-label={discoveredLabel}
+                  placeholder={t('Select a group or enter its OpenID')}
+                  allowCustomValue
+                  maxLength={128}
+                  options={options}
+                  value={pendingID}
+                  onValueChange={setPendingID}
+                />
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={!candidate || !!candidateError}
+                  onClick={() => {
+                    setDraft({ ...draft, ids: [...draft.ids, candidate] })
+                    setPendingID('')
+                  }}
+                >
+                  {t('Add')}
+                </Button>
+              </div>
+              {candidateError && (
+                <p role='alert' className='text-destructive text-xs'>
+                  {candidateError}
+                </p>
+              )}
+              {status && !candidate && (
+                <p
+                  role='status'
+                  className='text-muted-foreground text-xs leading-5'
+                >
+                  {status}
+                </p>
+              )}
+              {notice && (
+                <p
+                  role='status'
+                  className='text-muted-foreground text-xs leading-5'
+                >
+                  {notice}
+                </p>
+              )}
+            </div>
+            {draft.ids.length > 0 && (
+              <div className='divide-y rounded-xl border px-3'>
+                {draft.ids.map((id) => {
+                  const info = byID.get(id)
+                  const remark = Object.hasOwn(draft.remarks, id)
+                    ? draft.remarks[id]
+                    : ''
+                  return (
+                    <div
+                      key={id}
+                      className='flex min-w-0 items-center gap-2 py-3'
+                    >
+                      <div className='flex min-w-0 flex-1 flex-wrap items-center gap-2'>
+                        <div className='grid min-w-0 flex-1 basis-56 gap-1'>
+                          {info?.name && (
+                            <div className='flex flex-wrap items-center gap-x-2'>
+                              <span className='text-sm font-medium wrap-anywhere'>
+                                {info.name}
+                              </span>
+                              {info.member_count != null && (
+                                <span className='text-muted-foreground text-xs'>
+                                  {memberLabel(info.member_count)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                          <code className='text-muted-foreground text-xs break-all'>
+                            {id}
+                          </code>
+                        </div>
+                        <Input
+                          className='min-w-0 flex-1 basis-40'
+                          aria-label={`${t('Group remark')} · ${id}`}
+                          placeholder={t('Group remark')}
+                          maxLength={64}
+                          value={remark}
+                          onChange={(event) => {
+                            const next = {
+                              ...draft.remarks,
+                              [id]: event.target.value,
+                            }
+                            if (!event.target.value) delete next[id]
+                            setDraft({ ...draft, remarks: next })
+                          }}
+                        />
+                      </div>
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon-sm'
+                        aria-label={`${t('Remove')} · ${id}`}
+                        onClick={() => {
+                          const next = { ...draft.remarks }
+                          delete next[id]
+                          setDraft({
+                            ids: draft.ids.filter((group) => group !== id),
+                            remarks: next,
+                          })
+                        }}
+                      >
+                        <HugeiconsIcon icon={Delete02Icon} aria-hidden='true' />
+                      </Button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </>
+        )}
+      </Dialog>
+    </>
   )
 }

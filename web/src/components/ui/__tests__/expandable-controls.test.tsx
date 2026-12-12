@@ -52,6 +52,29 @@ describe('global expandable controls', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
   })
 
+  test('anchors the option list below its input inside a scrolled dialog', () => {
+    render(
+      <div role='dialog' style={{ position: 'fixed' }}>
+        <ComboboxInput
+          options={[{ value: 'one', label: 'One' }]}
+          onValueChange={() => undefined}
+        />
+      </div>
+    )
+    const dialog = screen.getByRole('dialog')
+    const input = screen.getByRole('combobox')
+    dialog.getBoundingClientRect = () => new DOMRect(400, 120, 640, 500)
+    dialog.scrollTop = 25
+    input.getBoundingClientRect = () => new DOMRect(416, 200, 160, 32)
+    fireEvent.focus(input)
+    expect(screen.getByRole('listbox').parentElement).toHaveStyle({
+      position: 'absolute',
+      top: '141px',
+      left: '16px',
+      width: '160px',
+    })
+  })
+
   test('turns the input combobox arrow upward while open', () => {
     render(
       <ComboboxInput

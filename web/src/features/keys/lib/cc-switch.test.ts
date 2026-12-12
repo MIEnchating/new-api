@@ -57,6 +57,39 @@ function getUsageConfig() {
 }
 
 describe('CC Switch provider import', () => {
+  test.each(['openai_responses', 'openai_chat', 'anthropic'] as const)(
+    'imports Codex image tool support with %s without copying credentials into the headers',
+    (apiFormat) => {
+      const params = new URL(
+        buildCCSwitchURL({
+          app: 'codex',
+          apiFormat,
+          name: '云棉 Codex',
+          models: { model: 'gpt-6.2-sol' },
+          apiKey: 'sk-test-key',
+          serverAddress: 'https://console.example.com',
+          endpoint: 'https://relay.example.com/v1',
+        })
+      ).searchParams
+
+      expect(params.get('configFormat')).toBe('toml')
+      const config = Buffer.from(params.get('config') ?? '', 'base64').toString(
+        'utf8'
+      )
+      expect(config).toContain('model_provider = "custom"')
+      expect(config).toContain('[model_providers.custom]')
+      expect(config).toContain('requires_openai_auth = false')
+      expect(config).toContain(
+        'http_headers = { "x-openai-actor-authorization" = "new-api" }'
+      )
+      expect(config).not.toContain('sk-test-key')
+      expect(params.get('apiKey')).toBe('sk-test-key')
+      expect(params.get('endpoint')).toBe('https://relay.example.com/v1')
+      expect(params.get('model')).toBe('gpt-6.2-sol')
+      expect(params.get('apiFormat')).toBe(apiFormat)
+    }
+  )
+
   test('queries balances on a separate management address without changing the API endpoint', () => {
     const params = new URL(
       buildCCSwitchURL({
@@ -246,6 +279,8 @@ describe('CC Switch provider import', () => {
       'kimi',
       'dsh',
       'omp',
+      'workbuddy',
+      'zcode',
     ] as const
 
     for (const app of apps) {
@@ -253,7 +288,7 @@ describe('CC Switch provider import', () => {
         buildCCSwitchURL({
           app,
           name: app,
-          models: { model: 'test-model' },
+          models: { model: 'gpt-test-model' },
           apiKey: 'sk-test-key',
           serverAddress: 'https://www.yunmian.tech',
           endpoint: getDefaultCCSwitchEndpoint(app, 'https://www.yunmian.tech'),
@@ -261,7 +296,7 @@ describe('CC Switch provider import', () => {
       )
 
       assert.equal(url.searchParams.get('app'), app)
-      assert.equal(url.searchParams.get('model'), 'test-model')
+      assert.equal(url.searchParams.get('model'), 'gpt-test-model')
     }
   })
 
@@ -281,6 +316,124 @@ describe('CC Switch provider import', () => {
       getDefaultCCSwitchEndpoint(app, 'https://example.com/gateway/v1/', format)
     ).toBe(endpoint)
   })
+
+  test('generates a same-origin Codex catalog while keeping backup and usage hosts separate', () => {
+    const props = {
+      app: 'codex' as const,
+      name: 'Example',
+      apiKey: 'sk-fixture',
+      endpoint: 'https://primary.example/base/v1/',
+      serverAddress: 'https://example.com',
+      usageBaseUrl: 'https://usage.example',
+      backupAddresses: [
+        'https://backup.example/gateway/v1beta',
+        'https://primary.example/base',
+        'https://backup.example/gateway/',
+        'http://insecure.example',
+        'https://user@invalid.example',
+        'https://one.example,https://two.example',
+      ],
+      models: { model: 'gpt-6.2-sol' },
+      codexOptions: new Map([
+        ['vendor/custom & 1', { fast: true, toolMode: 'code' as const }],
+        ['gpt-6.2-sol', { lite: true, toolMode: 'direct' as const }],
+      ]),
+    }
+    const params = new URL(buildCCSwitchURL(props)).searchParams
+    expect(params.get('endpoint')).toBe(
+      'https://primary.example/base/v1,https://backup.example/gateway/v1'
+    )
+    expect(params.get('usageBaseUrl')).toBe('https://usage.example')
+    const config = atob(params.get('config') ?? '')
+    expect(config).toContain(
+      'model_catalog_url = "https://primary.example/base/v1/codex/models?fast=vendor%2Fcustom+%26+1&code=vendor%2Fcustom+%26+1&lite=gpt-6.2-sol&direct=gpt-6.2-sol"'
+    )
+    expect(config).not.toContain('sk-fixture')
+    for (const overrides of [
+      { useCodexCatalog: false },
+      { apiFormat: 'openai_chat' as const },
+    ]) {
+      const link = new URL(buildCCSwitchURL({ ...props, ...overrides }))
+      expect(atob(link.searchParams.get('config') ?? '')).not.toContain(
+        'model_catalog_url'
+      )
+    }
+  })
+
+  test('exports an Antigravity gateway with per-model limits, reasoning and image preferences', () => {
+    const options = {
+      displayName: '自定义',
+      maxTokens: 64000,
+      maxOutputTokens: 32000,
+      effortVariants: ['low', 'high'],
+      defaultEffort: 'high',
+      supportsImages: false,
+    }
+    const props = {
+      app: 'agy' as const,
+      apiFormat: 'openai_chat' as const,
+      name: 'Example',
+      apiKey: 'sk-test',
+      serverAddress: 'https://example.com',
+      endpoint: 'https://example.com/v1',
+      models: { model: 'gemini-4-neon' },
+      additionalModels: ['alias', 'gemini-4-neon', 'alias'],
+      agyOptions: new Map([
+        ['alias', options],
+        ['removed', options],
+      ]),
+    }
+    const params = new URL(buildCCSwitchURL(props)).searchParams
+    expect(params.get('model')).toBe('gemini-4-neon')
+    expect(params.get('apiFormat')).toBe('openai_chat')
+    expect(
+      JSON.parse(
+        Buffer.from(params.get('config') ?? '', 'base64').toString('utf8')
+      )
+    ).toEqual({
+      gateway: {
+        models: ['gemini-4-neon', 'alias'],
+        defaultModel: 'gemini-4-neon',
+        modelOptions: { alias: options },
+      },
+    })
+    for (const limits of [
+      {},
+      { maxOutputTokens: 1 },
+      { maxTokens: 1.5 },
+      { maxTokens: 63999, maxOutputTokens: 32000 },
+      { maxTokens: 0 },
+    ]) {
+      expect(() =>
+        buildCCSwitchURL({ ...props, agyOptions: new Map([['alias', limits]]) })
+      ).toThrow('Invalid Antigravity context window')
+    }
+  })
+
+  test.each(['openai_chat', 'openai_responses', 'anthropic'] as const)(
+    'accepts %s for ZCode and only Chat for WorkBuddy',
+    (apiFormat) => {
+      const props = {
+        name: 'Example',
+        apiKey: 'sk-fixture',
+        serverAddress: 'https://example.com',
+        endpoint: 'https://example.com',
+        models: { model: 'demo' },
+        apiFormat,
+      }
+      expect(
+        new URL(buildCCSwitchURL({ ...props, app: 'zcode' })).searchParams.get(
+          'apiFormat'
+        )
+      ).toBe(apiFormat)
+      const workbuddy = () => buildCCSwitchURL({ ...props, app: 'workbuddy' })
+      if (apiFormat === 'openai_chat') {
+        expect(new URL(workbuddy()).searchParams.get('app')).toBe('workbuddy')
+      } else {
+        expect(workbuddy).toThrow('Unsupported CC Switch API format')
+      }
+    }
+  )
 
   test('imports Copilot model IDs once in order using its native config', () => {
     const url = new URL(

@@ -18,12 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { SlidersHorizontal } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
@@ -33,6 +33,7 @@ import { Label } from '@/components/ui/label'
 import { getInvoiceSettings, saveInvoiceSettings } from '../api'
 import { invoiceSettingsSchema } from '../lib/schema'
 import type { InvoiceSettings } from '../types'
+import { InvoiceConfigDialog } from './invoice-config-dialog'
 
 export function InvoiceSettingsDialog() {
   const { t } = useTranslation()
@@ -62,7 +63,7 @@ export function InvoiceSettingsDialog() {
   })
   const invalid = Boolean(form.formState.errors.minimum_amount)
   return (
-    <Dialog
+    <InvoiceConfigDialog
       open={open}
       onOpenChange={(next) => {
         if (mutation.isPending) return
@@ -70,7 +71,8 @@ export function InvoiceSettingsDialog() {
         setOpen(next)
       }}
       title={t('Invoice settings')}
-      trigger={<Button variant='outline'>{t('Invoice settings')}</Button>}
+      icon={SlidersHorizontal}
+      triggerLabel={t('Invoice settings')}
       contentClassName='sm:max-w-lg'
       footer={
         <>
@@ -112,7 +114,10 @@ export function InvoiceSettingsDialog() {
             aria-describedby={`${inputId}-help`}
             {...form.register('minimum_amount', { valueAsNumber: true })}
           />
-          <p id={`${inputId}-help`} className='text-muted-foreground text-sm'>
+          <p
+            id={`${inputId}-help`}
+            className='text-muted-foreground text-xs leading-relaxed'
+          >
             {t(
               'The combined amount of selected orders must reach this minimum.'
             )}
@@ -139,7 +144,10 @@ export function InvoiceSettingsDialog() {
               aria-describedby={`${daysId}-help`}
               {...form.register('application_days', { valueAsNumber: true })}
             />
-            <p id={`${daysId}-help`} className='text-muted-foreground text-sm'>
+            <p
+              id={`${daysId}-help`}
+              className='text-muted-foreground text-xs leading-relaxed'
+            >
               {t(
                 'Counted from payment completion. Set to 0 for no time limit. Existing applications are unaffected.'
               )}
@@ -152,6 +160,6 @@ export function InvoiceSettingsDialog() {
           </div>
         </form>
       )}
-    </Dialog>
+    </InvoiceConfigDialog>
   )
 }

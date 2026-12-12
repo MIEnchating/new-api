@@ -26,20 +26,21 @@ const (
 var groupOpenID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 type config struct {
-	appID        string
-	appSecret    string
-	groups       map[string]struct{}
-	notifyGroups []string
-	siteURL      string
-	chatModel    string
-	chatKey      string
-	chatURL      string
-	chatProtocol string
-	chatSource   string
-	chatTokenID  int
-	chatOwnerID  int
-	chatGroup    string
-	gateway      http.Handler
+	appID           string
+	appSecret       string
+	groups          map[string]struct{}
+	managedGroups   map[string]struct{}
+	notifyGroups    []string
+	admissionGroups map[string]struct{}
+	chatModel       string
+	chatKey         string
+	chatURL         string
+	chatProtocol    string
+	chatSource      string
+	chatTokenID     int
+	chatOwnerID     int
+	chatGroup       string
+	gateway         http.Handler
 }
 
 // Bot accepts signed QQ callbacks and sends group or private messages.
@@ -151,13 +152,32 @@ func botText(key string, args ...map[string]any) string {
 }
 
 func (b *Bot) respond(ctx context.Context, event groupMessage) {
+	if event.Admission != nil {
+		b.reviewJoin(ctx, *event.Admission)
+		return
+	}
 	text := strings.TrimSpace(event.Content)
 	if event.Private {
 		command, argument := accountCommand(text)
-		if command == "bind" && argument == "" {
-			b.reply(ctx, event, b.privateBindingReply(ctx, event.Author.UserOpenID))
-		} else {
-			b.reply(ctx, event, botText(i18n.MsgQQBotPrivateHelp))
+		switch command {
+		case "bind", "confirm-bind":
+			if command == "bind" && argument == "" {
+				b.replyWithCommands(ctx, event, botText(i18n.MsgQQBotBindScope), botText(i18n.MsgQQBotBindPrompt),
+					[][]commandButton{{
+						{label: "绑定 私聊", needsArgument: true},
+						{label: "绑定 群聊", needsArgument: true},
+					}})
+				return
+			}
+			b.reply(ctx, event, b.privateBindingReply(ctx, event.Author.UserOpenID, command, argument))
+		case "balance", "checkin", "lottery", "usage", "today", "admission":
+			b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
+		default:
+			help := botText(i18n.MsgQQBotPrivateHelp)
+			if len(b.admissionGroups) != 0 {
+				help += "\n" + botText(i18n.MsgQQBotAdmissionHelp)
+			}
+			b.reply(ctx, event, help)
 		}
 		return
 	}
@@ -167,37 +187,16 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			text = strings.TrimSpace(following)
 		}
 	}
-	if command, argument := accountCommand(text); command != "" {
-		b.reply(ctx, event, b.groupAccountReply(ctx, event, command, argument))
+	if command, argument := accountCommand(text); command != "" && command != "confirm-bind" && command != "admission" {
+		b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
 		return
 	}
 	command, _ := strings.CutPrefix(text, "/")
 	switch strings.ToLower(command) {
 	case "", "help", "帮助", "幫助", "菜单", "選單":
-		basics := botText(i18n.MsgQQBotHelp)
-		if b.siteURL != "" {
-			basics += "\n" + botText(i18n.MsgQQBotHelpSite)
-		}
-		sections := []string{basics}
-		if b.gateway != nil {
-			sections = append(sections, botText(i18n.MsgQQBotHelpSiteQueries))
-		}
-		sections = append(sections, botText(i18n.MsgQQBotGroupAccountHelp))
-		if b.chatModel != "" {
-			sections = append(sections, botText(i18n.MsgQQBotHelpChat))
-		}
-		b.replyGroupHelp(ctx, event, strings.Join(sections, "\n\n"))
-	case "status", "状态", "狀態":
-		b.reply(ctx, event, botText(i18n.MsgQQBotOnline))
-	case "site", "官网", "官網":
-		if b.siteURL == "" {
-			b.reply(ctx, event, botText(i18n.MsgQQBotSiteUnavailable))
-			return
-		}
-		b.reply(ctx, event, b.siteURL)
+		b.replyGroupHelp(ctx, event)
 	default:
-		if reply, handled := b.siteCommand(ctx, command); handled {
-			b.reply(ctx, event, reply)
+		if b.handleSiteCommand(ctx, event, command) {
 			return
 		}
 		if b.chatModel == "" || strings.HasPrefix(text, "/") {

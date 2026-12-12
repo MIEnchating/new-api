@@ -33,7 +33,11 @@ import {
 import { formatUseTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { getFirstResponseTimeColor, getResponseTimeColor } from '../lib/format'
+import {
+  getFirstResponseTimeColor,
+  getResponseTimeColor,
+  getThroughputColor,
+} from '../lib/format'
 import type { LogOtherData } from '../types'
 
 /**
@@ -156,30 +160,91 @@ export function TimingMetricsCell(props: TimingMetricsCellProps) {
   )
 }
 
-interface StreamTpsCellProps {
+interface StreamModeCellProps {
   isStream: boolean
-  compact?: boolean
   /** Task logs are asynchronous jobs; stream vs non-stream does not apply. */
   isTask?: boolean
   /** The task request returned its result inline, so it is a synchronous call. */
   isSyncTask?: boolean
-  tokensPerSecond?: number | null
   streamStatus?: LogOtherData['stream_status']
+  className?: string
+}
+
+export function StreamModeCell(props: StreamModeCellProps) {
+  const { t } = useTranslation()
+  const showStreamError =
+    props.isStream && props.streamStatus && props.streamStatus.status !== 'ok'
+  let streamLabel = props.isStream ? t('Stream') : t('Non-stream')
+  if (props.isTask) {
+    streamLabel = props.isSyncTask ? t('Sync') : t('Async')
+  }
+
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1 font-medium',
+        props.isStream ? 'text-info' : 'text-muted-foreground',
+        props.className
+      )}
+    >
+      {streamLabel}
+      {showStreamError && (
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger
+              render={<CircleAlert className='text-destructive size-3' />}
+            />
+            <TooltipContent>
+              <div className='space-y-0.5 text-xs'>
+                <p>
+                  {t('Stream Status')}: {t('Error')}
+                </p>
+                <p>{props.streamStatus?.end_reason || 'unknown'}</p>
+                {(props.streamStatus?.error_count ?? 0) > 0 && (
+                  <p>
+                    {t('Soft Errors')}: {props.streamStatus?.error_count}
+                  </p>
+                )}
+              </div>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      )}
+    </span>
+  )
+}
+
+interface StreamTpsCellProps {
+  isStream: boolean
+  /** Task logs are asynchronous jobs, so stream vs non-stream does not apply. */
+  isTask?: boolean
+  /** The task request returned its result inline, so it is a synchronous call. */
+  isSyncTask?: boolean
+  streamStatus?: LogOtherData['stream_status']
+  compact?: boolean
+  tokensPerSecond?: number | null
+  modelGenerationTokensPerSecond?: number | null
   className?: string
 }
 
 export function StreamTpsCell(props: StreamTpsCellProps) {
   const { t } = useTranslation()
-  const showStreamError =
-    props.isStream && props.streamStatus && props.streamStatus.status !== 'ok'
   const tpsLabel =
     props.tokensPerSecond != null
       ? `${Math.round(props.tokensPerSecond)} t/s`
       : '—'
-  let streamLabel = props.isStream ? t('Stream') : t('Non-stream')
-  if (props.isTask) {
-    streamLabel = props.isSyncTask ? t('Sync') : t('Async')
-  }
+  const modelGenerationTpsLabel =
+    props.modelGenerationTokensPerSecond != null
+      ? `${Math.round(props.modelGenerationTokensPerSecond)} t/s`
+      : null
+  const endToEndVariant =
+    props.tokensPerSecond != null
+      ? getThroughputColor(props.tokensPerSecond)
+      : 'neutral'
+  const modelGenerationVariant =
+    props.modelGenerationTokensPerSecond != null
+      ? getThroughputColor(props.modelGenerationTokensPerSecond)
+      : 'neutral'
 
   return (
     <div
@@ -189,41 +254,34 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
         props.className
       )}
     >
-      <span
-        className={cn(
-          'inline-flex items-center gap-1 font-medium',
-          props.isStream ? 'text-info' : 'text-muted-foreground'
-        )}
-      >
-        {streamLabel}
-        {showStreamError && (
-          <TooltipProvider>
-            <Tooltip>
-              <TooltipTrigger
-                render={<CircleAlert className='text-destructive size-3' />}
-              />
-              <TooltipContent>
-                <div className='space-y-0.5 text-xs'>
-                  <p>
-                    {t('Stream Status')}: {t('Error')}
-                  </p>
-                  <p>{props.streamStatus?.end_reason || 'unknown'}</p>
-                  {(props.streamStatus?.error_count ?? 0) > 0 && (
-                    <p>
-                      {t('Soft Errors')}: {props.streamStatus?.error_count}
-                    </p>
-                  )}
-                </div>
-              </TooltipContent>
-            </Tooltip>
-          </TooltipProvider>
-        )}
-      </span>
-      {(!props.compact ||
-        (props.isStream && props.tokensPerSecond != null)) && (
-        <span className='text-muted-foreground/60 px-0.5 tabular-nums'>
-          {tpsLabel}
-        </span>
+      <StreamModeCell
+        isStream={props.isStream}
+        isTask={props.isTask}
+        isSyncTask={props.isSyncTask}
+        streamStatus={props.streamStatus}
+      />
+      {(!props.compact || props.tokensPerSecond != null) && (
+        <div className='flex items-center gap-1.5'>
+          <span
+            className={cn('px-0.5 tabular-nums', textColorMap[endToEndVariant])}
+            title={t('End-to-end')}
+            aria-label={`${t('End-to-end')}: ${tpsLabel}`}
+          >
+            {tpsLabel}
+          </span>
+          {modelGenerationTpsLabel && (
+            <span
+              className={cn(
+                'px-0.5 tabular-nums',
+                textColorMap[modelGenerationVariant]
+              )}
+              title={t('Model generation')}
+              aria-label={`${t('Model generation')}: ${modelGenerationTpsLabel}`}
+            >
+              {modelGenerationTpsLabel}
+            </span>
+          )}
+        </div>
       )}
     </div>
   )

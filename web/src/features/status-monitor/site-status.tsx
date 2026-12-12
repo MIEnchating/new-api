@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
+  Info,
   Brain,
   Radio,
   AlertTriangle,
@@ -39,7 +40,6 @@ import { PublicLayout } from '@/components/layout'
 import { LoadingState as PanelLoadingState } from '@/components/loading-state'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   InputGroup,
@@ -56,6 +56,7 @@ import {
 } from '@/components/ui/tooltip'
 import { getSiteRequestStatus } from '@/features/dashboard/api'
 import type {
+  RecentRequestStats,
   UptimeGroupResult,
   UptimeHeartbeat,
   UptimeMonitor,
@@ -67,6 +68,8 @@ import { cn } from '@/lib/utils'
 
 import { getOfficialProviderStatuses } from './api'
 import { MonitorDetailsDrawer } from './monitor-details-drawer'
+import { MonitorGroupTab, monitorGroupListClass } from './monitor-group-tab'
+import { formatMonitorLatency } from './monitor-health'
 import { getOrderedHeartbeats, getMonitorRequestStats } from './monitor-utils'
 import { OfficialProviderStatuses } from './official-provider-status'
 import { RefreshControl } from './refresh-control'
@@ -90,7 +93,7 @@ const STATUS_META: Record<number, MonitorStatusMeta> = {
     label: 'Operational',
     icon: CheckCircle2,
     dotClassName: 'bg-success',
-    textClassName: 'text-status-success',
+    textClassName: 'text-success',
     variant: 'success',
   },
   0: {
@@ -104,7 +107,7 @@ const STATUS_META: Record<number, MonitorStatusMeta> = {
     label: 'Degraded performance',
     icon: CircleDashed,
     dotClassName: 'bg-warning',
-    textClassName: 'text-status-warning',
+    textClassName: 'text-warning',
     variant: 'warning',
   },
   3: {
@@ -243,7 +246,7 @@ const HeartbeatTimeline = memo(function HeartbeatTimeline(props: {
     <>
       <TooltipProvider delay={0}>
         <div
-          className='grid h-7 min-w-0 grid-cols-48 gap-0.5'
+          className='grid h-6 min-w-0 grid-cols-48 gap-0.5'
           dir='ltr'
           aria-label={t('Request history')}
         >
@@ -251,7 +254,7 @@ const HeartbeatTimeline = memo(function HeartbeatTimeline(props: {
             <span
               key={`empty-${index}`}
               aria-hidden='true'
-              className='bg-success/25 block h-7 min-w-0 rounded-sm'
+              className='bg-success/25 block h-6 min-w-0 rounded-xs'
             />
           ))}
           {heartbeats.map((heartbeat, index) => {
@@ -340,19 +343,18 @@ const HeartbeatTimeline = memo(function HeartbeatTimeline(props: {
 function MetricItem(props: {
   label: string
   value: string
-  primary?: boolean
+  valueClassName?: string
 }) {
   return (
-    <div className='min-w-0 py-1'>
-      <div className='text-muted-foreground text-xs leading-5 [overflow-wrap:anywhere]'>
+    <div className='flex min-w-0 flex-col justify-end gap-1'>
+      <div className='text-muted-foreground text-xs leading-4 text-balance [overflow-wrap:anywhere]'>
         {props.label}
       </div>
       <div
         className={cn(
-          'mt-1 truncate font-semibold tabular-nums',
-          props.primary
-            ? 'text-base tracking-tight @min-[23rem]:text-xl'
-            : 'text-sm'
+          'font-semibold tabular-nums [overflow-wrap:anywhere]',
+          props.valueClassName,
+          props.value === '--' && 'text-muted-foreground'
         )}
       >
         {props.value}
@@ -363,20 +365,48 @@ function MetricItem(props: {
 
 const MonitorRow = memo(function MonitorRow(props: {
   monitor: UptimeMonitor
+  requestStats: RecentRequestStats | null
   monitorKey: string
   onSelect: (key: string) => void
 }) {
   const { t } = useTranslation()
   const meta = getStatusMeta(props.monitor.status)
+  const hour = props.requestStats?.['1h']
+  const metrics = [
+    {
+      averageLabel: t('5-minute average TTFT'),
+      average: props.requestStats?.['5m']?.avg_ttft_ms,
+      percentileLabel: t('User TTFT P50'),
+      percentile: hour?.ttft_p50_ms,
+      successLabel: t('5-minute success rate'),
+      success: props.monitor.uptime5m,
+    },
+    {
+      averageLabel: t('30-minute average TTFT'),
+      average: props.requestStats?.['30m']?.avg_ttft_ms,
+      percentileLabel: t('User TTFT P90'),
+      percentile: hour?.ttft_p90_ms,
+      successLabel: t('30-minute success rate'),
+      success: props.monitor.uptime30m,
+    },
+    {
+      averageLabel: t('1-hour average TTFT'),
+      average: hour?.avg_ttft_ms,
+      percentileLabel: t('User TTFT P95'),
+      percentile: hour?.ttft_p95_ms,
+      successLabel: t('1-hour success rate'),
+      success: props.monitor.uptime1h,
+    },
+  ]
 
   return (
-    <article className='bg-card hover:border-foreground/20 @container min-w-0 overflow-hidden rounded-xl border shadow-xs transition-colors duration-200'>
+    <article className='bg-card hover:border-primary/40 @container min-w-0 overflow-hidden rounded-xl border shadow-xs transition-colors duration-200'>
       <Button
         variant='ghost'
         type='button'
         data-press-animation='none'
         onClick={() => props.onSelect(props.monitorKey)}
-        className='block h-auto w-full min-w-0 rounded-none p-4 text-left whitespace-normal focus-visible:ring-inset sm:p-5'
+        className='block h-auto w-full min-w-0 rounded-none px-4 py-4 text-left whitespace-normal focus-visible:ring-inset sm:px-5'
       >
         <div className='flex min-w-0 items-start justify-between gap-3'>
           <div className='flex min-w-0 flex-1 items-center gap-3'>
@@ -388,7 +418,7 @@ const MonitorRow = memo(function MonitorRow(props: {
               aria-hidden='true'
             />
             <div className='min-w-0'>
-              <h2 className='text-sm leading-5 font-semibold [overflow-wrap:anywhere]'>
+              <h2 className='text-base leading-5 font-semibold [overflow-wrap:anywhere]'>
                 {props.monitor.name || t('Unnamed monitor')}
               </h2>
               {props.monitor.group &&
@@ -410,22 +440,34 @@ const MonitorRow = memo(function MonitorRow(props: {
           </div>
         </div>
 
-        <div className='mt-4 grid min-w-0 grid-cols-3 items-end gap-3 border-t pt-3'>
-          <MetricItem
-            primary
-            label={t('5-minute success rate')}
-            value={formatOptionalUptime(props.monitor.uptime5m)}
-          />
-          <MetricItem
-            label={t('30-minute success rate')}
-            value={formatOptionalUptime(props.monitor.uptime30m)}
-          />
-          <MetricItem
-            label={t('1-hour success rate')}
-            value={formatOptionalUptime(props.monitor.uptime1h)}
-          />
+        <div className='border-border/70 mt-3 grid min-w-0 gap-3 border-y py-3 text-center text-sm @min-[20rem]:text-base @min-[24rem]:text-lg'>
+          {metrics.map((row) => (
+            <div key={row.percentileLabel} className='grid grid-cols-3 gap-1'>
+              <MetricItem
+                label={row.averageLabel}
+                value={formatMonitorLatency(row.average, 3)}
+                valueClassName='text-primary'
+              />
+              <MetricItem
+                label={row.percentileLabel}
+                value={formatMonitorLatency(row.percentile, 3)}
+                valueClassName='text-foreground'
+              />
+              <MetricItem
+                label={row.successLabel}
+                value={formatOptionalUptime(row.success)}
+                valueClassName={
+                  row.success === 0
+                    ? 'text-destructive'
+                    : row.success === 1
+                      ? 'text-success'
+                      : 'text-foreground'
+                }
+              />
+            </div>
+          ))}
         </div>
-        <div className='bg-muted/40 mt-3 grid min-w-0 grid-cols-2 gap-3 rounded-lg px-3 py-2'>
+        <div className='mt-3 grid min-w-0 grid-cols-2 gap-3 text-sm [&>div:last-child]:text-right'>
           <MetricItem
             label={t('5-minute average latency')}
             value={formatPing(props.monitor.ping)}
@@ -437,7 +479,7 @@ const MonitorRow = memo(function MonitorRow(props: {
         </div>
       </Button>
 
-      <div className='px-4 pb-4 sm:px-5 sm:pb-5'>
+      <div className='border-border/60 bg-muted/25 border-t p-4 sm:px-5'>
         <HeartbeatTimeline heartbeats={props.monitor.heartbeats} />
       </div>
     </article>
@@ -640,7 +682,14 @@ export function SiteStatus() {
       />
     )
   } else if (!groups.length || monitors.length === 0) {
-    content = <EmptyState title={t('No requests recorded in the past hour.')} />
+    content = (
+      <EmptyState
+        bordered
+        icon={Activity}
+        className='bg-card [&_[data-slot=empty-icon]]:bg-primary/10 [&_[data-slot=empty-icon]]:text-primary'
+        title={t('No requests recorded in the past hour.')}
+      />
+    )
   } else {
     content = (
       <Tabs
@@ -650,8 +699,22 @@ export function SiteStatus() {
           setActiveGroupKey(value || ALL_GROUP_KEY)
         }}
       >
-        <div className='bg-card flex min-w-0 shrink-0 flex-col gap-3 rounded-xl border p-3'>
-          <InputGroup className='w-full shrink-0 sm:max-w-72'>
+        <div className='flex min-w-0 shrink-0 flex-col gap-2 md:flex-row md:items-center'>
+          <TabsList className={monitorGroupListClass}>
+            {[
+              { key: ALL_GROUP_KEY, label: t('All'), monitorItems },
+              ...groupOptions,
+            ].map((group) => (
+              <MonitorGroupTab
+                key={group.key}
+                value={group.key}
+                label={group.label}
+                count={String(group.monitorItems.length)}
+                accessibleLabel={`${group.label} ${group.monitorItems.length}`}
+              />
+            ))}
+          </TabsList>
+          <InputGroup className='bg-card h-9 w-full shrink-0 md:max-w-64'>
             <InputGroupAddon>
               <Search aria-hidden='true' />
             </InputGroupAddon>
@@ -663,32 +726,6 @@ export function SiteStatus() {
               onChange={(event) => setSearch(event.target.value)}
             />
           </InputGroup>
-          <TabsList className='w-full max-w-full min-w-0 shrink-0 [scrollbar-width:none] flex-nowrap justify-start gap-1.5 overflow-x-auto rounded-none bg-transparent p-0 group-data-horizontal/tabs:h-auto [&::-webkit-scrollbar]:hidden'>
-            {[
-              { key: ALL_GROUP_KEY, label: t('All'), monitorItems },
-              ...groupOptions,
-            ].map((group) => (
-              <TabsTrigger
-                key={group.key}
-                value={group.key}
-                aria-label={`${group.label} ${group.monitorItems.length}`}
-                className='group/group-tab hover:bg-muted/60 data-active:border-primary/20 data-active:bg-primary/10 data-active:text-primary dark:data-active:border-primary/25 dark:data-active:bg-primary/15 dark:data-active:text-primary h-9 flex-none gap-2 rounded-lg px-3 py-1.5 group-data-[variant=default]/tabs-list:data-active:shadow-none'
-              >
-                <span
-                  className='max-w-32 truncate sm:max-w-48'
-                  title={group.label}
-                >
-                  {group.label}
-                </span>
-                <Badge
-                  variant='secondary'
-                  className='bg-muted text-muted-foreground group-data-active/group-tab:bg-primary/15 group-data-active/group-tab:text-primary h-5 min-w-5 rounded-md px-1.5 text-[11px] tabular-nums'
-                >
-                  {group.monitorItems.length}
-                </Badge>
-              </TabsTrigger>
-            ))}
-          </TabsList>
         </div>
         <TabsContent
           key={selectedGroupKey}
@@ -701,6 +738,11 @@ export function SiteStatus() {
                 <MonitorRow
                   key={item.key}
                   monitor={item.monitor}
+                  requestStats={getMonitorRequestStats(
+                    requestStats,
+                    item.monitor.name,
+                    item.monitor.group
+                  )}
                   monitorKey={item.key}
                   onSelect={handleMonitorSelect}
                 />
@@ -749,22 +791,22 @@ export function SiteStatus() {
           <main
             aria-label={t('Site status')}
             aria-busy={activeTab !== 'intelligence' && refreshLoading}
-            className='bg-muted/20 h-full min-h-0 overflow-hidden'
+            className='bg-muted/25 h-full min-h-0 overflow-hidden'
           >
             <Tabs
               value={activeTab}
               onValueChange={(value) => {
                 if (value) setActiveTab(value)
               }}
-              className='mx-auto flex h-full min-h-0 w-full max-w-[1600px] flex-col gap-5 px-4 py-5 sm:px-6 lg:px-8'
+              className='mx-auto flex h-full min-h-0 w-full max-w-[1504px] flex-col gap-3 px-4 py-4 sm:px-6 sm:py-5 lg:px-8'
             >
-              <div className='flex shrink-0 flex-col justify-between gap-3 border-b pb-4 sm:flex-row sm:items-center'>
-                <TabsList className='max-w-full shrink-0 gap-1 overflow-x-auto p-1 group-data-horizontal/tabs:h-auto'>
+              <div className='flex shrink-0 flex-col justify-between gap-2 border-b pb-4 sm:flex-row sm:items-center'>
+                <TabsList className='bg-muted/80 w-full min-w-0 justify-start gap-1 overflow-x-auto p-1 group-data-horizontal/tabs:h-auto sm:w-fit'>
                   {visibleTabs.map((tab) => (
                     <TabsTrigger
                       key={tab.value}
                       value={tab.value}
-                      className='h-9 gap-2 px-3'
+                      className='data-active:bg-primary data-active:text-primary-foreground dark:data-active:bg-primary dark:data-active:text-primary-foreground h-9 shrink-0 gap-1 px-2 text-xs sm:gap-2 sm:px-4 sm:text-sm'
                     >
                       <tab.icon className='size-4' />
                       {tab.label}
@@ -792,10 +834,19 @@ export function SiteStatus() {
                   value='site-status'
                   className='flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden'
                 >
-                  <p className='text-muted-foreground shrink-0 text-xs leading-5'>
-                    {t(
-                      'Based on up to 5,000 recent request logs from the past hour. Model tests are excluded. Status uses the last 5 minutes; no recent requests means unknown.'
-                    )}
+                  <p className='text-muted-foreground flex shrink-0 items-start gap-2 text-xs leading-5'>
+                    <Info
+                      aria-hidden
+                      className='text-primary mt-0.5 size-4 shrink-0'
+                    />
+                    <span>
+                      {t(
+                        'Based on up to 5,000 recent request logs from the past hour. Model tests are excluded. Status uses the last 5 minutes; no recent requests means unknown.'
+                      )}{' '}
+                      {t(
+                        'TTFT percentiles use successful streaming requests from the past hour.'
+                      )}
+                    </span>
                   </p>
                   {!loading && monitors.length > 0 && (failed || degraded) ? (
                     <Alert className='shrink-0' variant='destructive'>

@@ -16,12 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Plus } from 'lucide-react'
+import { Files, ListChecks, Plus, ReceiptText } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -44,7 +45,14 @@ export function InvoicesPage(props: { admin?: boolean }) {
   return (
     <SectionPageLayout fixedContent>
       <SectionPageLayout.Title>
-        {props.admin ? t('Invoice management') : t('Invoice applications')}
+        <span className='flex items-center gap-2.5'>
+          <IconBadge tone='primary' size='title' className='max-sm:hidden'>
+            <ReceiptText />
+          </IconBadge>
+          <span className='truncate'>
+            {props.admin ? t('Invoice management') : t('Invoice applications')}
+          </span>
+        </span>
       </SectionPageLayout.Title>
       <SectionPageLayout.Actions>
         {props.admin && (
@@ -80,13 +88,20 @@ export function InvoicesPage(props: { admin?: boolean }) {
             onValueChange={(value) => {
               if (value) setAdminView(value)
             }}
-            className='flex h-full min-h-0 flex-col'
+            className='flex h-full min-h-0 flex-col gap-3'
           >
-            <TabsList aria-label={t('Invoice management')}>
+            <TabsList
+              className='max-sm:w-full'
+              aria-label={t('Invoice management')}
+            >
               <TabsTrigger value='applications'>
+                <Files aria-hidden='true' />
                 {t('Invoice applications')}
               </TabsTrigger>
-              <TabsTrigger value='orders'>{t('Invoice status')}</TabsTrigger>
+              <TabsTrigger value='orders'>
+                <ListChecks aria-hidden='true' />
+                {t('Invoice status')}
+              </TabsTrigger>
             </TabsList>
             <TabsContent value='applications' className='min-h-0 flex-1'>
               {adminView === 'applications' && (

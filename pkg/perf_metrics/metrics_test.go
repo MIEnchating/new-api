@@ -428,6 +428,38 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				assert.Empty(t, history.RecentSuccessSeries["history-hot-expired"])
 			})
 
+			t.Run("cache window combines historical fine buckets and live samples at the hour boundary", func(t *testing.T) {
+				const group = "mixed-intervals"
+				boundary := hour + 3600
+				start := boundary - 23*3600
+				previous := now
+				t.Cleanup(func() { now = previous })
+				for _, ts := range []int64{start - 3600, start - 300, start, start + 300} {
+					require.NoError(t, model.UpsertPerfMetric(&model.PerfMetric{
+						ModelName: "mixed", Group: group, BucketTs: ts, RequestCount: 1, SuccessCount: 1,
+						CacheRequests: 1, CacheTokenReadTokens: 10, CacheTokenDenominator: 10,
+					}))
+				}
+				live := &atomicBucket{}
+				live.add(Sample{CacheEligible: true, CacheTotalInputTokens: 80})
+				hotBuckets.Store(bucketKey{model: "mixed", group: group, bucketTs: start + 600}, live)
+				for _, offset := range []int64{0, 1, 3599} {
+					now = time.Unix(boundary+offset, 0)
+					result, err := QueryCache(24, []string{group}, false)
+					require.NoError(t, err)
+					assert.Equal(t, start, result.StartTs)
+					require.Len(t, result.Groups, 1)
+					require.Len(t, result.Groups[0].Series, 1)
+					require.Len(t, result.Summary.Series, 1)
+					point := result.Summary.Series[0]
+					assert.Equal(t, start, point.Ts)
+					assert.Equal(t, 20.0, point.CacheHitRate)
+					require.NotNil(t, point.Health.ErrorRatePercent)
+					assert.InDelta(t, 100.0/3, *point.Health.ErrorRatePercent, 0.0001)
+					assert.Equal(t, point.Health, result.Summary.Health)
+				}
+			})
+
 			t.Run("cache health counts only requests with token measurements", func(t *testing.T) {
 				for _, row := range []model.PerfMetric{
 					{ModelName: "cache-legacy", Group: "cache-samples", BucketTs: hour, RequestCount: 99, SuccessCount: 99, CacheRequests: 99, CacheHits: 90, CachedTokens: 9000},

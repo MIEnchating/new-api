@@ -68,25 +68,36 @@ export const intelligenceConfigSchema = z
           })
           .refine(
             (value) => (value.models?.length ?? 0) > 0 || Boolean(value.model),
-            { path: ['models'] }
-          )
-          .refine(
-            (value) =>
-              new Set(value.models).size === (value.models?.length ?? 0),
-            { path: ['models'] }
+            {
+              path: ['models'],
+              message:
+                'Select between 1 and 50 models for intelligence testing',
+            }
           )
           .refine((value) => !value.enabled || value.times.length > 0)
-          .refine((value) => new Set(value.times).size === value.times.length)
+          .refine((value) => new Set(value.times).size === value.times.length, {
+            path: ['times'],
+            message: 'Execution times must be unique and use HH:mm',
+          })
       )
       .min(1)
-      .max(50)
-      .refine(
-        (groups) =>
-          new Set(groups.map((group) => group.group)).size === groups.length
-      ),
+      .max(50),
   })
   .superRefine((config, ctx) => {
+    const groupsByName = new Map<string, number[]>()
     config.groups.forEach((group, index) => {
+      const groupIndexes = groupsByName.get(group.group) ?? []
+      groupIndexes.push(index)
+      groupsByName.set(group.group, groupIndexes)
+
+      if (new Set(group.models).size !== (group.models?.length ?? 0)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['groups', index, 'models'],
+          message:
+            'Each intelligence test model must be unique within its group',
+        })
+      }
       const selected = group.question_indexes
       if (
         selected &&
@@ -102,6 +113,17 @@ export const intelligenceConfigSchema = z
         })
       }
     })
+    for (const [group, indexes] of groupsByName) {
+      if (group.trim() && indexes.length > 1) {
+        for (const index of indexes) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['groups', index, 'group'],
+            message: 'Each intelligence test group must be unique',
+          })
+        }
+      }
+    }
   })
 export type IntelligenceConfig = z.infer<typeof intelligenceConfigSchema>
 export type IntelligenceAttempt = {
@@ -136,7 +158,13 @@ export type IntelligenceTask = {
   status: 'pending' | 'running' | 'succeeded' | 'failed'
   created_at: number
   updated_at: number
-  groups?: { group: string; model: string; endpoint: string }[]
+  groups?: {
+    group: string
+    model: string
+    endpoint: string
+    reasoning_effort?: string
+  }[]
+  reasoning_effort?: string
   group: string
   model: string
   endpoint: string

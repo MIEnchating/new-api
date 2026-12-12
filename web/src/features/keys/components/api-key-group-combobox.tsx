@@ -19,9 +19,16 @@ For commercial licensing, please contact support@quantumnous.com
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { CalendarClock, Check, Folder, Layers } from 'lucide-react'
-import { useMemo, useRef, useState, type ComponentProps } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { scrollSelectedOptionIntoView } from '@/components/model-group-selector/layout'
 import { Button } from '@/components/ui/button'
 import {
   Command,
@@ -99,9 +106,37 @@ export function ApiKeyGroupCombobox({
   const [searchValue, setSearchValue] = useState('')
   const [platform, setPlatform] = useState<number | 'other' | 'all'>('all')
   const searchInput = useRef<HTMLInputElement>(null)
+  const groupList = useRef<HTMLDivElement>(null)
+  const selectedGroupItem = useRef<HTMLDivElement>(null)
+  const pickedGroup = useRef<string | null>(null)
   const shouldReduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const selectedOption = options.find((option) => option.value === value)
+  const selectedOptionValue = selectedOption?.value
+  const [activeValue, setActiveValue] = useState(selectedOptionValue ?? '')
   const isAutoSelected = selectedOption?.value === 'auto'
+
+  useEffect(() => {
+    // A local selection is already in view. Only restore externally loaded values.
+    if (inline && pickedGroup.current === selectedOptionValue) return
+    pickedGroup.current = null
+    if ((!inline && !open) || selectedOptionValue === undefined) return
+
+    let secondFrame = 0
+    const firstFrame = window.requestAnimationFrame(() => {
+      // Restore the saved selection after cmdk registers asynchronously loaded items.
+      setActiveValue(selectedOptionValue)
+      secondFrame = window.requestAnimationFrame(() => {
+        scrollSelectedOptionIntoView(
+          selectedGroupItem.current,
+          groupList.current
+        )
+      })
+    })
+    return () => {
+      window.cancelAnimationFrame(firstFrame)
+      window.cancelAnimationFrame(secondFrame)
+    }
+  }, [inline, open, selectedOptionValue])
 
   const { sections, hasVendors } = useMemo(() => {
     const sections = new Map<
@@ -159,6 +194,7 @@ export function ApiKeyGroupCombobox({
   })
 
   const handleSelect = (selectedValue: string) => {
+    if (inline) pickedGroup.current = selectedValue
     onValueChange(selectedValue)
     setOpen(false)
   }
@@ -166,10 +202,12 @@ export function ApiKeyGroupCombobox({
   const groupPicker = (
     <Command
       shouldFilter={false}
+      value={activeValue}
+      onValueChange={setActiveValue}
       label={inline ? t('Search groups') : t('Select a group')}
       className={cn(
         inline &&
-          'h-auto rounded-xl border border-border/70 bg-background p-0 lg:min-h-0 lg:flex-1 [&_[data-slot=command-input-wrapper]]:p-2'
+          'h-auto rounded-b-none! bg-transparent p-0 lg:min-h-0 lg:flex-1 [&_[data-slot=command-input-wrapper]]:shrink-0 [&_[data-slot=command-input-wrapper]]:p-2.5'
       )}
     >
       <CommandInput
@@ -183,7 +221,7 @@ export function ApiKeyGroupCombobox({
       <div
         className={cn(
           'mt-2 flex min-h-0 flex-col border-t sm:flex-row',
-          inline && 'mt-0 lg:flex-1'
+          inline && 'border-border/70 mt-0 lg:flex-1'
         )}
       >
         {hasVendors && (
@@ -192,7 +230,7 @@ export function ApiKeyGroupCombobox({
             className={cn(
               'flex shrink-0 gap-1 overflow-x-auto border-b p-1.5 sm:w-36 sm:flex-col sm:overflow-x-hidden sm:overflow-y-auto sm:border-e sm:border-b-0',
               inline
-                ? 'bg-muted/20 sm:max-h-[min(440px,55dvh)] sm:w-40 lg:max-h-none'
+                ? 'border-border/70 bg-muted/25 gap-1 p-1.5 sm:max-h-[min(22rem,45dvh)] sm:w-36 lg:max-h-none xl:w-40'
                 : 'sm:max-h-[min(360px,50dvh)]'
             )}
             onKeyDown={(event) => {
@@ -229,7 +267,10 @@ export function ApiKeyGroupCombobox({
                 title={label}
                 className={cn(
                   'justify-start gap-2 sm:w-full',
-                  inline && 'h-9 shrink-0 rounded-lg'
+                  inline && 'h-8 shrink-0 rounded-lg px-2 sm:h-9',
+                  inline &&
+                    platform === id &&
+                    'bg-primary/10 text-primary hover:bg-primary/15'
                 )}
                 onClick={() => {
                   setPlatform(id)
@@ -240,7 +281,13 @@ export function ApiKeyGroupCombobox({
                   {icon}
                 </span>
                 <span className='truncate'>{label}</span>
-                <span className='bg-muted text-muted-foreground ms-auto rounded-full px-1.5 text-xs tabular-nums'>
+                <span
+                  className={cn(
+                    'bg-muted text-muted-foreground ms-auto rounded-full px-1.5 text-xs tabular-nums',
+                    inline && 'bg-transparent px-0.5',
+                    inline && platform === id && 'text-primary'
+                  )}
+                >
                   {formatNumber(count, locale)}
                 </span>
               </Button>
@@ -248,10 +295,11 @@ export function ApiKeyGroupCombobox({
           </nav>
         )}
         <CommandList
+          ref={groupList}
           className={cn(
-            'min-w-0 flex-1',
+            'relative min-w-0 flex-1',
             inline
-              ? 'h-80 max-h-[min(440px,55dvh)] p-1 lg:h-auto lg:max-h-none'
+              ? '@container h-72 max-h-[min(18rem,34dvh)] flex-none p-1 sm:h-auto sm:max-h-[min(22rem,45dvh)] sm:flex-1 lg:max-h-none'
               : 'max-h-[min(360px,50dvh)]'
           )}
         >
@@ -261,7 +309,10 @@ export function ApiKeyGroupCombobox({
               key={vendor?.id ?? 'other'}
               value={vendor ? String(vendor.id) : 'other'}
               heading={vendor?.name ?? (hasVendors && t('Other groups'))}
-              className={cn(inline && '**:[[cmdk-group-heading]]:py-2')}
+              className={cn(
+                inline &&
+                  '[&_[cmdk-group-heading]]:flex [&_[cmdk-group-heading]]:items-center [&_[cmdk-group-heading]]:gap-2 [&_[cmdk-group-heading]]:py-2 [&_[cmdk-group-heading]]:font-semibold [&_[cmdk-group-heading]]:after:h-px [&_[cmdk-group-heading]]:after:flex-1 [&_[cmdk-group-heading]]:after:bg-border/60'
+              )}
             >
               {groupOptions.map((option) => {
                 const isAutoOption = option.value === 'auto'
@@ -269,6 +320,7 @@ export function ApiKeyGroupCombobox({
                 return (
                   <CommandItem
                     key={option.value}
+                    ref={value === option.value ? selectedGroupItem : undefined}
                     value={option.value}
                     data-auto-group-effect={isAutoOption ? 'option' : undefined}
                     disabled={disabled}
@@ -276,7 +328,7 @@ export function ApiKeyGroupCombobox({
                     className={cn(
                       'data-[selected=true]:bg-muted items-start gap-3 rounded-lg px-3 py-3 transition-colors',
                       inline &&
-                        'cursor-pointer gap-2.5 rounded-lg border border-transparent px-2.5 py-2.5 [&>svg:last-child]:hidden',
+                        'mb-1 cursor-pointer items-center gap-2 rounded-lg border border-transparent px-2 py-2 last:mb-0 [&>svg:last-child]:hidden',
                       inline &&
                         value === option.value &&
                         'border-primary/30 bg-primary/8 data-[selected=true]:bg-primary/10',
@@ -296,17 +348,31 @@ export function ApiKeyGroupCombobox({
                       aria-hidden='true'
                       className={cn(
                         'mt-0.5 size-4',
+                        inline &&
+                          'bg-primary mt-0 shrink-0 rounded-full stroke-white p-0.5',
                         value === option.value ? 'opacity-100' : 'opacity-0'
                       )}
                     />
-                    <div className='grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1'>
+                    <div
+                      className={cn(
+                        'grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1',
+                        inline &&
+                          'gap-y-0.5 @md:grid-cols-[minmax(0,1fr)_10rem_minmax(3.5rem,auto)]'
+                      )}
+                    >
                       <span
                         className='block truncate font-medium'
                         title={option.label}
                       >
                         {option.label}
                       </span>
-                      <span className='flex shrink-0 items-center justify-end gap-1.5'>
+                      <span
+                        className={cn(
+                          'flex shrink-0 items-center justify-end gap-1.5',
+                          inline &&
+                            '@md:col-start-3 @md:row-span-2 @md:row-start-1'
+                        )}
+                      >
                         {option.scheduleEnabled && (
                           <ScheduleIndicator active={option.scheduleActive} />
                         )}
@@ -320,7 +386,8 @@ export function ApiKeyGroupCombobox({
                         <span
                           className={cn(
                             'text-muted-foreground col-span-2 block truncate text-xs leading-5',
-                            inline && 'lg:col-span-1'
+                            inline &&
+                              '@sm:col-span-1 @md:col-start-1 @md:row-start-2'
                           )}
                           title={option.desc}
                         >
@@ -333,7 +400,7 @@ export function ApiKeyGroupCombobox({
                           statusLayout={inline ? 'inline' : 'stacked'}
                           className={cn(
                             inline
-                              ? 'col-span-2 lg:col-span-1 lg:justify-end'
+                              ? 'col-span-2 @sm:col-span-1 @sm:col-start-2 @sm:justify-end @md:row-span-2 @md:row-start-1'
                               : 'col-span-2 mt-2'
                           )}
                           perf={
@@ -364,21 +431,34 @@ export function ApiKeyGroupCombobox({
         {...controlProps}
         role='group'
         aria-label={t('Group')}
-        className='flex min-h-0 min-w-0 flex-col lg:flex-1'
+        className='border-border/80 bg-background flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border lg:flex-1'
       >
         {groupPicker}
         <div
-          className='text-muted-foreground mt-2 flex min-w-0 shrink-0 items-center gap-2 text-xs'
+          className='border-border/70 bg-muted/25 text-muted-foreground flex min-h-10 min-w-0 shrink-0 items-center gap-2 border-t px-3 py-2 text-xs'
           role='status'
           aria-label={t('Selected group')}
         >
           {selectedOption && (
-            <Check aria-hidden='true' className='size-3.5 shrink-0' />
+            <Check
+              aria-hidden='true'
+              className='text-primary size-4 shrink-0'
+            />
           )}
-          <span className='shrink-0'>{t('Selected group')}</span>
-          <span className='text-foreground truncate font-medium'>
+          <span className={cn('shrink-0', !selectedOption && 'sr-only')}>
+            {t('Selected group')}
+          </span>
+          <span
+            className='text-foreground min-w-0 flex-1 truncate font-medium'
+            title={selectedOption?.label}
+          >
             {selectedOption?.label || t('Select a group')}
           </span>
+          <GroupRatioBadge
+            ratio={selectedOption?.ratio}
+            isAuto={isAutoSelected}
+            shouldReduceMotion={shouldReduceMotion}
+          />
         </div>
       </div>
     )

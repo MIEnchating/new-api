@@ -54,7 +54,7 @@ export function useTopUpStatsColumns({
           return (
             <div className='flex min-w-0 items-center gap-1.5'>
               <code
-                className='bg-muted/60 max-w-72 min-w-0 truncate rounded px-1.5 py-1 font-mono text-xs'
+                className='bg-muted/60 max-w-52 min-w-0 truncate rounded px-1.5 py-1 font-mono text-xs'
                 title={reference}
               >
                 {reference || '-'}
@@ -70,7 +70,7 @@ export function useTopUpStatsColumns({
             </div>
           )
         },
-        size: 280,
+        size: 228,
         meta: { mobileTitle: true },
       },
       {
@@ -94,15 +94,15 @@ export function useTopUpStatsColumns({
             </div>
           )
         },
-        size: 160,
+        size: 122,
         meta: { mobileOrder: 5 },
       },
       {
         accessorKey: 'username',
         header: t('User'),
         cell: ({ row }) => (
-          <div className='flex min-w-36 flex-col gap-0.5'>
-            <LongText className='max-w-48 font-medium'>
+          <div className='flex min-w-24 flex-col gap-0.5'>
+            <LongText className='max-w-36 font-medium'>
               {row.original.username ||
                 row.original.display_name ||
                 `#${row.original.user_id}`}
@@ -123,7 +123,7 @@ export function useTopUpStatsColumns({
             </div>
           </div>
         ),
-        size: 210,
+        size: 144,
         meta: { mobileOrder: 10 },
       },
       {
@@ -178,7 +178,7 @@ export function useTopUpStatsColumns({
             </span>
           )
         },
-        size: 170,
+        size: 140,
         meta: { mobileOrder: 25 },
       },
       {
@@ -213,18 +213,18 @@ export function useTopUpStatsColumns({
             />
           )
         },
-        size: 130,
+        size: 110,
         meta: { mobileOrder: 30 },
       },
       {
         accessorKey: 'created_at',
         header: t('Transaction time'),
         cell: ({ row }) => (
-          <span className='text-muted-foreground whitespace-nowrap tabular-nums'>
+          <span className='text-muted-foreground block max-w-36 text-xs leading-5 whitespace-normal tabular-nums'>
             {formatTimestamp(row.original.created_at)}
           </span>
         ),
-        size: 190,
+        size: 142,
         meta: { mobileOrder: 35 },
       },
       {
@@ -233,7 +233,7 @@ export function useTopUpStatsColumns({
         cell: ({ row }) => {
           const item = row.original
           return (
-            <div className='flex items-center justify-center gap-1.5'>
+            <div className='flex items-center justify-end gap-1.5'>
               <Button
                 type='button'
                 variant='outline'
@@ -260,7 +260,6 @@ export function useTopUpStatsColumns({
         },
         size: 150,
         enableHiding: false,
-        meta: { pinned: 'right' as const },
       },
     ],
     [onRefund, onViewDetails, t, updatingKey]

@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"maps"
 	"slices"
@@ -114,6 +115,7 @@ type RelayRequestSample struct {
 	RequestId string
 	UseTime   int
 	Group     string
+	TTFTMs    int64
 }
 
 func GetRecentRelayRequestSamples(now int64) ([]RelayRequestSample, error) {
@@ -122,13 +124,40 @@ func GetRecentRelayRequestSamples(now int64) ([]RelayRequestSample, error) {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
 	}
-	err := applyUserVisibleLogFilter(LOG_DB.Model(&Log{}), "other").
-		Select("created_at", "type", "request_id", "use_time", "group").
+	rows, err := applyUserVisibleLogFilter(LOG_DB.Model(&Log{}), "other").
+		Select("created_at", "type", "request_id", "use_time", "group", "is_stream", "other").
 		Where("created_at >= ? AND created_at <= ? AND type IN ? AND request_id <> ''", now-3600, now, []int{LogTypeConsume, LogTypeError}).
 		Where("token_id > 0 OR token_name IS NULL OR token_name <> ?", "Model test").
 		Order(order).Limit(recentRelayRequestSampleLimit).
-		Find(&samples).Error
-	return samples, err
+		Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	// Read log metadata one row at a time and retain only the first-token timing.
+	for rows.Next() {
+		var sample RelayRequestSample
+		var group sql.NullString
+		var stream sql.NullBool
+		var useTime sql.NullInt64
+		var other sql.RawBytes
+		if err := rows.Scan(&sample.CreatedAt, &sample.Type, &sample.RequestId, &useTime, &group, &stream, &other); err != nil {
+			return nil, err
+		}
+		sample.Group = group.String
+		sample.UseTime = int(useTime.Int64)
+		if sample.Type == LogTypeConsume && stream.Bool && len(other) > 0 {
+			var timing struct {
+				FirstResponseMs int64 `json:"frt"`
+			}
+			if common.Unmarshal(other, &timing) == nil && timing.FirstResponseMs > 0 {
+				sample.TTFTMs = timing.FirstResponseMs
+			}
+		}
+		samples = append(samples, sample)
+	}
+	return samples, rows.Err()
 }
 
 func GetRecentRelayRequestCounts(now int64) (RecentRelayRequestCounts, error) {

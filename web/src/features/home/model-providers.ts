@@ -16,18 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import Claude from '@lobehub/icons/es/Claude/components/Mono.js'
-import DeepSeek from '@lobehub/icons/es/DeepSeek/components/Mono.js'
-import Gemini from '@lobehub/icons/es/Gemini/components/Mono.js'
-import Meta from '@lobehub/icons/es/Meta/components/Mono.js'
+import Claude from '@lobehub/icons/es/Claude/components/Color.js'
+import DeepSeek from '@lobehub/icons/es/DeepSeek/components/Color.js'
+import Gemini from '@lobehub/icons/es/Gemini/components/Color.js'
+import Meta from '@lobehub/icons/es/Meta/components/Color.js'
 import OpenAI from '@lobehub/icons/es/OpenAI/components/Mono.js'
-import Qwen from '@lobehub/icons/es/Qwen/components/Mono.js'
+import Qwen from '@lobehub/icons/es/Qwen/components/Color.js'
 
 export const modelProviders = [
-  { name: 'OpenAI', Icon: OpenAI },
-  { name: 'Claude', Icon: Claude },
-  { name: 'Gemini', Icon: Gemini },
-  { name: 'DeepSeek', Icon: DeepSeek },
-  { name: 'Qwen', Icon: Qwen },
-  { name: 'Llama', Icon: Meta },
-]
+  { name: 'OpenAI', Icon: OpenAI, protocol: 'openai' },
+  { name: 'Claude', Icon: Claude, protocol: 'claude' },
+  { name: 'Gemini', Icon: Gemini, protocol: 'gemini' },
+  { name: 'DeepSeek', Icon: DeepSeek, protocol: 'openai' },
+  { name: 'Qwen', Icon: Qwen, protocol: 'openai' },
+  { name: 'Llama', Icon: Meta, protocol: 'openai' },
+] as const

@@ -18,6 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { IntelligenceTask } from './intelligence-api'
 
+const modelNameCollator = new Intl.Collator('en', {
+  numeric: true,
+  sensitivity: 'base',
+})
+
 export type IntelligenceCardData = {
   id: string
   task: IntelligenceTask
@@ -29,6 +34,16 @@ export type IntelligenceCardData = {
     channel: NonNullable<IntelligenceCardData['channel']>
   }
   counts?: Pick<NonNullable<IntelligenceTask['state']>, 'processed' | 'total'>
+}
+
+export function compareIntelligenceModels(
+  a: IntelligenceCardData,
+  b: IntelligenceCardData
+) {
+  return (
+    modelNameCollator.compare(a.model, b.model) ||
+    a.model.localeCompare(b.model)
+  )
 }
 
 export function buildIntelligenceCards(
@@ -105,12 +120,6 @@ export function buildIntelligenceCards(
         counts: progress ?? (groups.length === 1 ? task.state : undefined),
       })
     }
-    const modelRanks = new Map(
-      groups.map((group, index) => [
-        JSON.stringify([group.group, group.model]),
-        index,
-      ])
-    )
     taskCards.sort((a, b) => {
       if (a.group !== b.group) {
         const rank =
@@ -118,12 +127,8 @@ export function buildIntelligenceCards(
           (groupRanks.get(b.group) ?? groupOrder.length)
         return rank || a.group.localeCompare(b.group)
       }
-      const rank =
-        (modelRanks.get(JSON.stringify([a.group, a.model])) ?? groups.length) -
-        (modelRanks.get(JSON.stringify([b.group, b.model])) ?? groups.length)
       return (
-        rank ||
-        a.model.localeCompare(b.model) ||
+        compareIntelligenceModels(a, b) ||
         (a.channel?.channel_id ?? Number.MAX_SAFE_INTEGER) -
           (b.channel?.channel_id ?? Number.MAX_SAFE_INTEGER) ||
         (a.channel?.question_index ?? 0) - (b.channel?.question_index ?? 0)

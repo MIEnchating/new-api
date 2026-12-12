@@ -33,6 +33,7 @@ import {
   ComboboxEmpty,
   ComboboxItem,
   ComboboxList,
+  ComboboxTrigger,
   ComboboxValue,
   useComboboxAnchor,
 } from '@/components/ui/combobox'
@@ -58,8 +59,12 @@ interface MultiSelectProps {
   options: Option[]
   selected: string[]
   onChange: (values: string[]) => void
+  'aria-label'?: string
+  showTrigger?: boolean
   placeholder?: string
   className?: string
+  /** Optional search across display names and other application metadata. */
+  filter?: (value: string, query: string) => boolean
   allowCreate?: boolean
   /**
    * Label shown for the "create" item in the dropdown.
@@ -295,6 +300,7 @@ export function MultiSelect(props: MultiSelectProps) {
     <Combobox
       multiple
       items={items}
+      filter={props.filter}
       value={props.selected}
       onValueChange={handleValueChange}
       inputValue={inputValue}
@@ -412,8 +418,15 @@ export function MultiSelect(props: MultiSelectProps) {
           }
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          aria-label={placeholder}
+          aria-label={props['aria-label'] ?? placeholder}
         />
+        {props.showTrigger && (
+          <ComboboxTrigger
+            aria-label={t('Open')}
+            disabled={props.disabled}
+            className='ml-auto flex shrink-0 items-center justify-center px-1 disabled:opacity-50'
+          />
+        )}
       </ComboboxChips>
 
       <ComboboxContent anchor={chipsAnchorRef}>

@@ -162,7 +162,11 @@ func TestSMTPAndLegacyConfigurationNeverUseResend(t *testing.T) {
 }
 
 func TestEmailOptionsNeverReturnResendCredentials(t *testing.T) {
+	t.Chdir(t.TempDir())
 	configureEmailDelivery(t, map[string]string{"EmailProvider": "resend", "ResendApiKey": "private-email-credential", "ResendFrom": "sender@example.com"})
+	ciphertext, err := (common.AliyunCaptchaCredentials{ID: "ram-sensitive-id", Secret: "ram-sensitive-secret"}).Seal()
+	require.NoError(t, err)
+	common.OptionMap[common.AliyunCaptchaCredentialsOption] = ciphertext
 	response := httptest.NewRecorder()
 	context, _ := gin.CreateTestContext(response)
 	context.Request = httptest.NewRequest(http.MethodGet, "/api/option/", nil)
@@ -172,6 +176,10 @@ func TestEmailOptionsNeverReturnResendCredentials(t *testing.T) {
 	assert.NotContains(t, response.Body.String(), "ResendApiKey")
 	assert.Contains(t, response.Body.String(), "ResendFrom")
 	assert.Contains(t, response.Body.String(), `"key":"ResendKeyConfigured","value":"true"`)
+	assert.Contains(t, response.Body.String(), `"key":"AliyunCaptchaCredentialsConfigured","value":"true"`)
+	assert.NotContains(t, response.Body.String(), "ram-sensitive-id")
+	assert.NotContains(t, response.Body.String(), "ram-sensitive-secret")
+	assert.NotContains(t, response.Body.String(), common.AliyunCaptchaCredentialsOption)
 }
 
 func TestEmailProviderOptionRejectsInvalidValues(t *testing.T) {

@@ -115,7 +115,7 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 			streamResponse.Response != nil && info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted) {
 			sr.Done()
 		}
-	})
+	}, helper.WithFirstResponsePredicate(helper.HasResponsesOutput))
 	if filter != nil && len(filter.pending) > 0 && c.Request.Context().Err() == nil {
 		// A stream that ended before confirming the item must retain its frames.
 		if err := filter.flush(writeFrame); err != nil {

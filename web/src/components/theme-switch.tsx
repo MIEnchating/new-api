@@ -25,14 +25,22 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useThemeCustomization } from '@/context/theme-customization-provider'
 import { useTheme } from '@/context/theme-provider'
+import { THEME_PRESETS, type ThemePreset } from '@/lib/theme-customization'
 import { cn } from '@/lib/utils'
 
 export function ThemeSwitch() {
   const { t } = useTranslation()
   const { theme, setTheme } = useTheme()
+  const { customization, setPreset } = useThemeCustomization()
 
   /* Update theme-color meta tag
    * when theme is updated */
@@ -51,7 +59,7 @@ export function ThemeSwitch() {
         <Moon className='absolute size-[1.2rem] scale-0 rotate-90 transition-all dark:scale-100 dark:rotate-0' />
         <span className='sr-only'>{t('Toggle theme')}</span>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align='end'>
+      <DropdownMenuContent align='end' className='w-52'>
         <DropdownMenuItem onClick={() => setTheme('light')}>
           {t('Light')}{' '}
           <Check
@@ -73,6 +81,32 @@ export function ThemeSwitch() {
             className={cn('ms-auto', theme !== 'system' && 'hidden')}
           />
         </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>{t('Color preset')}</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={customization.preset}
+            onValueChange={(value) => setPreset(value as ThemePreset)}
+            aria-label={t('Select color preset')}
+          >
+            {THEME_PRESETS.map((preset) => (
+              <DropdownMenuRadioItem
+                closeOnClick
+                key={preset.value}
+                value={preset.value}
+              >
+                <span
+                  aria-hidden='true'
+                  className='size-3.5 shrink-0 rounded-full ring-1 ring-black/10'
+                  style={{
+                    background: `linear-gradient(135deg, ${preset.swatches.join(', ')})`,
+                  }}
+                />
+                {t(`preset.${preset.value}`)}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   )

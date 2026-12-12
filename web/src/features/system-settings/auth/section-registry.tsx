@@ -108,6 +108,14 @@ const AUTH_SECTIONS = [
     build: (settings: AuthSettings) => (
       <BotProtectionSection
         defaultValues={{
+          CaptchaProvider: settings.CaptchaProvider,
+          AliyunCaptchaRegion: settings.AliyunCaptchaRegion,
+          AliyunCaptchaPrefix: settings.AliyunCaptchaPrefix,
+          AliyunCaptchaSceneId: settings.AliyunCaptchaSceneId,
+          AliyunCaptchaCredentialsConfigured:
+            settings.AliyunCaptchaCredentialsConfigured,
+          AliyunCaptchaAccessKeyId: '',
+          AliyunCaptchaAccessKeySecret: '',
           TurnstileCheckEnabled: settings.TurnstileCheckEnabled,
           TurnstileSiteKey: settings.TurnstileSiteKey,
           TurnstileSecretKey: settings.TurnstileSecretKey,

@@ -362,7 +362,7 @@ func ClaudeStreamHandler(c *gin.Context, resp *http.Response, info *relaycommon.
 			return
 		}
 		started = true
-	})
+	}, helper.WithFirstResponsePredicate(helper.HasClaudeOutput))
 	info.StreamStatus.RequireTerminal()
 	if err != nil {
 		return HandleStartedStreamError(c, info, claudeInfo, started, err)

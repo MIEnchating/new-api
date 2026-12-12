@@ -62,6 +62,80 @@ function toolbarProps(): PricingToolbarProps {
 }
 
 describe('pricing controls', () => {
+  it('keeps the multiplier visible when a long group name is truncated', () => {
+    const group = 'long-provider-name-with-a-long-group-suffix'
+    render(
+      <PricingSidebar
+        {...toolbarProps()}
+        groups={[group]}
+        groupRatios={{ [group]: 0.25 }}
+      />
+    )
+    const row = screen.getByRole('button', { name: /long-provider/ })
+    expect(row).toHaveClass('w-full')
+    expect(within(row).getByText(group)).toHaveClass('truncate')
+    expect(within(row).getByText('x0.25')).toHaveClass('shrink-0', 'ml-auto')
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
+  })
+
+  it('shows all groups without collapse controls and highlights selections without a checkmark', async () => {
+    const user = userEvent.setup()
+    const props = {
+      ...toolbarProps(),
+      groups: [
+        'default',
+        'standard',
+        'chat',
+        'image',
+        'video',
+        'test',
+        'premium',
+      ],
+    }
+    const { rerender } = render(<PricingSidebar {...props} />)
+    expect(screen.getByRole('heading', { name: 'Groups' })).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: /Show All|Collapse/ })
+    ).toBeNull()
+    const premium = screen.getByRole('button', { name: /premium/ })
+    premium.focus()
+    await user.keyboard('{Enter}')
+    expect(props.onGroupChange).toHaveBeenCalledWith('premium')
+    rerender(
+      <PricingSidebar
+        {...props}
+        groupFilter='premium'
+        hasActiveFilters
+        activeFilterCount={1}
+      />
+    )
+    expect(premium).toHaveAttribute('aria-pressed', 'true')
+    expect(premium.querySelector('svg')).toBeNull()
+    expect(screen.getByRole('button', { name: 'test' })).toBeVisible()
+  })
+
+  it('searches groups and restores the full list after selection', async () => {
+    const user = userEvent.setup()
+    const props = {
+      ...toolbarProps(),
+      groups: ['default', 'standard', 'chat', 'image', 'video', 'premium'],
+    }
+    render(<PricingSidebar {...props} />)
+    const input = screen.getByRole('searchbox', { name: 'Search groups' })
+    await user.type(input, 'zzz')
+    expect(screen.getByRole('status')).toHaveTextContent('No matching results')
+    expect(props.onGroupChange).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(input).toHaveValue('')
+    await user.type(input, 'PREM')
+    expect(screen.queryByRole('button', { name: /standard/ })).toBeNull()
+    await user.click(screen.getByRole('button', { name: /premium/ }))
+    expect(props.onGroupChange).toHaveBeenCalledWith('premium')
+    expect(input).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'standard' })).toBeVisible()
+    expect(screen.getByRole('button', { name: /premium/ })).toBeVisible()
+  })
+
   it.each<{
     name: string
     pricing: Partial<PricingModel>

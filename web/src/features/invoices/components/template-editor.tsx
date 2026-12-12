@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { FilePenLine } from 'lucide-react'
 import { useId } from 'react'
 import { Controller, FormProvider, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -26,6 +27,7 @@ import { toast } from 'sonner'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useAuthStore } from '@/stores/auth-store'
@@ -76,8 +78,18 @@ export function InvoiceTemplateEditor(props: {
   return (
     <Dialog
       open
+      headerClassName='border-b pb-3 pe-7'
+      titleClassName='flex items-center gap-2.5 font-semibold leading-snug'
+      footerClassName='flex-row justify-end sm:py-4'
       title={
-        props.template ? t('Edit invoice template') : t('Save invoice template')
+        <>
+          <IconBadge tone='primary' size='title'>
+            <FilePenLine />
+          </IconBadge>
+          {props.template
+            ? t('Edit invoice template')
+            : t('Save invoice template')}
+        </>
       }
       onOpenChange={(open) => {
         if (!open && !save.isPending) props.onClose()
@@ -101,7 +113,7 @@ export function InvoiceTemplateEditor(props: {
       <FormProvider {...form}>
         <form
           id={id}
-          className='space-y-4'
+          className='grid min-w-0 gap-4 sm:grid-cols-2 [&>[data-slot=collapsible]]:col-span-full'
           onSubmit={form.handleSubmit((input) => save.mutate(input))}
         >
           <div className='space-y-2'>
@@ -127,12 +139,12 @@ export function InvoiceTemplateEditor(props: {
               </p>
             )}
           </div>
-          <InvoiceDetailsFields disabled={save.isPending} />
+          <InvoiceDetailsFields wide disabled={save.isPending} />
           <Controller
             control={form.control}
             name='is_default'
             render={({ field }) => (
-              <div className='flex items-center gap-2'>
+              <div className='bg-muted/40 col-span-full flex items-center gap-2 rounded-lg px-3 py-2.5'>
                 <Checkbox
                   id={`${id}-default`}
                   checked={field.value}

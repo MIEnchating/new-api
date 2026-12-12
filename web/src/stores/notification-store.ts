@@ -27,6 +27,10 @@ interface NotificationState {
   // Timestamp of last "Close Today" action
   closedUntilDate: string | null
 
+  // Dismissing a popup survives client-side navigation, but not a reload.
+  dismissedPopups: string[]
+  dismissPopups: (keys: string[]) => void
+
   // Actions
   markNoticeRead: (noticeContent: string) => void
   markAnnouncementsRead: (keys: string[]) => void
@@ -45,6 +49,8 @@ export const useNotificationStore = create<NotificationState>()(
       lastReadNotice: '',
       readAnnouncementKeys: [],
       closedUntilDate: null,
+      dismissedPopups: [],
+      dismissPopups: (keys) => set({ dismissedPopups: keys }),
 
       markNoticeRead: (noticeContent: string) => {
         // Persist the full trimmed content so edits beyond 100 chars register

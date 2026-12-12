@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnFiltersState, PaginationState } from '@tanstack/react-table'
-import { BarChart3 } from 'lucide-react'
+import { BarChart3, ReceiptText } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -28,13 +28,16 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import {
   DataTableFacetedFilter,
   DataTablePage,
+  DataTableToolbar,
   useDataTable,
 } from '@/components/data-table'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { useMediaQuery } from '@/hooks'
 import dayjs from '@/lib/dayjs'
+import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 
@@ -360,14 +363,156 @@ export function TopUpStats() {
     userKeyword,
   ])
 
+  const facets = (
+    <div className='order-last grid w-full min-w-0 grid-cols-2 gap-2 lg:grid-cols-4'>
+      <DataTableFacetedFilter
+        column={table.getColumn('type')}
+        title={t('Type')}
+        className='w-full min-w-0 justify-start'
+        options={[
+          {
+            label: t('Online Top-up'),
+            value: 'online_topup',
+          },
+          {
+            label: t('Redemption Code'),
+            value: 'redemption',
+          },
+          {
+            label: t('Admin Adjustment'),
+            value: 'admin_adjustment',
+          },
+          {
+            label: t('Lottery Reward'),
+            value: 'lottery_reward',
+          },
+          {
+            label: t('Lottery Reward Reversal'),
+            value: 'lottery_reversal',
+          },
+        ]}
+      />
+      <DataTableFacetedFilter
+        column={table.getColumn('invoice_status')}
+        title={t('Invoice status')}
+        className='w-full min-w-0 justify-start'
+        options={[
+          { label: t('Not invoiced'), value: '0' },
+          { label: t('Invoiced'), value: '1' },
+          { label: t('Returned'), value: '2' },
+        ]}
+      />
+      <DataTableFacetedFilter
+        column={table.getColumn('status')}
+        title={t('Order status')}
+        className='w-full min-w-0 justify-start'
+        options={[
+          { label: t('Success'), value: 'success' },
+          { label: t('Refund pending'), value: 'refund_pending' },
+          {
+            label: t('Refund confirmed, quota adjustment pending'),
+            value: 'refund_confirmed',
+          },
+          { label: t('Refunded'), value: 'refunded' },
+          { label: t('Pending'), value: 'pending' },
+          { label: t('Failed'), value: 'failed' },
+          { label: t('Expired'), value: 'expired' },
+        ]}
+      />
+      <DataTableFacetedFilter
+        column={table.getColumn('payment_method')}
+        title={t('Top-up method')}
+        className='w-full min-w-0 justify-start'
+        options={[
+          { label: t('Alipay'), value: 'alipay' },
+          { label: t('WeChat Pay'), value: 'wxpay' },
+          { label: 'Stripe', value: 'stripe' },
+          { label: 'Waffo', value: 'waffo' },
+          { label: 'Creem', value: 'creem' },
+          { label: t('Balance'), value: 'balance' },
+        ]}
+      />
+    </div>
+  )
+  const activeFacetCount = [
+    'type',
+    'invoice_status',
+    'status',
+    'payment_method',
+  ].filter((id) => readStringFilter(id).length > 0).length
+
   return (
     <>
       <SectionPageLayout fixedContent>
         <SectionPageLayout.Title>
-          {t('Order Management')}
+          <span className='flex items-center gap-2.5'>
+            <IconBadge tone='primary' size='title'>
+              <ReceiptText />
+            </IconBadge>
+            {t('Order Management')}
+          </span>
         </SectionPageLayout.Title>
+        <SectionPageLayout.Actions>
+          <Button
+            type='button'
+            variant='outline'
+            size='default'
+            onClick={() => setStatisticsOpen(true)}
+          >
+            <BarChart3 data-icon='inline-start' />
+            {t('Top-up Stats')}
+          </Button>
+        </SectionPageLayout.Actions>
         <SectionPageLayout.Content>
-          <div className='h-full min-h-0'>
+          <div className='flex h-full min-h-0 flex-col gap-3'>
+            <DataTableToolbar
+              table={table}
+              className='bg-card/50 min-w-0 shrink-0 rounded-lg border p-2.5 sm:p-3'
+              customSearch={
+                <div className='grid w-full min-w-0 grid-cols-2 gap-2 sm:flex-1 sm:basis-[42rem] sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] sm:items-center'>
+                  <CompactDateTimeRangePicker
+                    start={range.start}
+                    end={range.end}
+                    onChange={handleRangeChange}
+                    className='h-auto min-h-8 min-w-0 py-1 text-xs max-sm:col-span-2 [&>span]:text-balance [&>span]:whitespace-normal'
+                  />
+                  <Input
+                    value={globalFilter}
+                    onChange={(event) => setGlobalFilter(event.target.value)}
+                    aria-label={t('Search by order number...')}
+                    placeholder={t('Search by order number...')}
+                  />
+                  <Input
+                    value={userKeyword}
+                    onChange={(event) => setUserKeyword(event.target.value)}
+                    aria-label={t('Search users by ID or name...')}
+                    placeholder={t('Search users by ID or name...')}
+                  />
+                </div>
+              }
+              additionalSearch={isMobile ? facets : undefined}
+              expandable={isMobile ? undefined : facets}
+              hasExpandedActiveFilters={activeFacetCount > 0}
+              expandedActiveFilterCount={activeFacetCount}
+              hasAdditionalFilters={
+                !isToday ||
+                userKeyword.trim() !== '' ||
+                globalFilter.trim() !== ''
+              }
+              leftActions={
+                <TopUpStatsSummaryRail
+                  typeQuotas={typeQuotas}
+                  lotteryQuota={lotteryQuota}
+                  totalQuota={totalQuota}
+                  loading={query.isLoading}
+                />
+              }
+              onReset={resetFilters}
+              onSearch={handleSearch}
+              searchLoading={query.isFetching}
+              hideViewOptions={isMobile}
+              mobileCollapsibleFilters
+            />
             <DataTablePage
               table={table}
               columns={columns}
@@ -383,6 +528,8 @@ export function TopUpStats() {
                   ? query.error.message
                   : t('Try adjusting your search')
               }
+              className='flex-1'
+              pinnedColumns={[{ columnId: 'actions', side: 'right' }]}
               skeletonKeyPrefix='topup-stats-skeleton'
               applyHeaderSize
               tableClassName={
@@ -410,162 +557,13 @@ export function TopUpStats() {
                   updatingKey={updatingKey}
                 />
               }
-              toolbarProps={{
-                customSearch: isMobile ? (
-                  <Input
-                    value={userKeyword}
-                    onChange={(event) => setUserKeyword(event.target.value)}
-                    placeholder={t('Search users by ID or name...')}
-                    className='w-full'
-                  />
-                ) : (
-                  <div className='contents'>
-                    <CompactDateTimeRangePicker
-                      start={range.start}
-                      end={range.end}
-                      onChange={handleRangeChange}
-                      className='min-w-[300px] flex-[1.25]'
-                    />
-                    <Input
-                      value={userKeyword}
-                      onChange={(event) => setUserKeyword(event.target.value)}
-                      placeholder={t('Search users by ID or name...')}
-                      className='min-w-[200px] flex-[0.85]'
-                    />
-                  </div>
-                ),
-                additionalSearch: isMobile ? (
-                  <CompactDateTimeRangePicker
-                    start={range.start}
-                    end={range.end}
-                    onChange={handleRangeChange}
-                    className='w-full'
-                  />
-                ) : undefined,
-                filters: [
-                  {
-                    columnId: 'type',
-                    title: t('Type'),
-                    className:
-                      'min-w-0 justify-start max-sm:w-full sm:min-w-[190px] sm:flex-1',
-                    options: [
-                      {
-                        label: t('Online Top-up'),
-                        value: 'online_topup',
-                      },
-                      {
-                        label: t('Redemption Code'),
-                        value: 'redemption',
-                      },
-                      {
-                        label: t('Admin Adjustment'),
-                        value: 'admin_adjustment',
-                      },
-                      {
-                        label: t('Lottery Reward'),
-                        value: 'lottery_reward',
-                      },
-                      {
-                        label: t('Lottery Reward Reversal'),
-                        value: 'lottery_reversal',
-                      },
-                    ],
-                  },
-                  {
-                    columnId: 'invoice_status',
-                    title: t('Invoice status'),
-                    className:
-                      'min-w-0 justify-start max-sm:w-full sm:min-w-[180px] sm:flex-1',
-                    options: [
-                      { label: t('Not invoiced'), value: '0' },
-                      { label: t('Invoiced'), value: '1' },
-                      { label: t('Returned'), value: '2' },
-                    ],
-                  },
-                ],
-                expandable: (
-                  <div className='grid w-full min-w-0 grid-cols-1 gap-2 sm:contents'>
-                    <Input
-                      value={globalFilter}
-                      onChange={(event) => setGlobalFilter(event.target.value)}
-                      placeholder={t('Search by order number...')}
-                      className='max-sm:w-full sm:min-w-[240px] sm:flex-1'
-                    />
-                    <DataTableFacetedFilter
-                      column={table.getColumn('status')}
-                      title={t('Order status')}
-                      className='min-w-0 justify-start max-sm:w-full sm:min-w-[180px] sm:flex-1'
-                      options={[
-                        { label: t('Success'), value: 'success' },
-                        { label: t('Refund pending'), value: 'refund_pending' },
-                        {
-                          label: t(
-                            'Refund confirmed, quota adjustment pending'
-                          ),
-                          value: 'refund_confirmed',
-                        },
-                        { label: t('Refunded'), value: 'refunded' },
-                        { label: t('Pending'), value: 'pending' },
-                        { label: t('Failed'), value: 'failed' },
-                        { label: t('Expired'), value: 'expired' },
-                      ]}
-                    />
-                    <DataTableFacetedFilter
-                      column={table.getColumn('payment_method')}
-                      title={t('Top-up method')}
-                      className='min-w-0 justify-start max-sm:w-full sm:min-w-[180px] sm:flex-1'
-                      options={[
-                        { label: t('Alipay'), value: 'alipay' },
-                        { label: t('WeChat Pay'), value: 'wxpay' },
-                        { label: 'Stripe', value: 'stripe' },
-                        { label: 'Waffo', value: 'waffo' },
-                        { label: 'Creem', value: 'creem' },
-                        { label: t('Balance'), value: 'balance' },
-                      ]}
-                    />
-                  </div>
-                ),
-                hasExpandedActiveFilters:
-                  globalFilter.trim() !== '' ||
-                  readStringFilter('status').length > 0 ||
-                  readStringFilter('payment_method').length > 0,
-                expandedActiveFilterCount: [
-                  globalFilter.trim(),
-                  readStringFilter('status').length > 0,
-                  readStringFilter('payment_method').length > 0,
-                ].filter(Boolean).length,
-                leftActions: (
-                  <TopUpStatsSummaryRail
-                    typeQuotas={typeQuotas}
-                    lotteryQuota={lotteryQuota}
-                    totalQuota={totalQuota}
-                    loading={query.isLoading}
-                  />
-                ),
-                preActions: (
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    onClick={() => setStatisticsOpen(true)}
-                  >
-                    <BarChart3 data-icon='inline-start' />
-                    {t('Top-up Stats')}
-                  </Button>
-                ),
-                hasAdditionalFilters: !isToday || userKeyword.trim() !== '',
-                onReset: resetFilters,
-                onSearch: handleSearch,
-                searchLoading: query.isFetching,
-                hideViewOptions: isMobile,
-                mobileCollapsibleFilters: true,
-              }}
             />
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>
 
       <ConfirmDialog
+        className='[overflow-wrap:anywhere] data-[size=default]:sm:max-w-md'
         open={refundTarget !== null}
         onOpenChange={(open) => {
           if (!open && !refundMutation.isPending) setRefundTarget(null)
@@ -591,7 +589,27 @@ export function TopUpStats() {
         handleConfirm={() => {
           if (refundTarget) refundMutation.mutate(refundTarget)
         }}
-      />
+      >
+        {refundTarget && (
+          <dl className='bg-muted/50 grid grid-cols-2 gap-3 rounded-lg p-3 text-sm'>
+            <div>
+              <dt className='text-muted-foreground text-xs'>{t('User')}</dt>
+              <dd className='mt-1 font-medium'>
+                {refundTarget.username || refundTarget.display_name} · #
+                {refundTarget.user_id}
+              </dd>
+            </div>
+            <div className='text-end'>
+              <dt className='text-muted-foreground text-xs'>
+                {t('Payment amount')}
+              </dt>
+              <dd className='mt-1 font-semibold tabular-nums'>
+                {formatNumber(refundTarget.money)}
+              </dd>
+            </div>
+          </dl>
+        )}
+      </ConfirmDialog>
       <TopUpStatsDetailsDialog
         item={detailsTarget}
         onOpenChange={(open) => {

@@ -124,7 +124,11 @@ test('offers the referral link and terms across console pages', async () => {
     const popup = await screen.findByRole('dialog', {
       name: i18n.t('Referral Program'),
     })
-    expect(popup).toHaveClass('max-h-(--available-height)', 'overflow-y-auto')
+    expect(popup).toHaveClass(
+      'max-w-[calc(100vw-2rem)]',
+      'max-h-(--available-height)',
+      'overflow-y-auto'
+    )
     const dialog = within(popup)
     expect(dialog.getByText('拉新奖励')).toBeVisible()
     expect(
@@ -137,9 +141,11 @@ test('offers the referral link and terms across console pages', async () => {
     expect(
       dialog.queryByText('奖励达到最低额度后可转入余额。')
     ).not.toBeInTheDocument()
-    await user.click(
-      dialog.getByRole('button', { name: i18n.t('Copy referral link') })
-    )
+    const copy = dialog.getByRole('button', {
+      name: i18n.t('Copy referral link'),
+    })
+    expect(copy).toHaveClass('w-full', 'whitespace-normal')
+    await user.click(copy)
     await waitFor(() =>
       expect(clipboard).toHaveBeenCalledWith(
         `${window.location.origin}/sign-up?aff=invite-code`

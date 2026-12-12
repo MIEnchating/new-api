@@ -17,146 +17,149 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, Braces } from 'lucide-react'
+import { ArrowUpRight, Braces, Aperture } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { AnimateInView } from '@/components/animate-in-view'
+import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { resolveCustomMenuPageUrl } from '@/lib/custom-menu-pages'
 
 import { MEDIA_WORKSPACE_URL } from '../../constants'
+import { HeroTerminalDemo } from '../hero-terminal-demo'
 
 export function Features() {
   const { t } = useTranslation()
+  const scenes = [
+    {
+      id: 'lake',
+      label: t('Alpine lake'),
+      prompt: t(
+        'A white sailboat on a violet lake at sunset, layers of pine forests and mountains, vintage travel poster.'
+      ),
+    },
+    {
+      id: 'dunes',
+      label: t('Desert sunrise'),
+      prompt: t(
+        'Striped balloons above red dunes at sunrise, warm orange light, layered paper cutout illustration.'
+      ),
+    },
+    {
+      id: 'city',
+      label: t('Coastal city'),
+      prompt: t(
+        'An orange train crossing a teal skyline on a curved viaduct, retro illustration with a grainy texture.'
+      ),
+    },
+  ]
   return (
     <section
-      className='home-services px-6 py-16 sm:px-8 lg:py-20'
-      aria-labelledby='home-features-title'
+      className='home-services mx-auto grid max-w-7xl gap-6 px-5 py-10 sm:px-8 lg:grid-cols-2 lg:px-16 lg:py-14'
+      aria-label={t('Our services')}
     >
-      <div className='mx-auto max-w-6xl'>
-        <AnimateInView className='mb-12 max-w-2xl'>
-          <p className='home-eyebrow mb-4'>{t('Our services')}</p>
-          <h2
-            id='home-features-title'
-            className='text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl'
-          >
-            {t('From integration to creation. Built around your work.')}
-          </h2>
-        </AnimateInView>
-        <div className='grid items-center gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:gap-20'>
-          <AnimateInView>
-            <p className='home-service-index' aria-hidden='true'>
-              01 / API
-            </p>
-            <h3 className='mt-4 text-2xl font-semibold sm:text-3xl'>
+      <AnimateInView className='home-workbench min-w-0 scroll-mt-20'>
+        <section
+          id='home-api-example'
+          className='flex h-full scroll-mt-20 flex-col'
+          aria-labelledby='home-api-heading'
+        >
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <h2
+              id='home-api-heading'
+              className='flex items-center gap-3 text-2xl font-semibold'
+            >
+              <Braces className='text-primary' aria-hidden='true' />
               {t('Multi-model APIs')}
-            </h3>
-            <p className='text-muted-foreground mt-5 max-w-lg text-base leading-8'>
-              {t(
-                'Access leading models through one platform. Choose the capabilities and pricing that fit your application.'
-              )}
-            </p>
-            <p className='text-muted-foreground mt-4 text-sm leading-7'>
-              {t(
-                'Connect through OpenAI, Claude, Gemini, and other compatible API routes'
-              )}
-            </p>
+            </h2>
             <Button
               role='link'
               variant='link'
-              className='mt-7 h-auto gap-2 p-0 text-base has-data-[icon=inline-end]:pr-0'
+              className='p-0'
               render={<Link to='/pricing' />}
             >
               {t('Explore models')}
-              <ArrowRight data-icon='inline-end' />
+              <ArrowUpRight aria-hidden='true' />
             </Button>
-          </AnimateInView>
-          <AnimateInView className='home-api-surface min-w-0 overflow-hidden rounded-2xl p-6 sm:p-9'>
-            <div className='mb-7 flex items-center justify-between gap-4'>
-              <p className='text-lg font-medium'>
-                {t('One key. Multiple models.')}
-              </p>
-              <Braces className='size-6 opacity-70' aria-hidden='true' />
-            </div>
-            <ul className='divide-y divide-white/15'>
-              {[
-                { name: 'OpenAI', path: '/v1/chat/completions' },
-                { name: 'Claude', path: '/v1/messages' },
-                { name: 'Gemini', path: '/v1beta/models/*:generateContent' },
-              ].map((protocol) => (
-                <li
-                  key={protocol.name}
-                  className='flex flex-col gap-2 py-5 sm:flex-row sm:items-center sm:justify-between'
-                >
-                  <span className='text-sm font-medium'>{protocol.name}</span>
-                  <code className='text-xs break-all text-blue-100/80'>
-                    {protocol.path}
-                  </code>
-                </li>
-              ))}
-            </ul>
-            <p className='mt-5 border-t border-white/15 pt-5 text-xs text-blue-100/80'>
-              {t('Multi-protocol Compatible')}
-            </p>
-          </AnimateInView>
-        </div>
-        <div
-          id='home-image-services'
-          className='border-border/70 mt-14 grid scroll-mt-24 items-center gap-10 border-t pt-14 lg:mt-20 lg:grid-cols-[1.1fr_0.9fr] lg:gap-20 lg:pt-20'
-        >
-          <AnimateInView className='min-w-0 lg:order-2'>
-            <p className='home-service-index' aria-hidden='true'>
-              02 / WORKSPACE
-            </p>
-            <h3 className='mt-4 text-2xl font-semibold sm:text-3xl'>
+          </div>
+          <p className='text-muted-foreground mt-2 mb-5 text-sm leading-6'>
+            {t('Switch protocols to see and copy a complete API request.')}
+          </p>
+          <HeroTerminalDemo
+            embedded
+            className='home-code flex flex-1 flex-col'
+          />
+        </section>
+      </AnimateInView>
+      <AnimateInView delay={100} className='home-workbench min-w-0'>
+        <section id='home-image-services' aria-labelledby='home-media-heading'>
+          <div className='flex flex-wrap items-center justify-between gap-2'>
+            <h2
+              className='flex items-center gap-3 text-2xl font-semibold'
+              id='home-media-heading'
+            >
+              <Aperture className='text-primary' aria-hidden='true' />
               {t('Media workspace')}
-            </h3>
-            <p className='text-muted-foreground mt-5 max-w-lg text-base leading-8'>
-              {t(
-                'Bring creative tasks into your media workspace. Start with AI images and turn ideas into content for your business.'
-              )}
-            </p>
-            <ul className='text-muted-foreground mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm'>
-              {[
-                t('Product visuals'),
-                t('Creative content'),
-                t('Marketing design'),
-              ].map((label) => (
-                <li key={label} className='border-primary/25 border-l-2 pl-3'>
-                  {label}
-                </li>
-              ))}
-            </ul>
+            </h2>
             <Button
               role='link'
               variant='link'
-              className='mt-7 h-auto gap-2 p-0 text-base has-data-[icon=inline-end]:pr-0'
+              className='p-0'
               render={
                 <a href={resolveCustomMenuPageUrl(MEDIA_WORKSPACE_URL)} />
               }
             >
               {t('Start creating')}
-              <ArrowRight data-icon='inline-end' />
+              <ArrowUpRight aria-hidden='true' />
             </Button>
-          </AnimateInView>
-          <AnimateInView className='min-w-0 lg:order-1'>
-            <figure>
-              <img
-                src='/images/home/ai-product-visual.png'
-                width={1536}
-                height={1024}
-                loading='lazy'
-                decoding='async'
-                alt={t('AI-generated blue product visual')}
-                className='aspect-[3/2] w-full rounded-2xl object-cover'
-              />
-              <figcaption className='text-muted-foreground mt-3 text-xs'>
-                {t('AI-generated visual example')}
-              </figcaption>
-            </figure>
-          </AnimateInView>
-        </div>
-      </div>
+          </div>
+          <p className='text-muted-foreground mt-2 mb-5 text-sm leading-6'>
+            {t('Pick a scene and copy its prompt to try in the workspace.')}
+          </p>
+          <Tabs defaultValue='lake' className='gap-3'>
+            <TabsList
+              className='w-full group-data-horizontal/tabs:h-auto'
+              aria-label={t('Creative content')}
+            >
+              {scenes.map((scene) => (
+                <TabsTrigger
+                  key={scene.id}
+                  value={scene.id}
+                  className='h-auto min-h-9 text-xs whitespace-normal'
+                >
+                  {scene.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {scenes.map((scene) => (
+              <TabsContent key={scene.id} value={scene.id}>
+                <div className='overflow-hidden rounded-xl'>
+                  <img
+                    className='landing-animate-fade-in aspect-[2.25] w-full object-cover motion-safe:transition-transform motion-safe:duration-700 motion-safe:hover:scale-105'
+                    loading='lazy'
+                    width={1440}
+                    height={800}
+                    src={`/images/home/${scene.id}.webp`}
+                    alt={scene.label}
+                  />
+                </div>
+                <div className='mt-4 flex items-center gap-4'>
+                  <p className='text-muted-foreground flex-1 text-sm leading-6'>
+                    {scene.prompt}
+                  </p>
+                  <CopyButton
+                    value={scene.prompt}
+                    variant='outline'
+                    aria-label={t('Copy prompt')}
+                    tooltip={t('Copy prompt')}
+                  />
+                </div>
+              </TabsContent>
+            ))}
+          </Tabs>
+        </section>
+      </AnimateInView>
     </section>
   )
 }

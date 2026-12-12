@@ -251,7 +251,7 @@ function IntelligencePreviewContent(
                 className={cn(
                   'absolute right-2 bottom-2 border p-1.5',
                   gallery
-                    ? 'rounded-full border-white/20 bg-black/70 text-white'
+                    ? 'bg-card/95 text-card-foreground hover:bg-primary hover:text-primary-foreground rounded-md shadow-sm transition-colors'
                     : 'bg-background/80 text-foreground rounded-md'
                 )}
               >

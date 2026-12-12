@@ -42,6 +42,7 @@ import {
   getSecondFactorMethodLabel,
   getAuditAuthMethodLabel,
   humanizeAuditIdentifier,
+  getThroughputMetrics,
 } from '../lib/format'
 import {
   getLogTypeConfig,
@@ -49,7 +50,11 @@ import {
   isTimingLogType,
 } from '../lib/utils'
 import { CacheUsageCell } from './cache-usage-cell'
-import { ModelBadge, ResponseModelDetails } from './model-badge'
+import {
+  ModelBadge,
+  ReasoningEffortBadge,
+  ResponseModelDetails,
+} from './model-badge'
 import { StreamTpsCell, TimingMetricsCell } from './timing-metrics-cell'
 import { useUsageLogsContext } from './usage-logs-provider'
 
@@ -81,6 +86,12 @@ export function CommonLogMobileCard<TData>(props: {
   const displayable = isDisplayableLogType(log.type)
   const timing = isTimingLogType(log.type)
   const model = formatModelName(log)
+  const throughput = getThroughputMetrics(
+    log.completion_tokens,
+    log.use_time,
+    other?.frt
+  )
+  const reasoningEffort = other?.reasoning_effort
   const config = getLogTypeConfig(log.type)
   const group = log.group || other?.group || ''
   const groupRatio =
@@ -208,6 +219,9 @@ export function CommonLogMobileCard<TData>(props: {
               wrapText
               onInspect={() => setSelectedField('model')}
             />
+            {reasoningEffort && (
+              <ReasoningEffortBadge effort={reasoningEffort} />
+            )}
           </div>
         )}
         {fields.cost.visible && costCell && (
@@ -250,12 +264,11 @@ export function CommonLogMobileCard<TData>(props: {
                   isStream={log.is_stream}
                   isTask={other?.is_task === true}
                   isSyncTask={other?.task_sync === true}
-                  tokensPerSecond={
-                    log.use_time > 0 && log.completion_tokens > 0
-                      ? log.completion_tokens / log.use_time
-                      : null
-                  }
                   streamStatus={other?.stream_status}
+                  tokensPerSecond={throughput.endToEnd}
+                  modelGenerationTokensPerSecond={
+                    log.is_stream ? throughput.modelGeneration : null
+                  }
                 />
               )}
               {props.cells.has('use_time') && (

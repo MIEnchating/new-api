@@ -127,6 +127,12 @@ describe('status page separation', () => {
         .closest('[role="tablist"]')?.parentElement
       if (!header) throw new Error('Expected the status page tab header')
       expect(header).toHaveClass('sm:flex-row', 'sm:items-center')
+      for (const tab of within(header).getAllByRole('tab')) {
+        expect(tab).toHaveClass(
+          'data-active:bg-primary',
+          'data-active:text-primary-foreground'
+        )
+      }
       expect(within(header).getByText(/Updated/)).toBeVisible()
       expect(
         within(header).getByRole('button', { name: 'Refresh' })
@@ -287,6 +293,21 @@ describe('status page separation', () => {
     const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
       data: {
         success: true,
+        request_stats: {
+          '5m': { avg_ttft_ms: 9999 },
+          by_group: {
+            default: {
+              '5m': { avg_ttft_ms: 11371 },
+              '30m': { avg_ttft_ms: 8120 },
+              '1h': {
+                avg_ttft_ms: 7416,
+                ttft_p50_ms: 6483,
+                ttft_p90_ms: 15300,
+                ttft_p95_ms: 24416,
+              },
+            },
+          },
+        },
         data:
           url === '/api/notice'
             ? ''
@@ -325,6 +346,19 @@ describe('status page separation', () => {
     expect(within(card).getByText('75.00%')).toBeVisible()
     expect(within(card).getByText('1-hour success rate')).toBeVisible()
     expect(within(card).getByText('80.00%')).toBeVisible()
+    for (const [label, value] of [
+      ['5-minute average TTFT', '11.371 s'],
+      ['30-minute average TTFT', '8.120 s'],
+      ['1-hour average TTFT', '7.416 s'],
+      ['User TTFT P50', '6.483 s'],
+      ['User TTFT P90', '15.300 s'],
+      ['User TTFT P95', '24.416 s'],
+    ]) {
+      expect(within(card).getByText(label).parentElement).toHaveTextContent(
+        value
+      )
+    }
+    expect(within(card).getByText('1500 ms')).toBeVisible()
     expect(within(card).getByText('Degraded performance')).toBeVisible()
     expect(within(card).queryByText('24-hour uptime')).not.toBeInTheDocument()
     expect(within(card).getByLabelText('Request history')).toBeVisible()
@@ -354,6 +388,9 @@ describe('status page separation', () => {
       }))
       await renderSiteStatus()
       const timeline = await screen.findByLabelText('Request history')
+      expect(screen.getByText('User TTFT P90').parentElement).toHaveTextContent(
+        '--'
+      )
       expect(timeline.children).toHaveLength(48)
       expect(timeline.lastElementChild).toHaveAttribute(
         'aria-label',
@@ -705,7 +742,12 @@ describe('status page separation', () => {
       .closest<HTMLElement>('[role=tablist]')
     if (!tabList) throw new Error('Group tab list is missing')
     expect(tabList).toHaveClass('w-full', 'gap-1.5', 'overflow-x-auto')
+    expect(tabList.parentElement).toHaveClass('flex-col', 'md:flex-row')
+    expect(tabList.parentElement).toContainElement(
+      within(main).getByRole('searchbox')
+    )
     const allTab = within(tabList).getByRole('tab', { name: 'All 2' })
+    expect(allTab).toHaveClass('data-active:bg-primary/10')
     expect(allTab).toHaveAttribute('aria-selected', 'true')
     expect(within(allTab).getByText('2')).toHaveClass(
       'rounded-md',
@@ -1099,7 +1141,7 @@ describe('user channel monitor', () => {
     expect(within(emptyPulses).getAllByRole('img')).toHaveLength(3)
     expect(
       within(emptyPulses).getAllByRole('img')[0].style.backgroundColor
-    ).toBe('color-mix(in srgb, var(--success) 25%, transparent)')
+    ).toBe('var(--border)')
     await user.click(screen.getByRole('button', { name: 'Zoom in' }))
     expect(within(pulses).getAllByRole('img')).toHaveLength(2)
     await user.click(screen.getByRole('button', { name: 'Reset zoom' }))

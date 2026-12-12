@@ -291,6 +291,28 @@ func TestLotteryAccountingRegressionsAcrossDatabases(t *testing.T) {
 				assert.Equal(t, 800, entries[6].Quota)
 			})
 
+			t.Run("ten draws carry progress across batches and only upgrade the due draw", func(t *testing.T) {
+				userID, now := setupLotteryTest(t)
+				require.NoError(t, DB.Create(&LotteryChanceGrant{
+					EventKey: "ten-draw-guarantee", UserId: userID,
+					Type: LotteryGrantTypeManual, Chances: 12, CreatedAt: now.Unix(),
+				}).Error)
+				first, err := drawLotteriesAt(userID, now, []int{99, 50})
+				require.NoError(t, err)
+				require.Equal(t, 8, first.Status.PityDrawsRemaining)
+				batch, err := drawLotteriesAt(userID, now, []int{0, 50, 1, 2, 3, 99, 4, 99, 5, 69})
+				require.NoError(t, err)
+				require.Len(t, batch.Draws, 10)
+				var total int
+				for i, want := range []int{100, 500, 100, 100, 100, 0, 100, 800, 100, 500} {
+					assert.Equal(t, want, batch.Draws[i].Quota, "draw %d", i+1)
+					total += batch.Draws[i].Quota
+				}
+				assert.Equal(t, 2400, total)
+				assert.Equal(t, 8, batch.Status.PityDrawsRemaining)
+				assert.Zero(t, batch.Status.AvailableChances)
+			})
+
 			t.Run("batch rolls back an earlier guaranteed prize when a later credit fails", func(t *testing.T) {
 				userID, now := setupLotteryTest(t)
 				config := defaultLotteryConfig()

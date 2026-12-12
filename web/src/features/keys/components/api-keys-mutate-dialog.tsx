@@ -47,7 +47,6 @@ import {
   sideDrawerSwitchItemClassName,
 } from '@/components/drawer-layout'
 import { MultiSelect } from '@/components/multi-select'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -121,11 +120,14 @@ import {
 } from './api-key-group-combobox'
 import { useApiKeys } from './api-keys-provider'
 import { AutoGroupOrderEditor } from './auto-group-order-editor'
+import { RoutingTemplatePreview } from './routing-template-preview'
 
 type ApiKeyMutateDialogProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentRow?: ApiKey
+  initialGroup?: string
+  onCreateSuccess?: () => void
   batchIds?: number[]
   onBatchSuccess?: () => void
 }
@@ -142,6 +144,8 @@ export function ApiKeysMutateDialog({
   open,
   onOpenChange,
   currentRow,
+  initialGroup,
+  onCreateSuccess,
   batchIds,
   onBatchSuccess,
 }: ApiKeyMutateDialogProps) {
@@ -347,9 +351,16 @@ export function ApiKeysMutateDialog({
         setInitializedTarget(target)
       }
     } else {
-      form.reset(
-        getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto)
+      const defaults = getApiKeyFormDefaultValues(
+        defaultUseAutoGroup && backendHasAuto
       )
+      if (!isBatch && initialGroup) {
+        defaults.group = groups.some((option) => option.value === initialGroup)
+          ? initialGroup
+          : ''
+        defaults.cross_group_retry = defaults.group === 'auto'
+      }
+      form.reset(defaults)
       setInitializedTarget(target)
     }
   }, [
@@ -357,6 +368,8 @@ export function ApiKeysMutateDialog({
     isBatch,
     isUpdate,
     currentRow,
+    initialGroup,
+    groups,
     form,
     defaultUseAutoGroup,
     statusLoading,
@@ -473,6 +486,7 @@ export function ApiKeysMutateDialog({
           )
           onOpenChange(false)
           triggerRefresh()
+          onCreateSuccess?.()
         }
       }
     } catch (error) {
@@ -564,6 +578,7 @@ export function ApiKeysMutateDialog({
       !open ||
       isBatch ||
       isUpdate ||
+      initialGroup ||
       initializedTarget !== 'create' ||
       autoTemplateApplied.current ||
       selectedSmartRoutingTemplateId ||
@@ -599,6 +614,7 @@ export function ApiKeysMutateDialog({
     open,
     isBatch,
     isUpdate,
+    initialGroup,
     initializedTarget,
     selectedSmartRoutingTemplateId,
     smartRoutingTemplates,
@@ -708,6 +724,11 @@ export function ApiKeysMutateDialog({
     batchFields.some((field) =>
       ['models', 'ips', 'quota_query'].includes(field)
     )
+  const showTemplateMode =
+    smartRoutingTemplates.length > 0 || selectedSmartRoutingTemplateIsApplied
+  const showRouting = !isBatch || batchFields.includes('routing')
+  const showSettings =
+    showBasic || showAdvanced || batchFields.includes('quota')
   let title = isUpdate ? t('Update API Key') : t('Create API Key')
   let description = isUpdate
     ? t('Update the API key by providing necessary info.')
@@ -723,23 +744,40 @@ export function ApiKeysMutateDialog({
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => !isSubmitting && onOpenChange(nextOpen)}
-      title={title}
+      title={
+        <>
+          <span className='min-w-0 wrap-anywhere'>{title}</span>
+          {currentRow?.name && (
+            <span
+              aria-hidden='true'
+              className='text-muted-foreground max-w-[45%] truncate border-s ps-3 text-sm font-normal'
+              title={currentRow.name}
+            >
+              {currentRow.name}
+            </span>
+          )}
+        </>
+      }
+      titleClassName='flex min-w-0 items-center gap-3 text-base leading-6 font-semibold'
       description={description}
+      descriptionClassName={isBatch ? undefined : 'sr-only'}
       contentClassName={cn(
-        'w-[calc(100%-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[1240px] sm:p-0 [&>[data-slot=dialog-body]]:mx-0',
-        (!isBatch || batchFields.includes('routing')) &&
-          'lg:h-[min(780px,calc(100dvh-3rem))] lg:[&>[data-slot=dialog-body]]:flex-1 lg:[&>[data-slot=dialog-body]]:overflow-hidden',
-        isBatch && !batchFields.includes('routing') && 'sm:max-w-2xl'
+        'w-[calc(100%-1.5rem)] max-w-none gap-0 overflow-hidden p-0 sm:w-[calc(100%-3rem)] sm:max-w-[1200px] sm:p-0 [&>[data-slot=dialog-body]]:mx-0 [&>[data-slot=dialog-close]]:top-3.5 [&>[data-slot=dialog-close]]:right-4',
+        showRouting &&
+          'lg:h-[min(736px,calc(100dvh-3rem))] lg:[&>[data-slot=dialog-body]]:flex-1 lg:[&>[data-slot=dialog-body]]:overflow-hidden',
+        !showRouting && 'sm:max-w-2xl',
+        !showSettings && showRouting && 'sm:max-w-3xl'
       )}
-      headerClassName='border-b px-5 py-4 sm:px-6'
-      bodyClassName='px-5 py-5 sm:px-6 lg:py-5'
-      footerClassName='m-0 grid grid-cols-2 px-5 py-3 sm:m-0 sm:flex sm:px-6 sm:py-3'
+      headerClassName='border-border/70 border-b py-4 ps-4 pe-14 sm:ps-6'
+      bodyClassName='p-0'
+      footerClassName='border-border/70 bg-popover m-0 grid grid-cols-2 px-4 py-3 sm:m-0 sm:flex sm:px-6 sm:py-3'
       showCloseButton={!isSubmitting}
       footer={
         <>
           <Button
             type='button'
             variant='outline'
+            className='h-9 sm:min-w-20'
             disabled={isSubmitting}
             onClick={() => onOpenChange(false)}
           >
@@ -756,7 +794,7 @@ export function ApiKeysMutateDialog({
                   batchIds.length === 0 ||
                   batchIds.length > 100))
             }
-            className='w-full sm:w-auto'
+            className='h-auto min-h-9 w-full px-3 whitespace-normal sm:w-auto sm:px-5'
           >
             {isSubmitting ? t('Saving...') : t('Save changes')}
           </Button>
@@ -769,12 +807,17 @@ export function ApiKeysMutateDialog({
           onSubmit={form.handleSubmit(onSubmit, onInvalid)}
           aria-busy={!isFormInitialized}
           inert={!isFormInitialized || isSubmitting ? true : undefined}
-          className='flex min-h-0 min-w-0 flex-col gap-5 lg:h-full'
+          className='flex min-h-0 min-w-0 flex-col lg:h-full'
         >
           {isBatch && (
-            <SideDrawerSection>
+            <SideDrawerSection className='max-h-[32dvh] shrink-0 overflow-y-auto p-4 sm:px-6'>
               <SideDrawerSectionHeader title={t('Fields to update')} />
-              <div className='grid gap-3 sm:grid-cols-2'>
+              <div
+                className={cn(
+                  'grid gap-3 sm:grid-cols-2',
+                  showRouting && showSettings && 'lg:grid-cols-4'
+                )}
+              >
                 {(
                   [
                     ['name', t('Name')],
@@ -810,23 +853,27 @@ export function ApiKeysMutateDialog({
           )}
           <div
             className={cn(
-              'grid min-h-0 min-w-0 gap-5 lg:flex-1 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]',
-              isBatch && !batchFields.includes('routing') && 'lg:grid-cols-1'
+              'grid min-h-0 min-w-0 lg:flex-1',
+              showRouting &&
+                showSettings &&
+                'lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]'
             )}
           >
-            {(!isBatch || batchFields.includes('routing')) && (
+            {showRouting && (
               <div
                 data-slot='key-routing-panel'
-                className='flex min-h-0 min-w-0 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain lg:pe-1'
+                className='flex min-h-0 min-w-0 flex-col gap-3 p-4 sm:gap-4 sm:px-6 sm:py-5 lg:overflow-y-auto lg:overscroll-contain'
               >
-                <SideDrawerSectionHeader
-                  title={t('Group Routing')}
-                  description={t('Choose how this API key routes requests')}
-                  icon={<Layers3 className='size-4' />}
-                  iconTone='info'
-                />
-                <div className='space-y-2'>
-                  <Label id='key-routing-mode-label'>{t('Routing mode')}</Label>
+                <div className='flex shrink-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'>
+                  <SideDrawerSectionHeader
+                    className='items-center gap-2.5'
+                    title={t('Group Routing')}
+                    icon={<Layers3 className='size-4' />}
+                    iconTone='info'
+                  />
+                  <Label className='sr-only' id='key-routing-mode-label'>
+                    {t('Routing mode')}
+                  </Label>
                   <RadioGroup
                     aria-labelledby='key-routing-mode-label'
                     value={routingMode}
@@ -856,183 +903,116 @@ export function ApiKeysMutateDialog({
                       }
                     }}
                     className={cn(
-                      'grid grid-cols-2 gap-2',
-                      (smartRoutingTemplates.length > 0 ||
-                        selectedSmartRoutingTemplateIsApplied) &&
-                        'grid-cols-3'
+                      'bg-muted dark:bg-background/70 grid max-w-full grid-cols-2 gap-1 rounded-xl p-1 sm:w-auto',
+                      showTemplateMode && 'grid-cols-3'
                     )}
                   >
-                    {(smartRoutingTemplates.length > 0 ||
-                      selectedSmartRoutingTemplateIsApplied) && (
-                      <Label
-                        htmlFor='key-routing-template'
-                        className={cn(
-                          'border-border/70 hover:bg-muted/40 focus-within:ring-ring flex min-h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 focus-within:ring-2',
-                          routingMode === 'template' &&
-                            'border-primary/50 bg-primary/8 text-primary'
-                        )}
-                      >
-                        <RadioGroupItem
-                          id='key-routing-template'
-                          value='template'
-                          className='sr-only'
-                        />
-                        <Sparkles
-                          aria-hidden='true'
-                          className='size-4 shrink-0'
-                        />
-                        <span className='text-sm font-medium'>
-                          {t('Use template')}
-                        </span>
-                      </Label>
-                    )}
-                    <Label
-                      htmlFor='key-routing-single'
-                      className={cn(
-                        'border-border/70 hover:bg-muted/40 focus-within:ring-ring flex min-h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 focus-within:ring-2',
-                        routingMode === 'single' &&
-                          'border-primary/50 bg-primary/8 text-primary'
-                      )}
-                    >
-                      <RadioGroupItem
-                        id='key-routing-single'
-                        value='single'
-                        className='sr-only'
-                      />
-                      <Layers3 aria-hidden='true' className='size-4 shrink-0' />
-                      <span className='text-sm font-medium'>
-                        {t('Single group')}
-                      </span>
-                    </Label>
-                    <Label
-                      htmlFor='key-routing-groups'
-                      className={cn(
-                        'border-border/70 hover:bg-muted/40 focus-within:ring-ring flex min-h-10 min-w-0 cursor-pointer items-center justify-center gap-2 rounded-lg border px-3 py-2 focus-within:ring-2',
-                        routingMode === 'groups' &&
-                          'border-primary/50 bg-primary/8 text-primary'
-                      )}
-                    >
-                      <RadioGroupItem
-                        id='key-routing-groups'
-                        value='groups'
-                        className='sr-only'
-                      />
-                      <Network aria-hidden='true' className='size-4 shrink-0' />
-                      <span className='text-sm font-medium'>
-                        {t('Group routing')}
-                      </span>
-                    </Label>
+                    {[
+                      {
+                        value: 'template',
+                        label: t('Use template'),
+                        icon: Sparkles,
+                      },
+                      {
+                        value: 'single',
+                        label: t('Single group'),
+                        icon: Layers3,
+                      },
+                      {
+                        value: 'groups',
+                        label: t('Group routing'),
+                        icon: Network,
+                      },
+                    ].map(({ value, label, icon: Icon }) => {
+                      if (value === 'template' && !showTemplateMode) return null
+                      return (
+                        <Label
+                          key={value}
+                          htmlFor={`key-routing-${value}`}
+                          className={cn(
+                            'text-muted-foreground hover:text-foreground has-focus-visible:ring-ring min-h-8 min-w-0 cursor-pointer justify-center gap-1.5 rounded-lg px-1.5 py-1.5 text-center transition-colors has-focus-visible:ring-2 sm:px-3',
+                            routingMode === value &&
+                              'bg-popover text-primary ring-border/60 shadow-sm ring-1 dark:bg-primary/15 dark:ring-primary/30'
+                          )}
+                        >
+                          <RadioGroupItem
+                            id={`key-routing-${value}`}
+                            value={value}
+                            className='sr-only'
+                          />
+                          <Icon
+                            aria-hidden='true'
+                            className='hidden size-4 shrink-0 sm:block'
+                          />
+                          <span className='min-w-0 text-sm leading-5 font-medium wrap-anywhere'>
+                            {label}
+                          </span>
+                        </Label>
+                      )
+                    })}
                   </RadioGroup>
                 </div>
                 {selectedSmartRoutingTemplateIsApplied && (
-                  <div className='space-y-2'>
-                    <Label htmlFor='key-routing-template-select'>
-                      {t('Routing template')}
-                    </Label>
-                    <Select
-                      value={selectedSmartRoutingTemplateId ?? undefined}
-                      onValueChange={(templateId) => {
-                        if (templateId) {
-                          applySmartRoutingTemplate(templateId)
-                        }
-                      }}
-                    >
-                      <SelectTrigger
-                        id='key-routing-template-select'
-                        aria-label={t('Routing template')}
+                  <>
+                    <div className='min-w-0 space-y-2'>
+                      <Label htmlFor='key-routing-template-select'>
+                        {t('Routing template')}
+                      </Label>
+                      <Select
+                        value={selectedSmartRoutingTemplateId}
+                        onValueChange={(templateId) => {
+                          if (templateId) applySmartRoutingTemplate(templateId)
+                        }}
                       >
-                        <Sparkles className='text-muted-foreground size-4' />
-                        <SelectValue>
-                          {selectedSmartRoutingTemplate?.name ||
-                            selectedSmartRoutingTemplateId}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent alignItemWithTrigger={false}>
-                        <SelectGroup>
-                          {smartRoutingTemplates.map((template) => (
-                            <SelectItem key={template.id} value={template.id}>
-                              {template.name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
-                    {selectedSmartRoutingTemplateIsApplied &&
-                      selectedSmartRoutingTemplate?.description && (
-                        <p className='text-muted-foreground text-xs'>
+                        <SelectTrigger
+                          id='key-routing-template-select'
+                          aria-label={t('Routing template')}
+                          className='data-[size=default]:h-10'
+                        >
+                          <Sparkles
+                            className='text-primary size-4'
+                            aria-hidden='true'
+                          />
+                          <SelectValue>
+                            <span className='truncate'>
+                              {selectedSmartRoutingTemplate?.name ||
+                                selectedSmartRoutingTemplateId}
+                            </span>
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent alignItemWithTrigger={false}>
+                          <SelectGroup>
+                            {smartRoutingTemplates.map((template) => (
+                              <SelectItem key={template.id} value={template.id}>
+                                {template.name}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                      {selectedSmartRoutingTemplate?.description && (
+                        <p className='text-muted-foreground text-xs leading-5 wrap-anywhere'>
                           {selectedSmartRoutingTemplate.description}
                         </p>
                       )}
-                  </div>
-                )}
-
-                {selectedSmartRoutingTemplateId && (
-                  <p className='text-muted-foreground text-xs' role='status'>
-                    {t(
-                      'Group routes and model limits stay in sync with this template. Choose another routing mode to configure this key independently.'
-                    )}
-                    {isUpdate &&
-                      apiKeyData?.data?.routing_template_available === false &&
-                      t('Routing template is unavailable')}
-                  </p>
-                )}
-                {selectedSmartRoutingTemplateIsApplied && (
-                  <section
-                    aria-label={t('Template configuration')}
-                    className='bg-muted/30 min-w-0 space-y-3 rounded-md border p-4'
-                  >
-                    <h3 className='text-sm font-medium'>
-                      {t('Template configuration')}
-                    </h3>
-                    <div
-                      className='flex min-w-0 flex-wrap items-center gap-2'
-                      aria-label={t('Group routing rules')}
-                    >
-                      {templateRoutes.map((route) => (
-                        <Badge
-                          key={route.group}
-                          variant={
-                            route.enabled === false ? 'outline' : 'secondary'
-                          }
-                          className='max-w-full break-all whitespace-normal'
-                        >
-                          {route.group}
-                          {route.enabled === false && ` · ${t('Disabled')}`}
-                        </Badge>
-                      ))}
                     </div>
-                    <dl className='space-y-2 text-xs'>
-                      <div className='flex flex-wrap items-start justify-between gap-2'>
-                        <dt className='text-muted-foreground'>
-                          {t('Model Limits')}
-                        </dt>
-                        <dd className='flex min-w-0 flex-wrap gap-1'>
-                          {templateModels.length === 0
-                            ? t('All models')
-                            : templateModels.map((model) => (
-                                <Badge
-                                  key={model}
-                                  variant='outline'
-                                  className='max-w-full break-all whitespace-normal'
-                                >
-                                  {model}
-                                </Badge>
-                              ))}
-                        </dd>
-                      </div>
-                      <div className='flex items-center justify-between gap-2'>
-                        <dt className='text-muted-foreground'>
-                          {t('Group affinity')}
-                        </dt>
-                        <dd>
-                          {(selectedSmartRoutingTemplate?.group_route_sticky ??
-                          form.getValues('group_route_sticky'))
-                            ? t('Enabled')
-                            : t('Disabled')}
-                        </dd>
-                      </div>
-                    </dl>
-                  </section>
+                    <RoutingTemplatePreview
+                      routes={templateRoutes}
+                      groups={groupsRaw}
+                      models={templateModels}
+                      sticky={
+                        selectedSmartRoutingTemplate?.group_route_sticky ??
+                        form.getValues('group_route_sticky') ??
+                        false
+                      }
+                      unavailable={
+                        apiKeyData?.data?.routing_template_available ===
+                          false &&
+                        apiKeyData.data.routing_template_id ===
+                          selectedSmartRoutingTemplateId
+                      }
+                    />
+                  </>
                 )}
                 {!selectedSmartRoutingTemplateIsApplied &&
                   groupRouteEnabled && (
@@ -1094,7 +1074,7 @@ export function ApiKeysMutateDialog({
                         {routeFields.fields.map((routeField, index) => (
                           <div
                             key={routeField.id}
-                            className='border-border/70 grid min-w-0 gap-3 rounded-md border p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5rem] sm:items-start'
+                            className='border-border/70 bg-background/50 grid min-w-0 gap-3 rounded-xl border p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_5rem] sm:items-start'
                           >
                             <FormField
                               control={form.control}
@@ -1318,7 +1298,9 @@ export function ApiKeysMutateDialog({
                         name='group'
                         render={({ field }) => (
                           <FormItem className='flex min-h-0 flex-col gap-2 lg:min-h-64 lg:flex-1'>
-                            <FormLabel>{t('Group')}</FormLabel>
+                            <FormLabel className='sr-only'>
+                              {t('Group')}
+                            </FormLabel>
                             <FormControl>
                               <ApiKeyGroupCombobox
                                 inline
@@ -1421,12 +1403,17 @@ export function ApiKeysMutateDialog({
             )}
             <div
               data-slot='key-settings-panel'
-              className='flex min-h-0 min-w-0 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain lg:ps-1 lg:pe-1'
+              className={cn(
+                'divide-border/70 flex min-h-0 min-w-0 flex-col divide-y px-4 sm:px-6 lg:overflow-y-auto lg:overscroll-contain',
+                showRouting &&
+                  'border-border/70 bg-muted/20 border-t lg:border-s lg:border-t-0 dark:bg-background/20',
+                !showSettings && 'hidden'
+              )}
             >
               {showBasic && (
-                <SideDrawerSection className='border-border/70 bg-muted/10 shrink-0 gap-4 rounded-xl border p-4 last:border-b last:pb-4'>
+                <SideDrawerSection className='shrink-0 gap-4 py-5 last:pb-5'>
                   <SideDrawerSectionHeader
-                    className='items-center'
+                    className='min-h-10 items-center gap-2.5'
                     title={t('Basic Information')}
                     icon={<KeyRound className='size-4' />}
                     iconTone='info'
@@ -1466,6 +1453,7 @@ export function ApiKeysMutateDialog({
                             <FormControl>
                               <Input
                                 {...field}
+                                className='h-9'
                                 placeholder={t('Enter a name')}
                               />
                             </FormControl>
@@ -1486,6 +1474,7 @@ export function ApiKeysMutateDialog({
                                 {...field}
                                 type='number'
                                 min='1'
+                                className='h-9'
                                 placeholder={t('Number of keys to create')}
                                 onChange={(e) =>
                                   field.onChange(
@@ -1527,12 +1516,12 @@ export function ApiKeysMutateDialog({
                                 className='min-w-0 [&_input[type=time]]:w-24 sm:[&_input[type=time]]:w-32'
                               />
                             </FormControl>
-                            <div className='grid grid-cols-4 gap-2 sm:flex'>
+                            <div className='grid grid-cols-4 gap-1.5'>
                               <Button
                                 type='button'
                                 variant='outline'
                                 size='sm'
-                                className='px-2 text-xs sm:px-3 sm:text-sm'
+                                className='h-auto min-h-8 px-1 text-xs wrap-anywhere whitespace-normal'
                                 onClick={() => handleSetExpiry(0, 0, 0)}
                               >
                                 {t('Never')}
@@ -1541,7 +1530,7 @@ export function ApiKeysMutateDialog({
                                 type='button'
                                 variant='outline'
                                 size='sm'
-                                className='px-2 text-xs sm:px-3 sm:text-sm'
+                                className='h-auto min-h-8 px-1 text-xs wrap-anywhere whitespace-normal'
                                 onClick={() => handleSetExpiry(1, 0, 0)}
                               >
                                 {t('1 Month')}
@@ -1550,7 +1539,7 @@ export function ApiKeysMutateDialog({
                                 type='button'
                                 variant='outline'
                                 size='sm'
-                                className='px-2 text-xs sm:px-3 sm:text-sm'
+                                className='h-auto min-h-8 px-1 text-xs wrap-anywhere whitespace-normal'
                                 onClick={() => handleSetExpiry(0, 1, 0)}
                               >
                                 {t('1 Day')}
@@ -1559,7 +1548,7 @@ export function ApiKeysMutateDialog({
                                 type='button'
                                 variant='outline'
                                 size='sm'
-                                className='px-2 text-xs sm:px-3 sm:text-sm'
+                                className='h-auto min-h-8 px-1 text-xs wrap-anywhere whitespace-normal'
                                 onClick={() => handleSetExpiry(0, 0, 1)}
                               >
                                 {t('1 Hour')}
@@ -1574,9 +1563,9 @@ export function ApiKeysMutateDialog({
                 </SideDrawerSection>
               )}
               {(!isBatch || batchFields.includes('quota')) && (
-                <SideDrawerSection className='border-border/70 bg-muted/10 shrink-0 gap-4 rounded-xl border p-4 last:border-b last:pb-4'>
+                <SideDrawerSection className='shrink-0 gap-4 py-5 last:pb-5'>
                   <SideDrawerSectionHeader
-                    className='items-center'
+                    className='items-center gap-2.5'
                     title={t('Quota Settings')}
                     icon={<WalletCards className='size-4' />}
                     iconTone='success'
@@ -1648,17 +1637,17 @@ export function ApiKeysMutateDialog({
                   open={advancedOpen}
                   onOpenChange={setAdvancedOpen}
                 >
-                  <SideDrawerSection className='border-border/70 bg-muted/10 shrink-0 gap-4 rounded-xl border p-4 last:border-b last:pb-4'>
+                  <SideDrawerSection className='shrink-0 gap-4 py-5 last:pb-5'>
                     <CollapsibleTrigger
                       render={
                         <button
                           type='button'
-                          className='hover:bg-muted/40 flex w-full items-center gap-3 rounded-md py-1.5 text-left transition-colors'
+                          className='hover:text-primary focus-visible:ring-ring flex w-full cursor-pointer items-center gap-3 rounded-md text-start transition-colors focus-visible:ring-2'
                         />
                       }
                     >
                       <SideDrawerSectionHeader
-                        className='flex-1'
+                        className='flex-1 items-center gap-2.5'
                         title={t('Advanced Settings')}
                         description={t('Set API key access restrictions')}
                         icon={<Settings2 className='size-4' />}

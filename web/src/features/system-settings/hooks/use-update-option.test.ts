@@ -33,6 +33,14 @@ describe('system option status refresh', () => {
     assert.equal(shouldRefreshStatusForOption('Logo'), true)
     assert.equal(shouldRefreshStatusForOption('SystemName'), true)
     assert.equal(shouldRefreshStatusForOption('Footer'), true)
+    assert.equal(
+      shouldRefreshStatusForOption('general_setting.color_preset'),
+      true
+    )
+    assert.equal(
+      shouldRefreshStatusForOption('general_setting.partnership_link'),
+      true
+    )
   })
 
   test('does not refresh status for unrelated private options', () => {

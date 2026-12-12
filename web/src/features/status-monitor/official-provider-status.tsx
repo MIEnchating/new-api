@@ -49,6 +49,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { toIntlLocale } from '@/i18n/languages'
+import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
 import {
@@ -80,14 +81,14 @@ const INDICATOR_META: Record<
     label: 'Operational',
     variant: 'success',
     icon: CheckCircle2,
-    iconClassName: 'text-status-success',
+    iconClassName: 'text-success',
     iconSurfaceClassName: 'bg-success/10',
   },
   minor: {
     label: 'Minor outage',
     variant: 'warning',
     icon: AlertTriangle,
-    iconClassName: 'text-status-warning',
+    iconClassName: 'text-warning',
     iconSurfaceClassName: 'bg-warning/10',
   },
   major: {
@@ -167,13 +168,13 @@ function getComponentVariant(status: string): StatusVariant {
 function getComponentDotClass(status: string) {
   switch (getComponentVariant(status)) {
     case 'success':
-      return 'bg-status-success'
+      return 'bg-success'
     case 'info':
       return 'bg-info'
     case 'danger':
       return 'bg-destructive'
     default:
-      return 'bg-status-warning'
+      return 'bg-warning'
   }
 }
 
@@ -184,8 +185,8 @@ function ProviderComponentRow(props: {
   const { t } = useTranslation()
   const variant = getComponentVariant(props.component.status)
   const content = (
-    <div className='bg-muted/20 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-3 py-2.5'>
-      <div className='flex min-w-0 flex-1 items-start gap-2.5'>
+    <div className='border-border/60 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b py-2.5'>
+      <div className='flex min-w-0 flex-[1_1_8rem] items-start gap-2.5'>
         <span
           className={cn(
             'mt-1.5 size-1.5 shrink-0 rounded-full',
@@ -260,24 +261,24 @@ function OfficialSummaryMetric(props: {
   return (
     <div
       className={cn(
-        'bg-card flex min-w-0 items-center gap-3 rounded-xl border px-3 py-3 shadow-xs sm:px-4',
+        'flex min-w-0 items-center gap-2 px-1 py-2 sm:gap-3 sm:px-4 md:border-l md:first:border-l-0',
         props.className
       )}
     >
       <span
         className={cn(
           'flex size-8 shrink-0 items-center justify-center rounded-md',
-          props.tone === 'success' && 'bg-success/10 text-status-success',
-          props.tone === 'warning' && 'bg-warning/10 text-status-warning',
+          props.tone === 'success' && 'bg-success/10 text-success',
+          props.tone === 'warning' && 'bg-warning/10 text-warning',
           props.tone === 'danger' && 'bg-destructive/10 text-destructive',
           (!props.tone || props.tone === 'default') &&
-            'bg-muted text-muted-foreground'
+            'bg-primary/10 text-primary'
         )}
       >
         <Icon aria-hidden='true' className='size-4' />
       </span>
       <div className='min-w-0'>
-        <div className='text-lg font-semibold tabular-nums'>{props.value}</div>
+        <div className='text-xl font-semibold tabular-nums'>{props.value}</div>
         <div className='text-muted-foreground text-xs leading-5 [overflow-wrap:anywhere]'>
           {props.label}
         </div>
@@ -319,47 +320,41 @@ function ProviderCard({ provider }: { provider: OfficialProviderStatus }) {
 
   return (
     <article className='bg-card flex min-w-0 flex-col overflow-hidden rounded-xl border shadow-xs'>
-      <header className='flex flex-col gap-3 p-4 sm:p-5'>
-        <div className='flex min-w-0 flex-col items-start gap-3'>
+      <header className='flex flex-col gap-2 p-4 sm:p-5'>
+        <div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
           <div className='flex min-w-0 items-center gap-3'>
             <span
-              className={cn(
-                'flex size-10 shrink-0 items-center justify-center rounded-xl',
-                meta.iconSurfaceClassName
-              )}
+              aria-hidden
+              className='flex size-8 shrink-0 items-center justify-center'
             >
-              <StatusIcon
-                aria-hidden='true'
-                className={cn('size-5', meta.iconClassName)}
-              />
+              {getLobeIcon(provider.provider, 26)}
             </span>
             <h3 className='min-w-0 text-base leading-6 font-semibold [overflow-wrap:anywhere]'>
               {provider.provider}
             </h3>
           </div>
-          <div className='flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2'>
-            <StatusBadge
-              variant={meta.variant}
-              copyable={false}
-              type='text'
-              showDot
-              className={cn(
-                'h-auto gap-1.5 rounded-md px-2 py-1 text-xs leading-5 whitespace-normal',
-                meta.iconSurfaceClassName
-              )}
-            >
-              {t(meta.label)}
-            </StatusBadge>
-            {activeIncidents.length > 0 ? (
-              <span className='text-muted-foreground text-xs tabular-nums'>
-                {t('Active incidents')}
-                <span className='bg-muted text-foreground ml-2 inline-flex min-w-5 items-center justify-center rounded-md px-1.5 py-0.5 font-medium'>
-                  {activeIncidents.length}
-                </span>
-              </span>
-            ) : null}
-          </div>
+          <StatusBadge
+            variant={meta.variant}
+            copyable={false}
+            type='text'
+            className={cn(
+              'h-auto gap-1.5 rounded-md px-2 py-1 text-xs leading-5 whitespace-normal',
+              meta.iconSurfaceClassName,
+              meta.iconClassName
+            )}
+          >
+            <StatusIcon aria-hidden className='size-3.5 shrink-0' />
+            {t(meta.label)}
+          </StatusBadge>
         </div>
+        {activeIncidents.length > 0 ? (
+          <span className='text-muted-foreground text-xs tabular-nums'>
+            {t('Active incidents')}
+            <span className='bg-muted text-foreground ml-2 inline-flex min-w-5 items-center justify-center rounded-md px-1.5 py-0.5 font-medium'>
+              {activeIncidents.length}
+            </span>
+          </span>
+        ) : null}
         {provider.available &&
         effectiveIndicator !== 'none' &&
         provider.description ? (
@@ -491,7 +486,7 @@ function ProviderCard({ provider }: { provider: OfficialProviderStatus }) {
         <div className='text-muted-foreground bg-muted/20 mx-4 mb-3 flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm'>
           <CheckCircle2
             aria-hidden='true'
-            className='text-status-success size-4 shrink-0'
+            className='text-success size-4 shrink-0'
           />
           <span>{t('No active incidents')}</span>
         </div>
@@ -507,7 +502,7 @@ function ProviderCard({ provider }: { provider: OfficialProviderStatus }) {
             data-press-animation='none'
             className='hover:text-foreground text-muted-foreground focus-visible:ring-ring flex w-full min-w-0 items-center justify-between gap-3 rounded-md py-3 text-left transition-colors outline-none focus-visible:ring-2 focus-visible:ring-inset'
           >
-            <span className='text-sm font-medium'>
+            <span className='text-foreground text-sm font-medium'>
               {t('Service components')}
             </span>
             <div className='flex shrink-0 items-center gap-2'>
@@ -525,8 +520,8 @@ function ProviderCard({ provider }: { provider: OfficialProviderStatus }) {
           <CollapsibleContent className='pb-4'>
             <div
               className={cn(
-                'grid min-w-0 gap-2',
-                serviceComponents.length > 1 && '@min-[22rem]:grid-cols-2'
+                'grid min-w-0 gap-x-6',
+                serviceComponents.length > 1 && '@min-[29rem]:grid-cols-2'
               )}
             >
               {serviceComponents.map((component) => (
@@ -540,8 +535,8 @@ function ProviderCard({ provider }: { provider: OfficialProviderStatus }) {
           </CollapsibleContent>
         </Collapsible>
       ) : null}
-      <footer className='bg-muted/20 mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t px-4 py-3 sm:px-5'>
-        <div className='text-muted-foreground flex min-w-0 flex-col gap-1 text-xs'>
+      <footer className='bg-muted/30 mt-auto flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t px-4 py-3 sm:px-5'>
+        <div className='text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs'>
           <p>{t('Official check time')}</p>
           <p className='flex items-center gap-1.5 leading-5 tabular-nums'>
             <Clock3 aria-hidden='true' className='size-3.5 shrink-0' />
@@ -691,7 +686,7 @@ export function OfficialProviderStatuses(props: {
         {providers.length > 0 ? (
           <section
             aria-label={t('Official provider status')}
-            className='grid grid-cols-2 gap-3 lg:grid-cols-4'
+            className='grid grid-cols-2 gap-2 border-b pb-3 md:grid-cols-4 md:gap-0'
           >
             <OfficialSummaryMetric
               label={t('Operational')}

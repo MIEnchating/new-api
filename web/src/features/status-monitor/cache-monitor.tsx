@@ -24,7 +24,6 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { StatusBadge, type StatusVariant } from '@/components/status-badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card'
 import { IconBadge, type IconBadgeTone } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
@@ -42,6 +41,7 @@ function MonitorMetric(props: {
   value: string
   description: string
   icon: LucideIcon
+  iconTone: IconBadgeTone
   status?: MonitorHealth['overall']
 }) {
   const { t } = useTranslation()
@@ -61,46 +61,43 @@ function MonitorMetric(props: {
     unknown: t('No data or insufficient samples'),
   }[status]
   return (
-    <Card
-      data-card-hover='false'
-      role='article'
+    <article
       aria-label={props.label}
-      className='relative min-w-0 gap-2 rounded-xl py-3 shadow-none ring-inset sm:gap-4 sm:py-5'
+      className='flex min-w-0 items-center gap-3 px-2 @min-[36rem]/summary:px-4 @min-[60rem]/summary:px-6'
     >
-      <CardHeader className='flex min-w-0 flex-row items-start justify-between gap-2 px-3 sm:items-center sm:px-5'>
-        <CardTitle className='text-muted-foreground flex min-h-8 items-start gap-1.5 text-[11px] leading-4 font-medium sm:min-h-0 sm:text-sm'>
+      <IconBadge
+        tone={props.iconTone}
+        size='lg'
+        className='hidden @min-[48rem]/summary:flex'
+      >
+        <Icon />
+      </IconBadge>
+      <div className='flex min-w-0 flex-1 flex-col gap-1.5'>
+        <div className='flex min-h-8 items-center gap-1.5 text-[11px] leading-4 font-medium @min-[36rem]/summary:min-h-5 @min-[36rem]/summary:text-sm @min-[60rem]/summary:justify-between'>
           <span
             role='img'
             aria-label={statusLabel}
             className={cn(
-              'mt-1 size-1.5 shrink-0 rounded-full sm:hidden',
+              'size-1.5 shrink-0 rounded-full @min-[36rem]/summary:hidden',
               status === 'healthy' && 'bg-success',
               status === 'warning' && 'bg-warning',
               status === 'critical' && 'bg-destructive',
               status === 'unknown' && 'bg-muted-foreground/40'
             )}
           />
-          {props.label}
-        </CardTitle>
-        <IconBadge tone={tone} size='sm' className='hidden sm:flex'>
-          <Icon />
-        </IconBadge>
-      </CardHeader>
-      <CardContent className='flex min-w-0 flex-col gap-2 px-3 sm:gap-3 sm:px-5'>
-        <p
-          className={cn(
-            'text-xl leading-none font-semibold tracking-tight tabular-nums sm:text-3xl',
-            status === 'healthy' && 'text-success',
-            status === 'warning' && 'text-warning',
-            status === 'critical' && 'text-destructive',
-            status === 'unknown' && 'text-muted-foreground'
-          )}
-        >
-          {props.value}
-        </p>
-        <div className='flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1'>
-          <p className='text-muted-foreground sr-only text-[10px] leading-4 sm:not-sr-only sm:text-xs'>
+          <span className='min-w-0 wrap-anywhere'>{props.label}</span>
+          <span className='text-muted-foreground sr-only text-right text-xs font-normal @min-[60rem]/summary:not-sr-only'>
             {props.description}
+          </span>
+        </div>
+        <div className='flex items-center justify-between gap-2'>
+          <p
+            className={cn(
+              'min-w-0 text-lg leading-6 font-semibold tabular-nums wrap-anywhere @min-[36rem]/summary:text-2xl @min-[36rem]/summary:leading-7',
+              status === 'unknown' && 'text-muted-foreground'
+            )}
+          >
+            {props.value}
           </p>
           <StatusBadge
             label={statusLabel}
@@ -108,11 +105,11 @@ function MonitorMetric(props: {
             type='text'
             copyable={false}
             showDot
-            className='hidden text-xs sm:inline-flex'
+            className='text-muted-foreground hidden text-xs @min-[36rem]/summary:inline-flex'
           />
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </article>
   )
 }
 
@@ -144,15 +141,11 @@ export function CacheMonitor(props: {
   if (props.loading) {
     return (
       <section
-        className='flex h-full min-h-0 flex-col gap-5 overflow-hidden'
+        className='flex h-full min-h-0 flex-col gap-3 overflow-hidden'
         aria-busy='true'
       >
-        <div className='grid shrink-0 grid-cols-3 gap-2 sm:gap-4'>
-          {['success', 'ttft', 'cache'].map((key) => (
-            <Skeleton key={key} className='h-24 rounded-xl sm:h-40' />
-          ))}
-        </div>
-        <Skeleton className='min-h-0 flex-1 rounded-2xl' />
+        <Skeleton className='h-20 shrink-0 rounded-lg sm:h-22' />
+        <Skeleton className='min-h-0 flex-1 rounded-lg' />
       </section>
     )
   }
@@ -166,7 +159,7 @@ export function CacheMonitor(props: {
   }
   if (groups.length === 0) return <EmptyState title={t('No data')} />
   return (
-    <section className='flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden py-1 sm:gap-4 [@media(max-height:700px)]:overflow-y-auto'>
+    <section className='flex h-full min-h-0 min-w-0 flex-col gap-3 overflow-hidden [@media(max-height:700px)]:overflow-y-auto'>
       {props.failed ? (
         <Alert className='shrink-0' variant='destructive'>
           <AlertDescription>
@@ -174,9 +167,10 @@ export function CacheMonitor(props: {
           </AlertDescription>
         </Alert>
       ) : null}
-      <div className='grid shrink-0 grid-cols-3 gap-2 sm:gap-4'>
+      <div className='bg-muted/40 @container/summary grid shrink-0 grid-cols-3 divide-x rounded-lg border py-3 sm:py-4'>
         <MonitorMetric
           icon={Activity}
+          iconTone='primary'
           label={t('Success rate')}
           value={formatMonitorPercent(
             errorRate == null ? null : 100 - errorRate
@@ -186,6 +180,7 @@ export function CacheMonitor(props: {
         />
         <MonitorMetric
           icon={Timer}
+          iconTone='chart-4'
           label={t('Average TTFT')}
           value={formatMonitorLatency(summary?.health.avg_ttft_ms)}
           description={t('Time to first token')}
@@ -193,6 +188,7 @@ export function CacheMonitor(props: {
         />
         <MonitorMetric
           icon={DatabaseZap}
+          iconTone='chart-2'
           label={t('Cache rate')}
           value={formatMonitorPercent(
             summary?.has_data ? summary.cache_hit_rate : null

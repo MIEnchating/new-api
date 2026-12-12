@@ -16,25 +16,21 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  ChartNoAxesColumnIncreasing,
-  Gift,
-  PackageOpen,
-  Sparkles,
-  Trophy,
-} from 'lucide-react'
-import { motion, useReducedMotion } from 'motion/react'
+import { CrownIcon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
+import { ChartNoAxesColumnIncreasing } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
-import { IconBadge } from '@/components/ui/icon-badge'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { LotteryGift } from './lottery-gift'
+import type { lotteryOdds } from './lottery-odds'
 import type { LotteryPrize } from './types'
 
 function customPrizeName(prize: LotteryPrize): string | undefined {
@@ -51,59 +47,100 @@ function customPrizeName(prize: LotteryPrize): string | undefined {
 
 export function LotteryPrizeShowcase(props: {
   prizes: LotteryPrize[]
+  odds: ReturnType<typeof lotteryOdds>
   pityEnabled: boolean
   drawing: boolean
+  batch: boolean
+  prizeType?: string
   revealedQuota?: number
 }) {
   const { t, i18n } = useTranslation()
-  const reducedMotion = useReducedMotion()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const percent = new Intl.NumberFormat(locale, { style: 'percent' })
+  const percent = new Intl.NumberFormat(locale, {
+    style: 'percent',
+    maximumFractionDigits: 2,
+  })
   const formatAmount = (amount: number) =>
     formatCurrencyFromUSD(amount, { locale, abbreviate: false })
 
-  let grandPrize: LotteryPrize | undefined
-  for (const prize of props.prizes) {
-    if (prize.probability > 0 && prize.amount > (grandPrize?.amount ?? 0)) {
-      grandPrize = prize
-    }
-  }
+  const grandPrize = props.odds.grandPrize
   const grandPrizeName = grandPrize && customPrizeName(grandPrize)
   const revealedQuota = props.revealedQuota
   const revealed = revealedQuota !== undefined
   const won = (revealedQuota ?? 0) > 0
   const restingPhase = revealed ? 'revealed' : 'idle'
   const phase = props.drawing ? 'drawing' : restingPhase
-  const shaking = props.drawing && !reducedMotion
-  let StageIcon = Trophy
+  const hasStage = Boolean(grandPrize) || phase !== 'idle'
+  const jackpot =
+    won && !props.batch && props.odds.grandPrizeTypes.has(props.prizeType ?? '')
+  let heading = t('Grand prize')
+  let amount = grandPrize && formatAmount(grandPrize.amount)
   if (props.drawing) {
-    StageIcon = Gift
+    amount = t('Drawing...')
   } else if (revealed) {
-    StageIcon = won ? Sparkles : PackageOpen
+    amount = won ? formatQuota(revealedQuota) : t('No prize this time')
+    if (props.batch) heading = t('Batch draw results')
+    else if (!jackpot) heading = won ? t('Won') : t('Result')
   }
 
   return (
-    <div
-      className={cn(
-        'to-card flex h-full min-w-0 flex-col rounded-2xl border bg-linear-to-br p-3.5 sm:p-4',
-        props.drawing && 'border-primary/25 from-primary/10',
-        !props.drawing &&
-          grandPrize &&
-          'border-amber-200/75 from-amber-50 dark:border-amber-300/20 dark:from-amber-950/45',
-        !props.drawing && !grandPrize && 'border-border from-muted/50'
+    <div className='relative flex h-full min-w-0 items-center justify-center'>
+      {hasStage && (
+        <div className='relative w-[53%] max-w-72 shrink-0'>
+          <div
+            aria-hidden='true'
+            className={cn('lottery-orbit', jackpot && 'lottery-jackpot')}
+          />
+          <LotteryGift drawing={props.drawing} revealed={revealed} won={won} />
+        </div>
       )}
-    >
-      <div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
-        {grandPrize && (
-          <div className='flex min-w-0 flex-wrap items-baseline gap-x-2'>
-            <h3 className='text-sm font-semibold [overflow-wrap:anywhere] text-amber-900 dark:text-amber-200'>
-              {t('Grand prize')}
-            </h3>
-            {phase !== 'idle' && (
-              <span className='text-muted-foreground text-sm font-medium [overflow-wrap:anywhere] tabular-nums'>
-                {formatAmount(grandPrize.amount)}
-              </span>
+      <div className='relative flex min-w-0 flex-1 flex-col items-center gap-3 text-center [overflow-wrap:anywhere]'>
+        {hasStage && (
+          <div
+            data-testid='lottery-prize-stage'
+            data-state={phase}
+            aria-busy={props.drawing}
+            className='flex min-h-18 w-full flex-col items-center justify-center gap-1.5 @min-[46rem]/lottery:min-h-24'
+          >
+            {!props.drawing && (
+              <h3 className='flex flex-wrap items-center justify-center gap-x-1.5 text-sm font-semibold text-blue-950 dark:text-blue-100'>
+                {(!revealed || jackpot) && (
+                  <HugeiconsIcon
+                    icon={CrownIcon}
+                    aria-hidden='true'
+                    className='size-5 fill-amber-300 text-amber-600 dark:text-amber-400'
+                  />
+                )}
+                {heading}
+              </h3>
             )}
+            <div
+              key={phase}
+              className={cn(
+                'max-w-full',
+                revealed &&
+                  'motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-75 motion-safe:duration-300'
+              )}
+            >
+              <p
+                className={cn(
+                  'font-bold tracking-tight text-blue-950 tabular-nums dark:text-blue-50',
+                  props.drawing || (revealed && !won)
+                    ? 'text-lg sm:text-xl'
+                    : 'text-4xl leading-tight @min-[46rem]/lottery:text-5xl @min-[60rem]/lottery:text-6xl',
+                  won && 'text-blue-700 dark:text-blue-200',
+                  jackpot && 'text-amber-700 dark:text-amber-300',
+                  props.drawing && 'motion-safe:animate-pulse'
+                )}
+              >
+                {amount}
+              </p>
+              {phase === 'idle' && grandPrizeName && (
+                <p className='mt-1 text-sm text-slate-600 dark:text-blue-100'>
+                  {grandPrizeName}
+                </p>
+              )}
+            </div>
           </div>
         )}
         <Dialog
@@ -127,11 +164,14 @@ export function LotteryPrizeShowcase(props: {
           trigger={
             <Button
               type='button'
-              variant='outline'
+              variant='ghost'
               size='sm'
-              className='bg-background/80 ms-auto h-auto min-h-9 max-w-full rounded-lg px-2.5 py-1.5 text-xs [overflow-wrap:anywhere] whitespace-normal'
+              className='bg-background/65 hover:bg-background h-auto min-h-9 max-w-full rounded-full px-3 py-1.5 text-xs [overflow-wrap:anywhere] whitespace-normal'
             >
-              <ChartNoAxesColumnIncreasing aria-hidden='true' />
+              <ChartNoAxesColumnIncreasing
+                data-icon='inline-start'
+                aria-hidden='true'
+              />
               {t('Draw probabilities')}
             </Button>
           }
@@ -165,100 +205,27 @@ export function LotteryPrizeShowcase(props: {
               },
               {
                 id: 'probability',
-                header: t('Probability'),
+                header: t('Base odds'),
                 className: 'text-end',
                 cellClassName: 'text-end tabular-nums',
                 cell: (prize) => percent.format(prize.probability / 100),
               },
+              ...(props.pityEnabled
+                ? [
+                    {
+                      id: 'long-run',
+                      header: t('Long-run odds with guarantee'),
+                      className: 'text-end whitespace-normal',
+                      cellClassName: 'text-end font-medium tabular-nums',
+                      cell: (_prize: LotteryPrize, index: number) =>
+                        percent.format(props.odds.longRun[index]),
+                    },
+                  ]
+                : []),
             ]}
           />
         </Dialog>
       </div>
-      {(grandPrize || phase !== 'idle') && (
-        <div
-          className='flex min-h-24 w-full flex-1 items-center justify-center gap-4 px-1 pt-2 sm:gap-6 @min-[46rem]/lottery:min-h-36'
-          data-testid='lottery-prize-stage'
-          data-state={phase}
-          aria-busy={props.drawing}
-        >
-          <div className='relative isolate shrink-0'>
-            <div
-              aria-hidden='true'
-              className={cn(
-                'pointer-events-none absolute -inset-1.5 -z-10 rounded-[1.15rem] border sm:-inset-2 sm:rounded-3xl',
-                props.drawing
-                  ? 'border-primary/20'
-                  : 'border-amber-300/55 dark:border-amber-300/20'
-              )}
-            />
-            <motion.div
-              key={phase}
-              aria-hidden='true'
-              data-testid='lottery-prize-emblem'
-              initial={
-                revealed && !reducedMotion
-                  ? { opacity: 0, scale: 0.72, y: 8 }
-                  : false
-              }
-              animate={
-                shaking
-                  ? {
-                      rotate: [0, -12, 11, -7, 6, 0],
-                      y: [0, -5, -10, -5, -2, 0],
-                    }
-                  : { opacity: 1, scale: 1, y: 0 }
-              }
-              transition={
-                shaking
-                  ? { duration: 0.82, repeat: Infinity }
-                  : { duration: reducedMotion ? 0 : 0.32 }
-              }
-            >
-              <IconBadge
-                tone={props.drawing ? 'primary' : 'warning'}
-                className={cn(
-                  'size-14 rounded-2xl ring-1 ring-inset sm:size-[4.5rem] [&>svg]:size-7 sm:[&>svg]:size-9',
-                  props.drawing
-                    ? 'ring-primary/25'
-                    : 'bg-amber-100/90 text-amber-800 ring-amber-400/30 dark:bg-amber-300/10 dark:text-amber-300'
-                )}
-              >
-                <StageIcon />
-              </IconBadge>
-            </motion.div>
-          </div>
-          {props.drawing ? (
-            <p className='text-primary min-w-0 text-base font-semibold [overflow-wrap:anywhere] sm:text-lg'>
-              {t('Drawing...')}
-            </p>
-          ) : revealedQuota !== undefined ? (
-            <div className='motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 min-w-0 motion-safe:duration-300'>
-              <h3 className='text-muted-foreground text-xs font-medium'>
-                {t('Result')}
-              </h3>
-              <p
-                className={cn(
-                  'mt-0.5 font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums',
-                  won ? 'text-3xl sm:text-5xl' : 'text-lg sm:text-2xl'
-                )}
-              >
-                {won ? formatQuota(revealedQuota) : t('No prize this time')}
-              </p>
-            </div>
-          ) : grandPrize ? (
-            <div className='min-w-0'>
-              <p className='text-4xl leading-none font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums sm:text-6xl'>
-                {formatAmount(grandPrize.amount)}
-              </p>
-              {grandPrizeName && (
-                <p className='text-muted-foreground mt-1.5 text-sm [overflow-wrap:anywhere]'>
-                  {grandPrizeName}
-                </p>
-              )}
-            </div>
-          ) : null}
-        </div>
-      )}
     </div>
   )
 }

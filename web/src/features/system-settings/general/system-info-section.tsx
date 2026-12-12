@@ -31,7 +31,10 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
+import { isPartnershipLink } from '@/lib/system-branding'
+import { THEME_PRESETS } from '@/lib/theme-customization'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
 import { FormNavigationGuard } from '../components/form-navigation-guard'
@@ -76,6 +79,8 @@ const _systemInfoSchema = z.object({
   ServerAddress: z.string().optional(),
   general_setting: z.object({
     docs_link: z.string().optional(),
+    color_preset: z.string().optional(),
+    partnership_link: z.string().optional(),
   }),
   TrustedSiteOrigins: trustedSiteOriginsSchema.optional(),
   TaskPublicAddress: z.string().refine(isValidTaskPublicAddress),
@@ -109,6 +114,10 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     ServerAddress: normalizeValue(defaultValues.ServerAddress),
     general_setting: {
       docs_link: normalizeValue(defaultValues.general_setting?.docs_link),
+      color_preset: defaultValues.general_setting?.color_preset || 'default',
+      partnership_link: normalizeValue(
+        defaultValues.general_setting?.partnership_link
+      ),
     },
     TrustedSiteOrigins: normalizeValue(defaultValues.TrustedSiteOrigins),
     TaskPublicAddress: normalizeValue(defaultValues.TaskPublicAddress),
@@ -129,6 +138,14 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     ServerAddress: z.string().optional(),
     general_setting: z.object({
       docs_link: z.string().optional(),
+      color_preset: z.string().optional(),
+      partnership_link: z
+        .string()
+        .trim()
+        .refine((value) => !value || isPartnershipLink(value), {
+          error: () => t('Enter a valid HTTPS link'),
+        })
+        .optional(),
     }),
     TrustedSiteOrigins: trustedSiteOriginsSchema.optional(),
     TaskPublicAddress: z.string().refine(isValidTaskPublicAddress, {
@@ -262,6 +279,54 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     <FormDescription>
                       {t(
                         'Public base URL for async task media. Supports a dedicated media domain, port, or Nginx path prefix; falls back to Server Address when empty.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='general_setting.color_preset'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Default site theme')}</FormLabel>
+                    <FormControl>
+                      <NativeSelect {...field}>
+                        {THEME_PRESETS.map((preset) => (
+                          <NativeSelectOption
+                            key={preset.value}
+                            value={preset.value}
+                          >
+                            {t(`preset.${preset.value}`)}
+                          </NativeSelectOption>
+                        ))}
+                      </NativeSelect>
+                    </FormControl>
+                    <FormDescription>
+                      {t('Visitors can override this theme on their device.')}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='general_setting.partnership_link'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Business inquiry link')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder='https://example.com/contact'
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Link to your contact page or form from the Cloud Peaks homepage. Leave blank to hide the contact button.'
                       )}
                     </FormDescription>
                     <FormMessage />

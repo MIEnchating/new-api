@@ -79,6 +79,8 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
     statusSamples.length > 0
       ? t('Success rate')
       : t('No performance data available')
+  const emptyInlineStatus =
+    inlineStatus && !hasSuccessRate && statusSamples.length === 0
 
   return (
     <div
@@ -101,7 +103,8 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
             )}
             className={cn(
               'text-muted-foreground flex items-center justify-between gap-1 text-[11px] leading-4',
-              inlineStatus && 'order-2'
+              inlineStatus && 'order-2',
+              emptyInlineStatus && 'sr-only'
             )}
           >
             <span className={cn(inlineStatus && 'sr-only')}>{t('Status')}</span>
@@ -124,7 +127,8 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
             title={statusLabel}
             className={cn(
               'mt-1 flex h-3 w-24 items-center gap-px',
-              inlineStatus && 'mt-0'
+              inlineStatus && 'mt-0',
+              emptyInlineStatus && 'text-muted-foreground h-auto w-auto'
             )}
           >
             {statusSamples.length > 0 ? (
@@ -139,7 +143,9 @@ export const ModelPerfBadge = memo(function ModelPerfBadge(
                 />
               ))
             ) : (
-              <span className='text-muted-foreground'>—</span>
+              <span className='text-muted-foreground'>
+                {emptyInlineStatus ? t('No data') : '—'}
+              </span>
             )}
           </dd>
         </div>

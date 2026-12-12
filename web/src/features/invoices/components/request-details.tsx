@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Download } from 'lucide-react'
+import { Download, Mail, ReceiptText } from 'lucide-react'
 import { useEffect, useState, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -33,6 +33,7 @@ import {
 } from '@/components/drawer-layout'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import {
   Sheet,
   SheetContent,
@@ -100,10 +101,13 @@ export function InvoiceRequestDetails(props: {
         className={sideDrawerContentClassName('sm:max-w-xl')}
       >
         <SheetHeader className={sideDrawerHeaderClassName('shrink-0 pr-12')}>
-          <SheetTitle>
+          <SheetTitle className='flex items-center gap-2 font-semibold'>
+            <IconBadge tone='primary'>
+              <ReceiptText />
+            </IconBadge>
             {t('Application details')} · #{request.id}
           </SheetTitle>
-          <SheetDescription className='break-all'>
+          <SheetDescription className='[overflow-wrap:anywhere]'>
             {request.title}
           </SheetDescription>
         </SheetHeader>
@@ -114,18 +118,37 @@ export function InvoiceRequestDetails(props: {
             'block space-y-6 [overflow-wrap:anywhere]'
           )}
         >
-          <div className='flex flex-wrap items-center justify-between gap-2'>
-            <StatusBadge
-              copyable={false}
-              variant={invoiceStatusVariants[request.status]}
-              icon={invoiceStatusIcons[request.status]}
-            >
-              {labels[request.status]}
-            </StatusBadge>
-            <InvoiceCopyButton request={request} />
+          <div className='bg-primary/5 border-primary/15 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3'>
+            <div className='min-w-0'>
+              <p className='text-muted-foreground text-xs'>
+                {t('Invoice amount')}
+              </p>
+              <output
+                aria-label={t('Invoice amount')}
+                className='text-2xl font-semibold tracking-tight tabular-nums'
+              >
+                {formatNumber(
+                  request.orders.reduce(
+                    (total, order) => total + order.money,
+                    0
+                  ),
+                  locale
+                )}
+              </output>
+            </div>
+            <div className='flex flex-wrap items-center gap-3'>
+              <StatusBadge
+                copyable={false}
+                variant={invoiceStatusVariants[request.status]}
+                icon={invoiceStatusIcons[request.status]}
+              >
+                {labels[request.status]}
+              </StatusBadge>
+              <InvoiceCopyButton request={request} />
+            </div>
           </div>
           <SideDrawerSection>
-            <dl className='grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2 [&_dd]:mt-1 [&>div]:min-w-0'>
+            <dl className='grid grid-cols-2 gap-x-4 gap-y-4 text-sm [&_dd]:mt-1 [&_dd]:font-medium [&_dt]:text-xs [&>div]:min-w-0'>
               {props.admin && (
                 <div>
                   <dt className='text-muted-foreground'>{t('User')}</dt>
@@ -145,13 +168,13 @@ export function InvoiceRequestDetails(props: {
                     : t('Personal')}
                 </dd>
               </div>
-              <div>
+              <div className='max-sm:col-span-2'>
                 <dt className='text-muted-foreground'>
                   {t('Tax identification number')}
                 </dt>
                 <dd>{request.tax_id || '—'}</dd>
               </div>
-              <div>
+              <div className='max-sm:col-span-2'>
                 <dt className='text-muted-foreground'>{t('Invoice email')}</dt>
                 <dd>{request.email}</dd>
               </div>
@@ -205,18 +228,9 @@ export function InvoiceRequestDetails(props: {
           <SideDrawerSection>
             <div className='flex flex-wrap items-center justify-between gap-2'>
               <SideDrawerSectionHeader title={t('Orders')} />
-              <p className='text-muted-foreground text-sm'>
-                {t('Invoice amount')}:{' '}
-                <span className='text-foreground font-medium tabular-nums'>
-                  {formatNumber(
-                    request.orders.reduce(
-                      (total, order) => total + order.money,
-                      0
-                    ),
-                    locale
-                  )}
-                </span>
-              </p>
+              <span className='bg-muted rounded-md px-2 py-0.5 text-xs font-medium tabular-nums'>
+                {formatNumber(request.orders.length, locale)}
+              </span>
             </div>
             <StaticDataTable
               data={request.orders}
@@ -226,7 +240,9 @@ export function InvoiceRequestDetails(props: {
                   id: 'number',
                   header: t('Order Number'),
                   cell: (order) => (
-                    <span className='break-all'>{order.trade_no}</span>
+                    <span className='font-mono text-xs break-all whitespace-normal'>
+                      {order.trade_no}
+                    </span>
                   ),
                 },
                 {
@@ -317,6 +333,7 @@ export function InvoiceRequestDetails(props: {
                     disabled={email.isPending}
                     onClick={() => email.mutate()}
                   >
+                    <Mail aria-hidden='true' />
                     {email.isPending && t('Sending...')}
                     {!email.isPending &&
                       (sent || (request.email_sent_at ?? 0) > 0
@@ -342,7 +359,11 @@ export function InvoiceRequestDetails(props: {
               </Button>
             </>
           ) : (
-            <Button variant='outline' onClick={props.onClose}>
+            <Button
+              className='col-span-full'
+              variant='outline'
+              onClick={props.onClose}
+            >
               {t('Close')}
             </Button>
           )}

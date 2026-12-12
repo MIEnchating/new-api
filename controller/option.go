@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -87,6 +88,9 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
+		if k == common.AliyunCaptchaCredentialsOption || k == "AliyunCaptchaCredentialsConfigured" {
+			continue
+		}
 		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" {
 			continue
 		}
@@ -111,7 +115,12 @@ func GetOptions(c *gin.Context) {
 	options = append(options, &model.Option{
 		Key: "ResendKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["ResendApiKey"]) != ""),
 	})
+	sealedCaptcha := common.OptionMap[common.AliyunCaptchaCredentialsOption]
 	common.OptionMapRWMutex.Unlock()
+	_, configured := common.OpenAliyunCaptchaCredentials(sealedCaptcha)
+	options = append(options, &model.Option{
+		Key: "AliyunCaptchaCredentialsConfigured", Value: strconv.FormatBool(configured),
+	})
 	// Display the same effective expressions used by pricing and settlement,
 	// including built-in defaults absent from persisted administrator options.
 	for key, values := range map[string]map[string]string{
@@ -330,6 +339,30 @@ func UpdateOption(c *gin.Context) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
+	switch option.Key {
+	case "AliyunCaptchaCredentialsConfigured", "AliyunCaptchaAccessKeyId", "AliyunCaptchaAccessKeySecret":
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	case common.AliyunCaptchaCredentialsOption:
+		raw, ok := option.Value.(string)
+		var credentials common.AliyunCaptchaCredentials
+		if !ok || len(raw) > 2048 || common.UnmarshalJsonStr(raw, &credentials) != nil {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		sealed, err := credentials.Seal()
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if err := model.UpdateOptionsBulk(map[string]string{option.Key: sealed}); err != nil {
+			common.ApiErrorT(c, "Failed to update setting")
+			return
+		}
+		recordManageAudit(c, "option.update", gin.H{"key": option.Key})
+		common.ApiSuccess(c, nil)
+		return
+	}
 	option.Value = optionValueToString(option.Value)
 	if option.Key == "TrustedSiteOrigins" {
 		normalized, normalizeErr := service.NormalizeTrustedSiteOrigins(option.Value.(string))
@@ -403,8 +436,50 @@ func UpdateOption(c *gin.Context) {
 			common.ApiErrorT(c, "Cannot enable WeChat login. Enter the WeChat login settings first.")
 			return
 		}
-	case "TurnstileCheckEnabled":
-		if option.Value == "true" && common.TurnstileSiteKey == "" {
+	case "CaptchaProvider", "AliyunCaptchaRegion", "AliyunCaptchaPrefix", "AliyunCaptchaSceneId", "TurnstileCheckEnabled", "TurnstileSiteKey", "TurnstileSecretKey":
+		common.OptionMapRWMutex.RLock()
+		provider, captcha := common.CaptchaSettingsLocked()
+		sealed := common.OptionMap[common.AliyunCaptchaCredentialsOption]
+		enabled, site, secret := common.TurnstileCheckEnabled, common.TurnstileSiteKey, common.TurnstileSecretKey
+		common.OptionMapRWMutex.RUnlock()
+
+		value := strings.TrimSpace(option.Value.(string))
+		option.Value = value
+		switch option.Key {
+		case "CaptchaProvider":
+			if value != "turnstile" && value != "aliyun" {
+				common.ApiErrorT(c, "Invalid parameters")
+				return
+			}
+			provider = value
+		case "AliyunCaptchaRegion":
+			if value != "cn" && value != "sgp" {
+				common.ApiErrorT(c, "Invalid parameters")
+				return
+			}
+			captcha.Region = value
+		case "AliyunCaptchaPrefix":
+			captcha.Prefix = value
+		case "AliyunCaptchaSceneId":
+			captcha.SceneID = value
+		case "TurnstileCheckEnabled":
+			if value != "true" && value != "false" {
+				common.ApiErrorT(c, "Invalid parameters")
+				return
+			}
+			enabled = value == "true"
+		case "TurnstileSiteKey":
+			site = value
+		case "TurnstileSecretKey":
+			secret = value
+		}
+		if enabled && provider == "aliyun" {
+			if _, configured := common.OpenAliyunCaptchaCredentials(sealed); !captcha.Valid() || !configured {
+				common.ApiErrorT(c, "Check the Alibaba Cloud CAPTCHA settings and AccessKey pair.")
+				return
+			}
+		}
+		if enabled && provider == "turnstile" && (site == "" || secret == "") {
 			common.ApiErrorT(c, "Cannot enable Turnstile verification. Enter the Turnstile settings first.")
 			return
 		}
@@ -417,6 +492,23 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
+	case "general_setting.homepage_template":
+		switch option.Value {
+		case "original", "aurora", "atlas", "studio", "prism", "cobalt", "papaya", "orbit":
+		default:
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+	case "general_setting.partnership_link":
+		link := strings.TrimSpace(option.Value.(string))
+		if link != "" {
+			target, parseErr := url.Parse(link)
+			if parseErr != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil {
+				common.ApiErrorT(c, "Enter a valid HTTPS link")
+				return
+			}
+		}
+		option.Value = link
 	case "theme.frontend":
 		if option.Value != "default" {
 			common.ApiErrorT(c, "The Classic frontend has been removed. The theme can only be set to default")

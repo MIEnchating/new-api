@@ -1,0 +1,149 @@
+.redeem-entry,
+.redeem-success {
+  --sky: color-mix(in srgb, #529aff 16%, transparent);
+  --lilac: color-mix(in srgb, #9780ff 12%, transparent);
+}
+
+.redeem-entry {
+  background: linear-gradient(
+    112deg,
+    var(--sky),
+    transparent 65%,
+    var(--lilac)
+  );
+}
+
+.redeem-success {
+  background:
+    radial-gradient(ellipse 65% 40% at 50% 20%, var(--sky), transparent),
+    linear-gradient(160deg, var(--sky), transparent 48%),
+    linear-gradient(205deg, var(--lilac), transparent 42%), var(--popover);
+}
+
+@media (min-width: 34rem) and (max-height: 30rem) {
+  .redeem-success {
+    max-width: min(36rem, 100% - 2rem);
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .redeem-success [data-slot='dialog-header'] {
+    width: 40%;
+  }
+
+  .redeem-success [data-slot='dialog-body'] {
+    flex: 1;
+  }
+}
+
+.redeem-ticket {
+  background: linear-gradient(115deg, var(--sky), var(--lilac));
+  mask:
+    radial-gradient(circle at left, transparent 7px, black 8px) intersect,
+    radial-gradient(circle at right, transparent 7px, black 8px);
+}
+
+.redeem-action {
+  background: linear-gradient(110deg, #245fea, #5042da);
+  color: white;
+  box-shadow: 0 4px 10px -5px #244ff08c;
+}
+
+.redeem-action:enabled:hover {
+  filter: brightness(1.08);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .redeem-wallet,
+  .redeem-coin,
+  .redeem-sparks {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  .redeem-entry .redeem-wallet {
+    transition: transform 240ms ease-out;
+  }
+
+  .redeem-entry:focus-within .redeem-wallet {
+    transform: translateY(-5px) rotate(6deg);
+  }
+
+  .redeem-entry[aria-busy='true'] .redeem-coin {
+    animation: redeem-deposit 850ms infinite;
+  }
+
+  .redeem-success .redeem-wallet {
+    animation: redeem-land 540ms ease-out backwards;
+    transform-origin: bottom;
+  }
+
+  .redeem-success .redeem-coin {
+    animation: redeem-deposit 650ms 100ms backwards;
+  }
+
+  .redeem-success .redeem-sparks {
+    animation: redeem-burst 520ms 330ms backwards;
+  }
+
+  .redeem-amount {
+    animation: redeem-land 420ms 340ms backwards;
+  }
+
+  .redeem-ticket::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: linear-gradient(
+      110deg,
+      transparent 36%,
+      #ffffff47,
+      transparent 64%
+    );
+    animation: redeem-shine 750ms 510ms both;
+  }
+}
+
+@keyframes redeem-deposit {
+  0% {
+    transform: translateY(-42px) rotate(-30deg) scale(0.65);
+    opacity: 0;
+  }
+  52% {
+    transform: translateY(23px) rotate(12deg);
+    opacity: 1;
+  }
+  76% {
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes redeem-land {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.78);
+  }
+  62% {
+    transform: translateY(-3px) scale(1.045);
+  }
+}
+
+@keyframes redeem-burst {
+  from {
+    opacity: 0;
+    transform: scale(0.45) rotate(-12deg);
+  }
+  65% {
+    transform: scale(1.1);
+  }
+}
+
+@keyframes redeem-shine {
+  from {
+    transform: translateX(-90%);
+  }
+  to {
+    transform: translateX(90%);
+  }
+}

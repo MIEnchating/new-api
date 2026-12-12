@@ -1,9 +1,11 @@
 package qqbot
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -230,7 +232,7 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 			}
 			cfg := config{
 				appID: testAppID, appSecret: testSecret, groups: map[string]struct{}{"allowed": {}},
-				siteURL: "https://example.com", chatModel: "configured-model", chatKey: "gateway-key",
+				chatModel: "configured-model", chatKey: "gateway-key",
 				chatURL: server.URL + "/v1/chat/completions",
 			}
 			bot := newBot(cfg, redisClient)
@@ -247,7 +249,7 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 				payload string
 			}{
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"help","group_openid":"allowed","author":{"member_openid":"member"},"content":" /帮助 "}}`},
-				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"site","group_openid":"allowed","author":{"member_openid":"member"},"content":"/官网"}}`},
+				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"site","group_openid":"allowed","author":{"member_openid":"member"},"content":"官网"}}`},
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"chat","group_openid":"allowed","author":{"member_openid":"member"},"content":"<@!bot> hello"}}`},
 				{duplicateBot, `{"id":"retried-event","op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"chat","group_openid":"allowed","author":{"member_openid":"member"},"content":"<@!bot> hello"}}`},
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"cooldown","group_openid":"allowed","author":{"member_openid":"member"},"content":"another question"}}`},
@@ -255,8 +257,9 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"other","group_openid":"blocked","author":{"member_openid":"member"},"content":"no reply"}}`},
 				{bot, `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"bot","group_openid":"allowed","author":{"member_openid":"member","bot":true},"content":"no reply"}}`},
 				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"regular","group_openid":"allowed","content":"no reply"}}`},
+				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"greeting","group_openid":"allowed","author":{"member_openid":"member"},"content":"帮助 他一下"}}`},
 				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"unknown","group_openid":"allowed","author":{"member_openid":"member"},"content":"/other-bot-command"}}`},
-				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"blocked-slash","group_openid":"blocked","author":{"member_openid":"member"},"content":"/状态"}}`},
+				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"blocked-command","group_openid":"blocked","author":{"member_openid":"member"},"content":"状态"}}`},
 				{bot, `{"op":0,"t":"GROUP_MESSAGE_CREATE","d":{"id":"fallback","group_openid":"allowed","author":{"member_openid":"member"},"content":"/"}}`},
 			}
 			for _, event := range events {
@@ -268,7 +271,7 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			require.Len(t, replies, 6)
+			require.Len(t, replies, 5)
 			assert.Equal(t, []string{"hello"}, prompts)
 			expectedTokenRequests := 1
 			if duplicateBot != bot {
@@ -281,7 +284,7 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 			assert.Equal(t, 2, help.MsgType)
 			assert.Empty(t, help.Content)
 			require.NotNil(t, help.Markdown)
-			assert.Contains(t, help.Markdown.Content, "**常用指令**\n\n- **`/帮助`** · 查看指令菜单")
+			assert.Equal(t, "**机器人菜单**\n\n私聊发送「绑定」关联账号。 @ 我即可提问。", help.Markdown.Content)
 			require.NotNil(t, help.Keyboard)
 			var commands []string
 			for _, row := range help.Keyboard.Content.Rows {
@@ -289,30 +292,18 @@ func TestGroupReplyAndReplayProtection(t *testing.T) {
 					commands = append(commands, button.Action.Data)
 					assert.Equal(t, 2, button.Action.Type)
 					require.NotNil(t, button.Action.Enter)
-					assert.False(t, *button.Action.Enter)
+					assert.True(t, *button.Action.Enter)
 				}
 			}
-			assert.Equal(t, []string{"/状态", "/官网", "/签到", "/抽奖"}, commands)
+			assert.Equal(t, []string{"余额", "签到", "抽奖"}, commands)
 			assert.Equal(t, outboundReply{
-				MsgID: "fallback", MsgSeq: 1, Content: `机器人指令
-在群里 @ 我后发送指令。
-
-常用指令
-/帮助 · 查看指令菜单
-/状态 · 查看在线状态
-/官网 · 获取站点地址
-
-活动与绑定
-/签到 · 每日签到
-/抽奖 · 参与抽奖
-/绑定 · 私聊获取绑定码
-
-AI 对话 · @ 我后直接提问`,
-			}, replies[5])
-			assert.Equal(t, outboundReply{MsgID: "site", MsgSeq: 1, Content: "https://example.com"}, replies[1])
-			assert.Equal(t, outboundReply{MsgID: "chat", MsgSeq: 1, Content: "AI reply"}, replies[2])
-			assert.Equal(t, outboundReply{MsgID: "cooldown", MsgSeq: 1, Content: i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotChatCooldown)}, replies[3])
-			assert.Equal(t, outboundReply{MsgID: "group-cooldown", MsgSeq: 1, Content: i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotChatCooldown)}, replies[4])
+				MsgID: "fallback", MsgSeq: 1, Content: `机器人菜单
+余额 · 签到 · 抽奖 [次数]
+私聊发送「绑定」关联账号。 @ 我即可提问。`,
+			}, replies[4])
+			assert.Equal(t, outboundReply{MsgID: "chat", MsgSeq: 1, Content: "AI reply"}, replies[1])
+			assert.Equal(t, outboundReply{MsgID: "cooldown", MsgSeq: 1, Content: i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotChatCooldown)}, replies[2])
+			assert.Equal(t, outboundReply{MsgID: "group-cooldown", MsgSeq: 1, Content: i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotChatCooldown)}, replies[3])
 		})
 	}
 }
@@ -337,7 +328,7 @@ func TestQQBotPublicSiteCommands(t *testing.T) {
 		assert.Empty(t, c.GetHeader("Authorization"))
 		assert.Empty(t, c.GetHeader("Cookie"))
 		c.Data(http.StatusOK, "application/json", []byte(`{"success":true,"data":[
-		    {"model_name":"text/model","quota_type":0,"model_ratio":1.5,"completion_ratio":4,"cache_ratio":0.2},
+		    {"model_name":"text/model","quota_type":0,"model_ratio":1.5,"completion_ratio":4,"cache_ratio":0.2,"enable_groups":["default"]},
 		    {"model_name":"text-tiers","quota_type":0,"model_ratio":1,"completion_ratio":2,"billing_mode":"tiered_expr"},
 		    {"model_name":"image-fixed","quota_type":1,"model_price":0.04}
 		]}`))
@@ -353,6 +344,8 @@ func TestQQBotPublicSiteCommands(t *testing.T) {
 		switch req.URL.Path {
 		case "/app/getAppAccessToken":
 			_, _ = io.WriteString(w, `{"access_token":"qq-token","expires_in":"7200"}`)
+		case "/v2/groups/allowed/files":
+			w.WriteHeader(http.StatusForbidden)
 		case "/v2/groups/allowed/messages":
 			var reply struct {
 				Content  string
@@ -378,20 +371,20 @@ func TestQQBotPublicSiteCommands(t *testing.T) {
 		command, policy    string
 		includes, excludes []string
 	}{
-		{"/帮助", "", []string{
-			"**机器人指令**\n\n在群里 @ 我",
-			"**站点查询**\n\n- **`/模型 [关键词]`** · 查找模型\n- **`/价格 <模型名>`** · 查询模型价格\n- **`/渠道状态 [分组]`** · 查看渠道状态\n\n**活动与绑定**",
-		}, []string{"Mention me", "/官网", "/余额", "/用量"}},
-		{"状态", "", []string{"🟢 机器人在线"}, []string{"Bot online"}},
+		{"帮助", "", []string{"**机器人菜单**", "私聊发送「绑定」"}, []string{"Mention me", "官网", "/", "斜杠"}},
+		{"状态", "", []string{"网站状态", "default · 8 次请求"}, []string{"机器人在线", "text/model"}},
+		{"状态 default", "", []string{"default · 8 次请求", "公开模型（1 个）：text/model"}, []string{"全部分组"}},
+		{"/状态 default", "", []string{"default · 8 次请求", "公开模型（1 个）：text/model"}, []string{"全部分组"}},
+		{"/状态 default", `{"pricing":{"requireAuth":true}}`, []string{"default · 8 次请求"}, []string{"text/model"}},
 		{"/模型　TEXT", "", []string{"找到 2 个公开模型", "text/model", "text-tiers"}, []string{"image-fixed"}},
 		{"/价格 text/model", "", []string{"输入 USD 3", "输出 USD 12", "USD 0.6", "/pricing/text%2Fmodel"}, nil},
 		{"/price image-fixed", "", []string{"每次 USD 0.04"}, nil},
 		{"/价格 text-tiers", "", []string{"完整计费规则", "/pricing/text-tiers"}, []string{"USD"}},
-		{"/价格", "", []string{"<完整模型名>"}, nil},
-		{"/价格 private-model", "", []string{"没有找到这个公开模型"}, nil},
+		{"/价格", "", []string{"价格 完整模型名"}, []string{"/价格"}},
+		{"/价格 private-model", "", []string{"未找到模型", "模型 关键词"}, []string{"/模型"}},
 		{"渠道状态", "", []string{"全部分组 · 10 次请求", "default · 8 次请求 · 成功率 87.5%"}, nil},
 		{"/渠道状态 default", "", []string{"default · 8 次请求"}, []string{"全部分组"}},
-		{"/channels no-samples", "", []string{"暂无可用的请求样本"}, []string{"0.0%"}},
+		{"/channels no-samples", "", []string{"暂无样本"}, []string{"0.0%"}},
 		{"/模型", `{"pricing":{"requireAuth":true}}`, []string{"本站未公开此信息"}, []string{"text/model"}},
 		{"/渠道状态", `{"siteStatus":{"tabs":{"uptime":false}}}`, []string{"本站未公开此信息"}, []string{"全部分组"}},
 	} {
@@ -400,7 +393,7 @@ func TestQQBotPublicSiteCommands(t *testing.T) {
 			common.OptionMap["HeaderNavModules"] = tc.policy
 			common.OptionMapRWMutex.Unlock()
 			eventType := groupAtMessageCreate
-			if strings.HasPrefix(tc.command, "/") {
+			if tc.command != "渠道状态" {
 				eventType = groupMessageCreate
 			}
 			data, err := common.Marshal(map[string]any{
@@ -475,6 +468,66 @@ func TestQQBotPersonalRepliesAndNotificationsUseSeparateTargets(t *testing.T) {
 	assert.Equal(t, outbound{"/v2/groups/other/messages", "", i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotChannelFault, map[string]any{"Name": "Test channel"})}, <-sent)
 }
 
+func TestQQBotCatalogNotices(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	pricing := `{"success":true,"group_ratio":{"default":1},"data":[{"model_name":"old"},{"model_name":"shared","enable_groups":["default"],"group_request_prices":{"default":0.1}}]}`
+	pricingStatus := http.StatusOK
+	bot := newBot(config{
+		appID: testAppID, appSecret: testSecret, notifyGroups: []string{"notices", "retry"},
+		gateway: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "/api/pricing", r.URL.Path)
+			assert.Empty(t, r.Header.Get("Authorization"))
+			w.WriteHeader(pricingStatus)
+			_, _ = io.WriteString(w, pricing)
+		}),
+	}, nil)
+	t.Cleanup(bot.Close)
+	notices := make(map[string][]string)
+	canDeliver := false
+	bot.qqClient.Transport = modelListTransport(func(r *http.Request) (*http.Response, error) {
+		defer r.Body.Close()
+		response := `{"access_token":"qq-token","expires_in":"7200"}`
+		if r.URL.Path != "/app/getAppAccessToken" {
+			assert.Contains(t, []string{"/v2/groups/notices/messages", "/v2/groups/retry/messages"}, r.URL.Path)
+			if r.URL.Path == "/v2/groups/retry/messages" && !canDeliver {
+				return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
+			}
+			var payload struct{ Content string }
+			assert.NoError(t, common.DecodeJsonBody(r.Body, &payload))
+			notices[r.URL.Path] = append(notices[r.URL.Path], payload.Content)
+			response = `{"id":"qq-notice"}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(response))}, nil
+	})
+	baselines := make(map[string]*sitePricing)
+	bot.pollCatalogNotices(t.Context(), baselines)
+	assert.Empty(t, notices)
+	pricing = `{"success":true,"group_ratio":{"default":2},"data":[{"model_name":"new"},{"model_name":"shared","enable_groups":["default"],"group_request_prices":{"default":0.2}}]}`
+	pricingStatus = http.StatusServiceUnavailable
+	bot.pollCatalogNotices(t.Context(), baselines)
+	assert.Empty(t, notices)
+	pricingStatus = http.StatusOK
+	bot.pollCatalogNotices(t.Context(), baselines)
+	assert.Empty(t, notices["/v2/groups/retry/messages"])
+	canDeliver = true
+	bot.pollCatalogNotices(t.Context(), baselines)
+	bot.pollCatalogNotices(t.Context(), baselines)
+	first := notices["/v2/groups/notices/messages"]
+	require.Len(t, first, 1)
+	assert.Equal(t, first, notices["/v2/groups/retry/messages"])
+	assert.Contains(t, first[0], "分组倍率 default：1 → 2")
+	assert.Contains(t, first[0], "分组定价 default / shared：USD 0.1 → 0.2/次")
+	assert.Contains(t, first[0], "模型上架：new")
+	assert.Contains(t, first[0], "模型下架：old")
+	pricingStatus = http.StatusForbidden
+	bot.pollCatalogNotices(t.Context(), baselines)
+	pricingStatus = http.StatusOK
+	pricing = `{"success":true,"data":[{"model_name":"reopened"}]}`
+	bot.pollCatalogNotices(t.Context(), baselines)
+	assert.Len(t, notices["/v2/groups/notices/messages"], 1)
+	assert.Len(t, notices["/v2/groups/retry/messages"], 1)
+}
+
 func TestQQBotGroupAccountCommands(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
@@ -543,27 +596,18 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 			aliceSession := model.AuthSessionIdentity{UserID: alice.Id, SessionID: "alice", UserAuthVersion: 1, SessionVersion: 1}
 			bobSession := model.AuthSessionIdentity{UserID: bob.Id, SessionID: "bob", UserAuthVersion: 1, SessionVersion: 1}
 			groups := map[string]struct{}{"allowed": {}, "other": {}}
-			code, err := model.CreateQQBotGroupBindingCode(testAppID, "allowed", "alice-member", &alice)
-			require.NoError(t, err)
-			assert.ErrorIs(t, model.BindQQBotGroupIdentity(code, testAppID, bobSession, groups), model.ErrAuthFlowInvalid)
-			assert.ErrorIs(t, model.BindQQBotGroupIdentity(code, "wrong-app", aliceSession, groups), model.ErrAuthFlowInvalid)
-			assert.ErrorIs(t, model.BindQQBotGroupIdentity(code, testAppID, aliceSession, nil), model.ErrAuthFlowInvalid)
-			require.NoError(t, model.BindQQBotGroupIdentity(code, testAppID, aliceSession, groups))
-			assert.ErrorIs(t, model.BindQQBotGroupIdentity(code, testAppID, aliceSession, groups), model.ErrAuthFlowConsumed)
-			expired, err := model.CreateQQBotGroupBindingCode(testAppID, "other", "alice-member", &alice)
+			expired, err := model.BeginQQBotBinding(testAppID, "alice-private", "name:alice", false)
 			require.NoError(t, err)
 			require.NoError(t, db.Model(&model.AuthFlow{}).Where("consumed_at IS NULL").Update("expires_at", time.Now().Add(-time.Minute)).Error)
-			assert.ErrorIs(t, model.BindQQBotGroupIdentity(expired, testAppID, aliceSession, groups), model.ErrAuthFlowExpired)
-			conflict, err := model.CreateQQBotGroupBindingCode(testAppID, "allowed", "alice-member", &bob)
-			require.NoError(t, err)
-			assert.ErrorIs(t, model.BindQQBotGroupIdentity(conflict, testAppID, bobSession, groups), model.ErrExternalIdentityAlreadyClaimed)
+			assert.ErrorIs(t, model.BindQQBotTargetIdentity(expired, testAppID, aliceSession, groups), model.ErrAuthFlowExpired)
 			require.NoError(t, db.Create(&model.LotteryChanceGrant{UserId: alice.Id, EventKey: "test-grant", Chances: 2}).Error)
 
 			now := time.Date(2026, 11, 26, 17, 0, 0, 0, time.UTC)
 
 			type reply struct{ path, messageID, text string }
 			replies := make(chan reply, 12)
-			bot := newBot(config{appID: testAppID, appSecret: testSecret, groups: groups}, nil)
+			decisions := make(chan map[string]string, 20)
+			bot := newBot(config{appID: testAppID, appSecret: testSecret, groups: groups, admissionGroups: map[string]struct{}{"allowed": {}}}, nil)
 			t.Cleanup(bot.Close)
 			bot.now = func() time.Time { return now }
 			bot.qqClient.Transport = modelListTransport(func(r *http.Request) (*http.Response, error) {
@@ -572,6 +616,13 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(
 						`{"access_token":"qq-token","expires_in":"7200"}`,
 					))}, nil
+				}
+				if strings.Contains(r.URL.Path, "/approval_join_request/") {
+					assert.Equal(t, "/v2/groups/allowed/approval_join_request/applicant", r.URL.Path)
+					var approval map[string]string
+					assert.NoError(t, common.DecodeJsonBody(r.Body, &approval))
+					decisions <- approval
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 				}
 				var message struct {
 					ID   string `json:"msg_id"`
@@ -584,7 +635,7 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 			body := func(event, group, member, id, content string) string {
 				raw, err := common.Marshal(map[string]any{"op": 0, "t": event, "d": map[string]any{
 					"id": id, "group_openid": group, "content": content,
-					"author": map[string]string{"member_openid": member, "user_openid": "alice-member"},
+					"author": map[string]string{"member_openid": member, "user_openid": "alice-private"},
 				}})
 				require.NoError(t, err)
 				return string(raw)
@@ -594,18 +645,106 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 				require.Equal(t, http.StatusOK, performCallback(bot, body, testAppID, ts, sig).Code)
 				bot.jobs.Wait()
 			}
-			send(body(privateMessageCreate, "", "", "private-binding", "/绑定"))
+			send(body(privateMessageCreate, "", "", "admission", "入群"))
+			require.Len(t, replies, 1)
+			assert.Equal(t, "申请入群时填写网站用户名即可。", (<-replies).text)
+			disabled := model.User{Username: "disabled", AffCode: "disabled", Status: common.UserStatusDisabled}
+			deleted := model.User{Username: "deleted", AffCode: "deleted", Status: common.UserStatusEnabled}
+			require.NoError(t, db.Create(&disabled).Error)
+			require.NoError(t, db.Create(&deleted).Error)
+			require.NoError(t, db.Delete(&deleted).Error)
+			for _, request := range []struct{ id, group, answer, risk, question string }{
+				{"no-answer", "allowed", "", "", ""},
+				{"empty-qa", "allowed", "   ", "", "网站用户名"},
+				{"invalid", "allowed", strings.Repeat("中", 21), "", "网站用户名"},
+				{"wrong-group", "other", "alice", "", ""},
+				{"risky", "allowed", "alice", "warning", ""},
+				{"old-question", "allowed", "alice", "", "网站入群验证码"},
+				{"missing", "allowed", "ha", "", "网站用户名"},
+				{"missing", "allowed", "ha", "", "网站用户名"},
+				{"email", "allowed", "alice@example.com", "", "网站用户名"},
+				{"case", "allowed", "Alice", "", "网站用户名"},
+				{"disabled", "allowed", "disabled", "", "网站用户名"},
+				{"deleted", "allowed", "deleted", "", "网站用户名"},
+				{"lookup-error", "allowed", "alice", "", "网站用户名"},
+				{"correct-answer", "allowed", " alice ", "", "网站用户名"},
+				{"correct-answer", "allowed", " alice ", "", "网站用户名"},
+				{"message", "allowed", "@bob", "", ""},
+			} {
+				now = now.Add(6 * time.Second)
+				verification := map[string]any{"method": "verify_message", "verify_message": request.answer}
+				if request.question != "" {
+					verification = map[string]any{
+						"method":         "admin_review_qa",
+						"review_qa_list": []map[string]string{{"question": request.question, "answer": request.answer}},
+					}
+				}
+				payload, err := common.Marshal(map[string]any{"op": 0, "t": groupJoinRequestType, "d": map[string]any{
+					"join_request_id": request.id, "group_openid": request.group, "member_openid": "applicant", "risk_tips": request.risk,
+					"verify_info": verification,
+				}})
+				require.NoError(t, err)
+				if request.id == "correct-answer" {
+					require.Equal(t, http.StatusUnauthorized, performCallback(bot, string(payload), testAppID, "", "").Code)
+				}
+				if request.id == "lookup-error" {
+					model.DB = db.Session(&gorm.Session{NewDB: true})
+					model.DB.AddError(context.DeadlineExceeded)
+				}
+				send(string(payload))
+				model.DB = db
+				if request.id == "message" {
+					send(strings.Replace(string(payload), `"join_request_id":"message"`, `"join_request_id":"rapid-retry"`, 1))
+				}
+			}
+			require.Len(t, decisions, 10)
+			for _, id := range []string{"no-answer", "empty-qa", "invalid", "missing", "email", "case", "disabled", "deleted"} {
+				assert.Equal(t, map[string]string{
+					"op": "decline", "join_request_id": id,
+					"reject_reason": "网站用户名验证未通过，请核对用户名和大小写后重新申请。",
+				}, <-decisions)
+			}
+			for _, id := range []string{"correct-answer", "message"} {
+				assert.Equal(t, map[string]string{"op": "approve", "join_request_id": id}, <-decisions)
+			}
+			_, err = model.GetQQBotGroupUser(testAppID, "allowed", "applicant")
+			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			bound, err := model.HasQQBotIdentity(alice.Id)
+			require.NoError(t, err)
+			assert.False(t, bound)
+
+			send(body(privateMessageCreate, "", "", "private-binding", "/绑定 私聊 alice"))
 			require.Len(t, replies, 1)
 			binding := <-replies
-			require.Equal(t, "/v2/users/alice-member/messages", binding.path)
+			require.Equal(t, "/v2/users/alice-private/messages", binding.path)
 			_, privateCode, hasCode := strings.Cut(binding.text, "\n")
 			require.True(t, hasCode)
-			require.NoError(t, model.BindQQBotIdentity(privateCode, testAppID, aliceSession))
-			for _, command := range []string{"/余额", "/用量", "今日用量", "/签到", "/抽奖", "/balance", "/checkin", "/lottery"} {
-				send(body(privateMessageCreate, "", "", "private-"+command, command))
-				require.Len(t, replies, 1)
-				assert.Equal(t, "私聊仅支持 /绑定。余额和用量请登录网站查看。", (<-replies).text)
-			}
+			assert.ErrorIs(t, model.BindQQBotTargetIdentity(privateCode, testAppID, bobSession, groups), model.ErrAuthFlowInvalid)
+			require.NoError(t, model.BindQQBotTargetIdentity(privateCode, testAppID, aliceSession, groups))
+			assert.ErrorIs(t, model.BindQQBotTargetIdentity(privateCode, testAppID, aliceSession, groups), model.ErrAuthFlowConsumed)
+			send(body(privateMessageCreate, "", "", "private-balance", "/余额"))
+			require.Len(t, replies, 1)
+			assert.Contains(t, (<-replies).text, "钱包余额")
+			now = now.Add(31 * time.Second)
+			send(body(privateMessageCreate, "", "", "group-request", "绑定 群聊 id:"+strconv.Itoa(alice.Id)))
+			require.Len(t, replies, 1)
+			_, reference, hasCode := strings.Cut((<-replies).text, "\n绑定 ")
+			require.True(t, hasCode)
+			send(body(groupAtMessageCreate, "allowed", "alice-member", "group-receipt", "绑定 "+reference))
+			require.Len(t, replies, 1)
+			_, receipt, hasCode := strings.Cut((<-replies).text, "\n确认绑定 ")
+			require.True(t, hasCode)
+			_, err = model.ConfirmQQBotGroupBindingReceipt(receipt, testAppID, "bob-private", groups)
+			assert.ErrorIs(t, err, model.ErrAuthFlowInvalid)
+			send(body(privateMessageCreate, "", "", "group-confirm", "确认绑定 "+receipt))
+			require.Len(t, replies, 1)
+			_, groupCode, hasCode := strings.Cut((<-replies).text, "\n")
+			require.True(t, hasCode)
+			assert.ErrorIs(t, model.BindQQBotTargetIdentity(groupCode, "other-app", aliceSession, groups), model.ErrAuthFlowInvalid)
+			assert.ErrorIs(t, model.BindQQBotTargetIdentity(groupCode, testAppID, aliceSession, nil), model.ErrAuthFlowInvalid)
+			require.NoError(t, model.BindQQBotTargetIdentity(groupCode, testAppID, aliceSession, groups))
+			_, err = model.ConfirmQQBotGroupBindingReceipt(receipt, testAppID, "alice-private", groups)
+			assert.ErrorIs(t, err, model.ErrAuthFlowConsumed)
 			balance := body(groupMessageCreate, "allowed", "alice-member", "balance", "我的余额")
 			assert.Equal(t, http.StatusUnauthorized, performCallback(bot, balance, testAppID, "", "").Code)
 			send(body(groupMessageCreate, "blocked", "alice-member", "blocked", "今日用量"))
@@ -617,21 +756,24 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 			send(body(groupAtMessageCreate, "other", "alice-member", "wrong-group", "我的余额"))
 			send(body(groupMessageCreate, "allowed", "alice-member", "checkin", "签到"))
 			send(body(groupAtMessageCreate, "allowed", "alice-member", "checkin", "签到"))
-			send(body(groupMessageCreate, "allowed", "alice-member", "lottery", "抽奖"))
-			send(body(groupAtMessageCreate, "allowed", "alice-member", "lottery", "抽奖"))
+			send(body(groupMessageCreate, "allowed", "alice-member", "lottery", "抽奖 2"))
+			send(body(groupAtMessageCreate, "allowed", "alice-member", "lottery", "抽奖 2"))
 			require.Len(t, replies, 6)
-			for range 4 {
-				assert.Equal(t, "请登录网站查看余额和用量。", (<-replies).text)
+			assert.Contains(t, (<-replies).text, "钱包余额")
+			assert.Equal(t, "请登录网站查看用量。", (<-replies).text)
+			for range 2 {
+				assert.Contains(t, (<-replies).text, "请先私聊机器人")
 			}
 			assert.Contains(t, (<-replies).text, "签到成功")
-			assert.Contains(t, (<-replies).text, "剩余 1 次")
+			assert.Contains(t, (<-replies).text, "剩余 0 次")
 
 			var checkins int64
 			require.NoError(t, db.Model(&model.Checkin{}).Where("user_id = ?", alice.Id).Count(&checkins).Error)
 			assert.EqualValues(t, 1, checkins)
 			var draws int64
 			require.NoError(t, db.Model(&model.LotteryDraw{}).Where("user_id = ?", alice.Id).Count(&draws).Error)
-			assert.EqualValues(t, 1, draws)
+			assert.EqualValues(t, 2, draws)
+
 			require.NoError(t, model.UnbindQQBotIdentity(aliceSession))
 			_, err = model.GetQQBotGroupUser(testAppID, "allowed", "alice-member")
 			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
@@ -652,7 +794,6 @@ func TestNewFromEnvRequiresCompleteConfiguration(t *testing.T) {
 	t.Setenv("QQ_BOT_APP_SECRET", "")
 	t.Setenv("QQ_BOT_APP_SECRET_FILE", file)
 	t.Setenv("QQ_BOT_GROUP_OPENIDS", "")
-	t.Setenv("QQ_BOT_SITE_URL", "")
 	t.Setenv("QQ_BOT_CHAT_MODEL", "example")
 	t.Setenv("QQ_BOT_CHAT_API_KEY", "")
 	t.Setenv("QQ_BOT_CHAT_API_KEY_FILE", "")
@@ -813,4 +954,346 @@ func signCallback(body string, at time.Time) (timestamp, signature string) {
 	seed := []byte(testSecret + testSecret)
 	timestamp = strconv.FormatInt(at.Unix(), 10)
 	return timestamp, hex.EncodeToString(ed25519.Sign(ed25519.NewKeyFromSeed(seed), []byte(timestamp+body)))
+}
+
+func TestQQGroupRemarks(t *testing.T) {
+	r := &Runtime{storeKey: "test"}
+	input := SettingsUpdate{Revision: settingsRevision(""), PublicSettingsFields: PublicSettingsFields{
+		AppID: testAppID, Groups: "one,two", GroupRemarks: map[string]string{"one": " Support ", "two": "  ", "unknown": "hidden"},
+	}}
+	saved, err := r.PrepareUpdate("", input, 1)
+	require.NoError(t, err)
+	settings, err := r.Settings(saved)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"one": "Support"}, settings.GroupRemarks)
+	input.Revision = settings.Revision
+	input.GroupRemarks = map[string]string{"one": strings.Repeat("群", 65)}
+	_, err = r.PrepareUpdate(saved, input, 1)
+	require.Error(t, err)
+	for _, tc := range []struct {
+		app, groups   string
+		remarks, want map[string]string
+	}{
+		{testAppID, "one", nil, settings.GroupRemarks},
+		{testAppID, "one", map[string]string{}, nil},
+		{testAppID, "two", nil, nil},
+		{"other", "one", nil, nil},
+	} {
+		input.AppID, input.Groups, input.GroupRemarks = tc.app, tc.groups, tc.remarks
+		next, err := r.PrepareUpdate(saved, input, 1)
+		require.NoError(t, err)
+		got, err := r.Settings(next)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, got.GroupRemarks)
+	}
+}
+
+func TestQQGroupInfo(t *testing.T) {
+	state := &Runtime{
+		env: SettingsUpdate{
+			PublicSettingsFields: PublicSettingsFields{AppID: testAppID, Enabled: true, Groups: "allowed,second,third", ManagedGroups: []string{"managed"}, ChatSource: ChatSourceDisabled},
+			AppSecret:            testSecret,
+		},
+		state: func() string { return "" },
+	}
+	t.Cleanup(state.Close)
+	bot := state.currentBot()
+	require.NotNil(t, bot)
+	now := testTime
+	bot.now = func() time.Time { return now }
+	require.NoError(t, bot.discoverGroup(t.Context(), "discovered", now))
+	calls := 0
+	bot.qqClient.Transport = modelListTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/app/getAppAccessToken" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"access_token":"test","expires_in":7200}`))}, nil
+		}
+		calls++
+		assert.Equal(t, "QQBot test", r.Header.Get("Authorization"))
+		assert.Equal(t, "GET", r.Method)
+		code, body := 200, `{"group_openid":"discovered","group_name":" Support ","group_member_num":256}`
+		switch r.URL.Path {
+		case "/v2/groups/managed/info":
+			body = `{"group_openid":"managed","group_name":"Pending"}`
+		case "/v2/groups/allowed/info":
+			code, body = 403, `{"code":11253}`
+		case "/v2/groups/second/info":
+			code, body = 429, ""
+		}
+		return &http.Response{StatusCode: code, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	for _, input := range [][2]string{{"other", "allowed"}, {testAppID, "unknown"}, {testAppID, "../allowed"}} {
+		_, ok := state.GroupInfo(t.Context(), input[0], input[1])
+		assert.False(t, ok)
+	}
+	assert.Zero(t, calls)
+	for range 2 {
+		info, ok := state.GroupInfo(t.Context(), testAppID, "discovered")
+		require.True(t, ok)
+		assert.Equal(t, "Support", info.Name)
+		assert.Equal(t, "available", info.Status)
+		require.NotNil(t, info.MemberCount)
+		assert.Equal(t, 256, *info.MemberCount)
+	}
+	assert.Equal(t, 1, calls)
+	managed, ok := state.GroupInfo(t.Context(), testAppID, "managed")
+	require.True(t, ok)
+	assert.Equal(t, "Pending", managed.Name)
+	assert.NotContains(t, state.ActiveGroups(testAppID), "managed")
+	for _, id := range []string{"allowed", "third"} {
+		info, ok := state.GroupInfo(t.Context(), testAppID, id)
+		require.True(t, ok)
+		assert.Equal(t, "permission_required", info.Status)
+	}
+	assert.Equal(t, 3, calls)
+	now = now.Add(5 * time.Minute)
+	for _, id := range []string{"second", "third"} {
+		info, ok := state.GroupInfo(t.Context(), testAppID, id)
+		require.True(t, ok)
+		assert.Equal(t, "rate_limited", info.Status)
+	}
+	assert.Equal(t, 4, calls)
+	now = now.Add(time.Minute)
+	info, ok := state.GroupInfo(t.Context(), testAppID, "third")
+	require.True(t, ok)
+	assert.Equal(t, "unavailable", info.Status)
+	assert.Empty(t, info.Name)
+	assert.Nil(t, info.MemberCount)
+	assert.Equal(t, 5, calls)
+}
+
+func TestQQGroupInfoRequestLimit(t *testing.T) {
+	state := &Runtime{
+		env: SettingsUpdate{
+			PublicSettingsFields: PublicSettingsFields{AppID: testAppID, Enabled: true, ChatSource: ChatSourceDisabled},
+			AppSecret:            testSecret,
+		},
+		state: func() string { return "" },
+	}
+	t.Cleanup(state.Close)
+	bot := state.currentBot()
+	require.NotNil(t, bot)
+	now := testTime
+	bot.now = func() time.Time { return now }
+	bot.accessToken, bot.tokenExpires = "test", now.Add(time.Hour)
+	calls := 0
+	bot.qqClient.Transport = modelListTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v2/groups/"), "/info")
+		body, err := common.Marshal(map[string]any{"group_openid": id, "group_name": "Support"})
+		require.NoError(t, err)
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+	})
+	for i := range 31 {
+		id := strconv.Itoa(i)
+		require.NoError(t, bot.discoverGroup(t.Context(), id, now))
+		info, ok := state.GroupInfo(t.Context(), testAppID, id)
+		require.True(t, ok)
+		if i == 30 {
+			assert.Equal(t, "rate_limited", info.Status)
+		} else {
+			require.Equal(t, "available", info.Status)
+			assert.Nil(t, info.MemberCount)
+		}
+	}
+	cached, ok := state.GroupInfo(t.Context(), testAppID, "0")
+	require.True(t, ok)
+	assert.Equal(t, "available", cached.Status)
+	assert.Equal(t, 30, calls)
+	now = now.Add(time.Minute)
+	info, ok := state.GroupInfo(t.Context(), testAppID, "30")
+	require.True(t, ok)
+	assert.Equal(t, "available", info.Status)
+	assert.Equal(t, 31, calls)
+}
+
+func TestQQManagedGroupsAreNotAllowedAutomatically(t *testing.T) {
+	r := &Runtime{storeKey: "test"}
+	input := SettingsUpdate{Revision: settingsRevision(""), PublicSettingsFields: PublicSettingsFields{
+		AppID: testAppID, Groups: "one", ManagedGroups: []string{"one", "two"}, GroupRemarks: map[string]string{"two": "Support"},
+	}}
+	saved, err := r.PrepareUpdate("", input, 1)
+	require.NoError(t, err)
+	got, err := r.Settings(saved)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"one", "two"}, got.ManagedGroups)
+	assert.Equal(t, "Support", got.GroupRemarks["two"])
+	assert.Equal(t, "one", got.Groups)
+	input.Revision = got.Revision
+	input.NotifyGroups = "two"
+	_, err = r.PrepareUpdate(saved, input, 1)
+	require.Error(t, err)
+	input.NotifyGroups = ""
+	input.AdmissionGroups = "two"
+	_, err = r.PrepareUpdate(saved, input, 1)
+	require.Error(t, err)
+	input.AdmissionGroups = ""
+	input.ManagedGroups = []string{"one", "bad/id"}
+	_, err = r.PrepareUpdate(saved, input, 1)
+	require.Error(t, err)
+}
+
+func TestQQBotCommandKeyboards(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	type button struct {
+		Render struct{ Label string } `json:"render_data"`
+		Action struct {
+			Type  int
+			Data  string
+			Enter *bool
+		}
+	}
+	type message struct {
+		Markdown struct{ Content string }
+		Keyboard struct {
+			Content struct{ Rows []struct{ Buttons []button } }
+		}
+	}
+	received := make(chan message, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/app/getAppAccessToken" {
+			_, _ = io.WriteString(w, `{"access_token":"qq-token","expires_in":7200}`)
+			return
+		}
+		var msg message
+		assert.NoError(t, common.DecodeJsonBody(r.Body, &msg))
+		received <- msg
+		_, _ = io.WriteString(w, `{"id":"ok"}`)
+	}))
+	t.Cleanup(server.Close)
+	bot := newBot(config{appID: testAppID, appSecret: testSecret, groups: map[string]struct{}{"allowed": {}}, gateway: gin.New()}, nil)
+	t.Cleanup(bot.Close)
+	bot.now, bot.qqAPI = func() time.Time { return testTime }, server.URL
+	for _, tc := range []struct {
+		body, prompt string
+		data         []string
+	}{
+		{`{"op":0,"t":"C2C_MESSAGE_CREATE","d":{"id":"bind","content":"绑定","author":{"user_openid":"private-user"}}}`, "选择绑定方式，补上网站用户名后发送。", []string{"绑定 私聊 ", "绑定 群聊 "}},
+		{`{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"menu","content":"菜单","group_openid":"allowed","author":{"member_openid":"member"}}}`, "**机器人菜单**\n\n私聊发送「绑定」关联账号。", []string{"状态", "模型", "价格 ", "余额", "签到", "抽奖"}},
+	} {
+		ts, sig := signCallback(tc.body, testTime)
+		require.Equal(t, http.StatusOK, performCallback(bot, tc.body, testAppID, ts, sig).Code)
+		bot.jobs.Wait()
+		require.Len(t, received, 1)
+		msg := <-received
+		assert.Equal(t, tc.prompt, msg.Markdown.Content)
+		var actions []string
+		for _, row := range msg.Keyboard.Content.Rows {
+			for _, btn := range row.Buttons {
+				actions = append(actions, btn.Action.Data)
+				assert.Equal(t, strings.TrimSpace(btn.Action.Data), btn.Render.Label)
+				assert.Equal(t, 2, btn.Action.Type)
+				require.NotNil(t, btn.Action.Enter)
+				switch btn.Render.Label {
+				case "绑定 私聊", "绑定 群聊", "价格":
+					assert.False(t, *btn.Action.Enter)
+				default:
+					assert.True(t, *btn.Action.Enter)
+				}
+			}
+		}
+		assert.Equal(t, tc.data, actions)
+	}
+}
+
+func TestQQBotStatusImage(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	for _, tc := range []struct {
+		name          string
+		empty, reject bool
+	}{
+		{"history", false, false}, {"no samples", true, false}, {"media rejected", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gateway := gin.New()
+			gateway.GET("/api/pricing", func(c *gin.Context) {
+				c.Data(200, "application/json", []byte(`{"success":true,"group_ratio":{"default":1}}`))
+			})
+			gateway.GET("/api/uptime/status", func(c *gin.Context) {
+				assert.Empty(t, c.GetHeader("Authorization"))
+				if tc.empty {
+					c.Data(200, "application/json", []byte(`{"success":true,"data":[]}`))
+					return
+				}
+				c.Data(200, "application/json", []byte(`{"success":true,
+					"data":[{"monitors":[{"group":"default","heartbeats":[{"status":1,"ping":200},{"status":1,"ping":10000},{"status":0,"ping":11000}]}]}],
+					"request_stats":{"1h":{"has_data":true,"request_count":3,"success_rate":66.67},"by_group":{"default":{"1h":{"has_data":true,"request_count":3,"success_rate":66.67}}}}}`))
+			})
+			images := make(chan []byte, 2)
+			messages := make(chan string, 3)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/app/getAppAccessToken" {
+					_, _ = io.WriteString(w, `{"access_token":"qq-token","expires_in":7200}`)
+					return
+				}
+				assert.Equal(t, "QQBot qq-token", r.Header.Get("Authorization"))
+				switch r.URL.Path {
+				case "/v2/groups/allowed/files":
+					var upload struct {
+						FileType int    `json:"file_type"`
+						FileData []byte `json:"file_data"`
+						AutoSend *bool  `json:"srv_send_msg"`
+					}
+					assert.NoError(t, common.DecodeJsonBody(r.Body, &upload))
+					assert.Equal(t, 1, upload.FileType)
+					if assert.NotNil(t, upload.AutoSend) {
+						assert.False(t, *upload.AutoSend)
+					}
+					images <- upload.FileData
+					_, _ = io.WriteString(w, `{"file_info":"png-handle"}`)
+				case "/v2/groups/allowed/messages":
+					var reply struct {
+						ID      string `json:"msg_id"`
+						Seq     int    `json:"msg_seq"`
+						Type    int    `json:"msg_type"`
+						Content string
+						Media   map[string]string
+					}
+					assert.NoError(t, common.DecodeJsonBody(r.Body, &reply))
+					assert.Equal(t, "status", reply.ID)
+					assert.Equal(t, 1, reply.Seq)
+					if reply.Type == 7 {
+						assert.Equal(t, "png-handle", reply.Media["file_info"])
+						if tc.reject {
+							w.WriteHeader(403)
+							return
+						}
+					} else {
+						assert.True(t, tc.reject)
+						assert.Equal(t, 0, reply.Type)
+					}
+					messages <- reply.Content
+					_, _ = io.WriteString(w, `{"id":"accepted"}`)
+				default:
+					t.Errorf("unexpected URL %s", r.URL.Path)
+					w.WriteHeader(404)
+				}
+			}))
+			t.Cleanup(server.Close)
+			bot := newBot(config{appID: testAppID, appSecret: testSecret, gateway: gateway, groups: map[string]struct{}{"allowed": {}}}, nil)
+			t.Cleanup(bot.Close)
+			bot.now, bot.qqAPI = func() time.Time { return testTime }, server.URL
+			body := `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"status","content":"状态","group_openid":"allowed","author":{"member_openid":"member"}}}`
+			ts, sig := signCallback(body, testTime)
+			require.Equal(t, http.StatusOK, performCallback(bot, body, testAppID, ts, sig).Code)
+			bot.jobs.Wait()
+			require.Len(t, images, 1)
+			img, err := png.Decode(bytes.NewReader(<-images))
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+			caption := <-messages
+			if tc.empty {
+				assert.Contains(t, caption, "暂无样本")
+				assert.NotContains(t, caption, "0.0%")
+				return
+			}
+			assert.Contains(t, caption, "3 次请求 · 成功率 66.7%")
+			if tc.reject {
+				assert.Contains(t, caption, "default · 3 次请求")
+			}
+			// Read the middle of each segment to verify order and that a slow failure stays red.
+			assert.Equal(t, cardGreen, img.At(510, 192))
+			assert.Equal(t, cardGold, img.At(694, 192))
+			assert.Equal(t, cardRed, img.At(878, 192))
+		})
+	}
 }

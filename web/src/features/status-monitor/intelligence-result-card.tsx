@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Clock3 } from 'lucide-react'
+import { Brain, Clock3, Gauge } from 'lucide-react'
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -28,6 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { formatThroughput } from '@/features/performance-metrics/lib/format'
+import { ReasoningEffortBadge } from '@/features/usage-logs/components/model-badge'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -46,6 +47,10 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
   const { t, i18n } = useTranslation()
   const displayTask = props.fallback?.task ?? props.task
   const channel = props.fallback?.channel ?? props.channel
+  const effort =
+    displayTask.groups?.find(
+      (entry) => entry.group === props.group && entry.model === props.model
+    )?.reasoning_effort || displayTask.reasoning_effort
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const groupLabel = props.group || t('Ungrouped')
   const date = new Date(displayTask.created_at * 1000)
@@ -77,24 +82,24 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
   const assessment = channel?.external_result
   const localFallback = channel?.fallback_source === 'local'
   let ribbonLabel = statusLabel
-  let ribbonColor = 'bg-slate-600'
+  let ribbonColor = 'bg-primary text-primary-foreground'
   if (props.fallback) {
     ribbonLabel = t('Previous result')
   } else if (error) {
-    ribbonColor = 'bg-red-700'
+    ribbonColor = 'bg-destructive text-destructive-foreground'
   } else if (localFallback) {
     ribbonLabel = t('Local question bank')
   } else if (assessment?.label === '参考') {
     ribbonLabel = t('For reference')
   } else if (assessment?.quality === 'normal') {
     ribbonLabel = assessment.label || t('Normal')
-    ribbonColor = 'bg-emerald-800'
+    ribbonColor = 'bg-success text-success-foreground'
   } else if (
     assessment?.quality === 'degraded' ||
     assessment?.quality === 'suspicious'
   ) {
     ribbonLabel = assessment.label || t('Suspected degradation')
-    ribbonColor = 'bg-amber-800'
+    ribbonColor = 'bg-warning text-warning-foreground'
   } else if (assessment) {
     ribbonLabel = assessment.label || t('Unknown')
   }
@@ -105,36 +110,58 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
   return (
     <Card
       data-card-hover='false'
-      className='relative min-w-0 gap-0 overflow-hidden rounded-xl border py-0 ring-0'
+      className='hover:border-primary/40 relative min-w-0 gap-0 overflow-hidden rounded-xl border py-0 shadow-xs ring-0 transition-colors'
     >
-      <CardHeader className='order-last shrink-0 content-start gap-1 rounded-none border-t px-3 py-2.5'>
+      <CardHeader className='order-last min-w-0 shrink-0 grid-cols-1 content-start gap-2 rounded-none border-t px-4 py-3'>
         <div className='flex min-h-6 min-w-0 items-center justify-between gap-2'>
-          <CardTitle
-            aria-label={`${t('Model')}: ${props.model}`}
-            title={props.model}
-            className='min-w-0 flex-1 truncate font-mono text-sm font-semibold'
-          >
-            {props.model}
-          </CardTitle>
-          {props.showGroup && (
+          <div className='flex min-w-0 flex-1 items-center gap-1.5'>
+            <CardTitle
+              aria-label={`${t('Model')}: ${props.model}`}
+              title={props.model}
+              className='min-w-0 truncate font-mono text-[15px] font-semibold'
+            >
+              {props.model}
+            </CardTitle>
+            {effort && (
+              <span
+                className='bg-muted/70 text-muted-foreground inline-flex max-w-[45%] shrink-0 items-center rounded-md pl-1.5'
+                role='img'
+                aria-label={`${t('Reasoning Effort')}: ${effort}`}
+                title={t('Reasoning Effort')}
+              >
+                <Brain className='size-3.5 shrink-0' aria-hidden='true' />
+                <ReasoningEffortBadge effort={effort} />
+              </span>
+            )}
+          </div>
+          {props.showGroup ? (
             <Button
               variant='ghost'
               size='sm'
               aria-label={t('Filter by group {{group}}', {
                 group: groupLabel,
               })}
-              className='h-auto min-h-6 max-w-[55%] min-w-0 justify-start rounded-md p-0'
+              className='bg-primary/10 h-auto min-h-6 max-w-[40%] min-w-0 justify-start rounded-md p-0'
               onClick={() => props.onGroupSelect(props.group)}
             >
               <GroupBadge
                 group={props.group}
                 label={groupLabel}
+                className='text-foreground rounded-md px-2 text-xs'
                 aria-label={`${t('Group')}: ${groupLabel}`}
               />
             </Button>
+          ) : (
+            <span className='bg-primary/10 inline-flex max-w-[40%] min-w-0 rounded-md'>
+              <GroupBadge
+                group={props.group}
+                label={groupLabel}
+                className='text-foreground rounded-md px-2 text-xs'
+              />
+            </span>
           )}
         </div>
-        <div className='text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-xs tabular-nums'>
+        <div className='text-muted-foreground flex min-w-0 items-center gap-2 text-xs tabular-nums'>
           {props.fallback && !hasPreview && (
             <Badge variant='secondary'>{t('Previous result')}</Badge>
           )}
@@ -147,12 +174,12 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
             </Badge>
           )}
           {questionName && (
-            <span className='max-w-28 min-w-0 truncate' title={questionName}>
+            <span className='min-w-0 truncate' title={questionName}>
               {questionName}
             </span>
           )}
           <time
-            className='mr-auto shrink-0'
+            className='ml-auto shrink-0'
             dateTime={date.toISOString()}
             title={dateLabel}
           >
@@ -164,6 +191,8 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
               hour12: false,
             })}
           </time>
+        </div>
+        <div className='border-border/70 text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 border-t pt-2 text-xs tabular-nums empty:hidden'>
           {retryCount > 0 ? (
             <span>
               {t('Retry Times')}: {formatNumber(retryCount, locale)}
@@ -171,10 +200,10 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
           ) : null}
           {channel && (
             <span
-              className='inline-flex shrink-0 items-center gap-1'
+              className='inline-flex items-center gap-1.5 font-medium'
               title={t('Latency')}
             >
-              <Clock3 aria-hidden='true' className='size-3' />
+              <Clock3 aria-hidden='true' className='size-3.5' />
               {formatNumber(channel.latency_ms / 1000, locale)} {t('seconds')}
             </span>
           )}
@@ -183,13 +212,14 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
             tps > 0 &&
             !channel?.error && (
               <span
-                className='text-foreground shrink-0 font-medium'
+                className='text-foreground ml-auto inline-flex items-center gap-1.5 font-medium'
                 title={
                   channel?.average_tps
                     ? t('Average TPS')
                     : t('Sustained tokens per second')
                 }
               >
+                <Gauge aria-hidden='true' className='text-primary size-3.5' />
                 {channel?.average_tps ? t('Average TPS') : 'TPS'}{' '}
                 {throughput.replace(/ t\/s$/, '')}
               </span>
@@ -236,11 +266,6 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
                         {t('Manxue AI')} · {ribbonLabel}
                       </span>
                     )}
-                    {assessment?.reason && (
-                      <span className='block [overflow-wrap:anywhere]'>
-                        {assessment.reason}
-                      </span>
-                    )}
                     {error && (
                       <span className='text-destructive block'>{t(error)}</span>
                     )}
@@ -254,7 +279,7 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
               <span className='pointer-events-none absolute top-0 right-0 z-10 size-28 overflow-hidden'>
                 <span
                   className={cn(
-                    'absolute top-8 -right-9 w-40 rotate-45 px-8 py-1 text-center text-[10px] leading-tight font-semibold text-white shadow-sm',
+                    'absolute top-8 -right-9 w-40 rotate-45 px-8 py-1 text-center text-[10px] leading-tight font-semibold shadow-sm',
                     ribbonColor
                   )}
                 >

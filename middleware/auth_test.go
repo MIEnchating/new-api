@@ -1,12 +1,16 @@
 package middleware
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -989,4 +993,136 @@ func TestApplyWebSocketSubprotocolAuthorizationReadsRepeatedHeaders(t *testing.T
 
 	assert.True(t, applyWebSocketSubprotocolAuthorization(header))
 	assert.Equal(t, "Bearer sk-later-field", header.Get("Authorization"))
+}
+
+type captchaTransport func(*http.Request) (*http.Response, error)
+
+func (f captchaTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestCaptchaVerification(t *testing.T) {
+	previous, enabled, secret, client := common.OptionMap, common.TurnstileCheckEnabled, common.TurnstileSecretKey, captchaClient
+	t.Cleanup(func() {
+		common.OptionMap, common.TurnstileCheckEnabled, common.TurnstileSecretKey, captchaClient = previous, enabled, secret, client
+	})
+	t.Chdir(t.TempDir())
+	sealed, err := (common.AliyunCaptchaCredentials{ID: "test-id", Secret: "test-key"}).Seal()
+	require.NoError(t, err)
+	common.TurnstileSecretKey = "test-cloudflare"
+	router := gin.New()
+	router.POST("/test", TurnstileCheck(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	const success = `{"Code":"Success","Success":true,"Result":{"VerifyResult":true,"VerifyCode":"T001"}}`
+	const token = "proof+/=="
+	for _, test := range []struct {
+		name, result string
+		allow        bool
+	}{
+		{"Shanghai", success, true},
+		{"Singapore", success, true},
+		{"replayed", strings.Replace(success, "T001", "F018", 1), false},
+		{"expired", strings.Replace(success, "T001", "F019", 1), false},
+		{"test mode", strings.Replace(success, "T001", "T005", 1), false},
+		{"overload", strings.Replace(success, "T001", "T002", 1), false},
+		{"rejected", strings.Replace(success, "VerifyResult\":true", "VerifyResult\":false", 1), false},
+		{"API error", strings.Replace(success, "Success\":true", "Success\":false", 1), false},
+		{"malformed", success + "!", false},
+		{"timeout", "", false},
+		{"HTTP failure", success, false},
+		{"missing credentials", success, false},
+		{"corrupted credentials", success, false},
+		{"missing header", success, false},
+		{"unknown provider", success, false},
+		{"disabled", "", true},
+		{"legacy Turnstile", `{"success":true}`, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			common.TurnstileCheckEnabled = test.name != "disabled"
+			common.OptionMap = map[string]string{"CaptchaProvider": "aliyun", "AliyunCaptchaPrefix": "site", "AliyunCaptchaSceneId": "scene"}
+			common.OptionMap[common.AliyunCaptchaCredentialsOption] = sealed
+			host := "captcha.cn-shanghai.aliyuncs.com"
+			req := httptest.NewRequest(http.MethodPost, "/test?turnstile=legacy", nil)
+			req.Header.Set("X-Captcha-Token", token)
+			switch test.name {
+			case "Singapore":
+				common.OptionMap["AliyunCaptchaRegion"] = "sgp"
+				host = "captcha.ap-southeast-1.aliyuncs.com"
+			case "missing credentials":
+				delete(common.OptionMap, common.AliyunCaptchaCredentialsOption)
+			case "corrupted credentials":
+				common.OptionMap[common.AliyunCaptchaCredentialsOption] = sealed[4:]
+			case "missing header":
+				req.Header.Del("X-Captcha-Token")
+			case "unknown provider":
+				common.OptionMap["CaptchaProvider"] = "unsupported"
+			case "legacy Turnstile":
+				delete(common.OptionMap, "CaptchaProvider")
+				req.Header.Del("X-Captcha-Token")
+				host = "challenges.cloudflare.com"
+			}
+			captchaClient = &http.Client{Transport: captchaTransport(func(r *http.Request) (*http.Response, error) {
+				assert.Equal(t, "https", r.URL.Scheme)
+				assert.Equal(t, host, r.URL.Host)
+				assert.Empty(t, r.URL.RawQuery)
+				require.NoError(t, r.ParseForm())
+				if test.name == "legacy Turnstile" {
+					assert.Equal(t, "legacy", r.PostForm.Get("response"))
+				} else {
+					assert.Equal(t, token, r.PostForm.Get("CaptchaVerifyParam"))
+					assert.Equal(t, "scene", r.PostForm.Get("SceneId"))
+					assert.Contains(t, r.Header.Get("Authorization"), "Credential=test-id,")
+				}
+				if test.name == "timeout" {
+					return nil, context.DeadlineExceeded
+				}
+				status := http.StatusOK
+				if test.name == "HTTP failure" {
+					status = http.StatusBadGateway
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(test.result))}, nil
+			})}
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if test.allow {
+				assert.Equal(t, http.StatusNoContent, rec.Code)
+				return
+			}
+			var result struct {
+				Success bool
+				Message string
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+			assert.False(t, result.Success)
+			assert.Equal(t, "Verification failed. Please try again.", result.Message)
+		})
+	}
+}
+
+func TestAliyunCaptchaCredentialsAreEncryptedAtRest(t *testing.T) {
+	t.Chdir(t.TempDir())
+	credentials := common.AliyunCaptchaCredentials{ID: "ram-test-id", Secret: "ram-secret-value"}
+	sealed, err := credentials.Seal()
+	require.NoError(t, err)
+	require.NotContains(t, sealed, credentials.ID)
+	require.NotContains(t, sealed, credentials.Secret)
+
+	ciphertext, err := os.ReadFile(filepath.Join("data", "aliyun-captcha.key"))
+	require.NoError(t, err)
+	assert.Equal(t, 32, len(ciphertext))
+	info, err := os.Stat(filepath.Join("data", "aliyun-captcha.key"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+
+	opened, ok := common.OpenAliyunCaptchaCredentials(sealed)
+	require.True(t, ok)
+	assert.Equal(t, credentials, opened)
+	_, ok = common.OpenAliyunCaptchaCredentials(sealed[4:])
+	assert.False(t, ok)
+}
+
+func TestCaptchaACS3Signature(t *testing.T) {
+	const body = "CaptchaVerifyParam=proof%2B%2F%3D%3D&SceneId=scene"
+	req := httptest.NewRequest(http.MethodPost, "https://captcha.cn-shanghai.aliyuncs.com/", strings.NewReader(body))
+	signCaptchaRequest(req, body, "test-id", "test-key", time.Date(2026, 12, 12, 1, 2, 3, 0, time.UTC), "test-nonce")
+	assert.Equal(t, "ACS3-HMAC-SHA256 Credential=test-id,SignedHeaders=host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version,Signature=9450aef7614ec39ea5791cd82a67d0b307015d012d3b206225cd611a2a8337a9", req.Header.Get("Authorization"))
 }

@@ -142,10 +142,11 @@ type CacheSummary struct {
 }
 
 type CacheQueryResult struct {
-	Summary CacheSummary       `json:"summary"`
-	StartTs int64              `json:"start_ts"`
-	EndTs   int64              `json:"end_ts"`
-	Groups  []CacheGroupResult `json:"groups"`
+	BucketSeconds int64              `json:"bucket_seconds"`
+	Summary       CacheSummary       `json:"summary"`
+	StartTs       int64              `json:"start_ts"`
+	EndTs         int64              `json:"end_ts"`
+	Groups        []CacheGroupResult `json:"groups"`
 }
 
 type RequestWindowStats struct {
@@ -154,6 +155,11 @@ type RequestWindowStats struct {
 	FailureCount  int64   `json:"failure_count"`
 	SuccessRate   float64 `json:"success_rate"`
 	AvgLatencyMs  float64 `json:"avg_latency_ms"`
+	AvgTTFTMs     float64 `json:"avg_ttft_ms,omitempty"`
+	TTFTCount     int64   `json:"ttft_count,omitempty"`
+	TTFTP50Ms     int64   `json:"ttft_p50_ms,omitempty"`
+	TTFTP90Ms     int64   `json:"ttft_p90_ms,omitempty"`
+	TTFTP95Ms     int64   `json:"ttft_p95_ms,omitempty"`
 	LastRequestAt int64   `json:"last_request_at,omitempty"`
 	HasData       bool    `json:"has_data"`
 }

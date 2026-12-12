@@ -61,6 +61,15 @@ func monitorHealth(value counters, thresholds perf_metrics_setting.HealthThresho
 	}
 	if weightSum > 0 {
 		score := math.Round(scoreSum/weightSum*100) / 100
+		// A measured signal sets a ceiling on the overall health band.
+		for _, band := range []string{result.ErrorRate, result.TTFT, result.Cache} {
+			switch band {
+			case "critical":
+				score = min(score, 49)
+			case "warning":
+				score = min(score, 79)
+			}
+		}
 		result.Score = &score
 		result.Overall = "healthy"
 		if score < 50 {

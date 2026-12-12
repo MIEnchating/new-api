@@ -33,3 +33,13 @@ export function normalizeSystemLogo(logo: unknown): string {
 
   return normalizedLogo
 }
+
+export function isPartnershipLink(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^https:\/\/[^/]/i.test(value)) return false
+  try {
+    const link = new URL(value)
+    return !!link.hostname && !link.username && !link.password
+  } catch {
+    return false
+  }
+}

@@ -312,7 +312,7 @@ func OaiResponsesToChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 				return
 			}
 		}
-	})
+	}, helper.WithFirstResponsePredicate(helper.HasResponsesOutput))
 
 	if streamErr != nil {
 		if !upstreamFailed || state.UsageText() == "" {

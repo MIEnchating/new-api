@@ -18,22 +18,38 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { CircleHelp, Play, RefreshCw } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  CircleHelp,
+  Play,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+} from 'lucide-react'
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import { Controller, useForm, useWatch, type Control } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Combobox } from '@/components/ui/combobox'
 import {
   Field,
   FieldDescription,
+  FieldGroup,
+  FieldTitle,
   FieldLabel,
   FieldLegend,
   FieldSet,
 } from '@/components/ui/field'
+import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
   SelectContent,
@@ -50,6 +66,7 @@ import {
 } from '@/components/ui/tooltip'
 import { useApiInfo } from '@/features/dashboard/hooks/use-status-data'
 import { fetchTokenKey, getApiKeys } from '@/features/keys/api'
+import { ApiKeysProvider } from '@/features/keys/components/api-keys-provider'
 import { API_KEY_STATUS } from '@/features/keys/constants'
 import { getUserGroups, getUserModels } from '@/features/playground/api'
 import {
@@ -57,9 +74,16 @@ import {
   getServerErrorMessage,
   requireServerSuccess,
 } from '@/lib/server-error-message'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { modelDetectionSchema, type ModelDetectionInput } from './api'
+
+const CreateKeyDialog = lazy(async () => {
+  const { ApiKeysMutateDialog } =
+    await import('@/features/keys/components/api-keys-mutate-dialog')
+  return { default: ApiKeysMutateDialog }
+})
 
 type DetectionFieldProps<Name extends keyof ModelDetectionInput> = {
   name: Name
@@ -68,7 +92,7 @@ type DetectionFieldProps<Name extends keyof ModelDetectionInput> = {
   disabled: boolean
 }
 
-type DetectionSelectName = 'api_url' | 'group' | 'model' | 'effort'
+type DetectionSelectName = 'api_url' | 'group' | 'model'
 
 function DetectionSelect(
   props: DetectionFieldProps<DetectionSelectName> & {
@@ -78,6 +102,11 @@ function DetectionSelect(
   }
 ) {
   const id = `detector-${props.name}`
+  const emptyOptionValue = '__detector_empty__'
+  const hasEmptyOption = props.options.some((option) => option.value === '')
+  const options = props.options.map((option) =>
+    option.value === '' ? { ...option, value: emptyOptionValue } : option
+  )
 
   return (
     <Field className='min-w-0 gap-1.5'>
@@ -89,15 +118,19 @@ function DetectionSelect(
         name={props.name}
         render={({ field }) => (
           <Select
-            value={field.value || null}
+            value={field.value || (hasEmptyOption ? emptyOptionValue : null)}
             onValueChange={(value) => {
-              field.onChange(value ?? '')
+              field.onChange(
+                hasEmptyOption && value === emptyOptionValue
+                  ? ''
+                  : (value ?? '')
+              )
               props.onChange?.()
             }}
             disabled={props.disabled}
-            items={props.options}
+            items={options}
           >
-            <SelectTrigger id={id}>
+            <SelectTrigger id={id} className='data-[size=default]:h-9'>
               <SelectValue
                 className='min-w-0'
                 placeholder={props.placeholder}
@@ -109,7 +142,7 @@ function DetectionSelect(
               className='min-w-0'
             >
               <SelectGroup>
-                {props.options.map((option) => (
+                {options.map((option) => (
                   <SelectItem value={option.value} key={option.value}>
                     {option.label}
                   </SelectItem>
@@ -136,10 +169,11 @@ function DetectionSwitch(
   return (
     <Field
       orientation='horizontal'
-      className='min-w-0 items-center justify-between gap-2'
+      aria-label={props.label}
+      className='bg-muted/40 has-[[data-slot=switch][data-checked]]:bg-primary/5 min-w-0 items-center justify-between gap-2 rounded-lg px-3 py-2 transition-colors'
     >
       <div className='flex min-w-0 items-center gap-0.5'>
-        <FieldLabel htmlFor={id} className='text-sm leading-5'>
+        <FieldLabel htmlFor={id} className='text-sm leading-5 wrap-anywhere'>
           {props.label}
         </FieldLabel>
         <Tooltip>
@@ -207,13 +241,14 @@ export function DetectionForm(props: DetectionFormProps) {
       api_url: '',
       api_key: '',
       parallel: true,
-      effort: '',
+      effort: 'medium',
       stream: true,
       image: false,
       tokenizer: false,
       strict: false,
     },
   })
+  const [creatingKey, setCreatingKey] = useState(false)
   const [selectedKeyId, setSelectedKeyId] = useState('')
   const cancelled = useRef(false)
   useEffect(
@@ -320,15 +355,35 @@ export function DetectionForm(props: DetectionFormProps) {
   }
 
   return (
-    <form
-      className='@container/detection flex min-h-0 min-w-0 flex-1 flex-col'
-      onSubmit={form.handleSubmit(submit)}
-    >
-      <div className='min-h-0 flex-1 overflow-y-auto'>
-        <div className='mx-auto w-full max-w-7xl space-y-3 px-3 py-2 sm:px-6'>
-          <Card aria-label={t('Connection settings')} role='region' size='sm'>
-            <CardContent className='space-y-3'>
-              <div className='grid gap-x-3 gap-y-2 @lg/detection:grid-cols-2 @4xl/detection:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)_minmax(0,1.35fr)_minmax(0,0.8fr)]'>
+    <>
+      <form
+        className='@container/detection flex min-h-0 min-w-0 flex-1 flex-col'
+        onSubmit={form.handleSubmit(submit)}
+      >
+        <div className='min-h-0 flex-1 overflow-y-auto'>
+          <div className='mx-auto w-full max-w-7xl space-y-4 px-4 py-2 sm:px-6 sm:pb-4'>
+            <section
+              aria-labelledby='detector-settings'
+              className='space-y-3 border-b pb-4'
+            >
+              <h2
+                id='detector-settings'
+                className='flex items-center gap-2 text-base font-semibold'
+              >
+                <SlidersHorizontal
+                  className='text-primary size-4'
+                  aria-hidden='true'
+                />
+                {t('Connection settings')}
+              </h2>
+              <FieldGroup
+                className={cn(
+                  'grid items-end gap-x-4 gap-y-3 @lg/detection:grid-cols-2',
+                  apiURL
+                    ? '@4xl/detection:grid-cols-[minmax(0,1.25fr)_minmax(0,0.8fr)_minmax(0,1fr)]'
+                    : '@4xl/detection:grid-cols-[minmax(0,1.25fr)_minmax(0,0.8fr)_minmax(0,1.1fr)_minmax(0,1fr)]'
+                )}
+              >
                 <DetectionSelect
                   {...controlProps}
                   name='api_url'
@@ -373,54 +428,114 @@ export function DetectionForm(props: DetectionFormProps) {
                     busy || !group || models.isPending || !models.data?.length
                   }
                 />
-                <DetectionSelect
-                  {...controlProps}
-                  name='effort'
-                  label={t('Reasoning Effort')}
-                  placeholder={t('Default')}
-                  options={[
-                    { value: '', label: t('Default') },
-                    { value: 'low', label: t('Low') },
-                    { value: 'medium', label: t('Medium') },
-                    { value: 'high', label: t('High') },
-                  ]}
-                />
                 {apiURL && (
-                  <Field className='min-w-0 gap-1.5 @lg/detection:col-span-2'>
-                    <FieldLabel htmlFor='detector-api-key' className='text-xs'>
-                      {t('API Key')}
-                    </FieldLabel>
-                    <Combobox
-                      id='detector-api-key'
-                      aria-describedby='detector-api-key-description'
-                      value={selectedKey?.value ?? ''}
-                      options={keyOptions}
-                      placeholder={t('Select API Key')}
-                      emptyText={t('No enabled API keys')}
-                      onValueChange={(value) => {
-                        setSelectedKeyId(value ?? '')
-                        form.clearErrors('root.apiKey')
-                      }}
-                      disabled={busy || !group || keys.isPending}
-                    />
-                    {keys.hasNextPage && (
+                  <Field className='min-w-0 gap-1.5 @4xl/detection:col-span-2'>
+                    <div className='flex min-w-0 flex-wrap items-center justify-between gap-x-2'>
+                      <FieldLabel
+                        htmlFor='detector-api-key'
+                        className='text-xs'
+                      >
+                        {t('API Key')}
+                      </FieldLabel>
+                      <FieldDescription
+                        id='detector-api-key-description'
+                        className='text-xs'
+                      >
+                        {t('Use an active API key for the selected group.')}
+                      </FieldDescription>
+                    </div>
+                    <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                      <Combobox
+                        className='h-9 min-w-0 flex-[1_1_9rem]'
+                        id='detector-api-key'
+                        aria-describedby='detector-api-key-description'
+                        value={selectedKey?.value ?? ''}
+                        options={keyOptions}
+                        placeholder={t('Select API Key')}
+                        emptyText={t('No enabled API keys')}
+                        onValueChange={(value) => {
+                          setSelectedKeyId(value ?? '')
+                          form.clearErrors('root.apiKey')
+                        }}
+                        disabled={busy || !group || keys.isPending}
+                      />
                       <Button
                         type='button'
-                        variant='link'
-                        size='sm'
-                        className='w-fit px-0'
-                        disabled={busy || keys.isFetchingNextPage}
-                        onClick={() => void keys.fetchNextPage()}
+                        variant='outline'
+                        aria-haspopup='dialog'
+                        className='border-primary/25 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary h-9'
+                        disabled={busy || !group}
+                        onClick={() => setCreatingKey(true)}
                       >
-                        {t('Load more')}
+                        <Plus data-icon='inline-start' aria-hidden='true' />
+                        {t('Create API Key')}
                       </Button>
-                    )}
-                    <FieldDescription id='detector-api-key-description'>
-                      {t('Use an active API key for the selected group.')}
-                    </FieldDescription>
+                      {keys.hasNextPage && (
+                        <Button
+                          type='button'
+                          variant='link'
+                          size='sm'
+                          className='w-fit px-0'
+                          disabled={busy || keys.isFetchingNextPage}
+                          onClick={() => void keys.fetchNextPage()}
+                        >
+                          {t('Load more')}
+                        </Button>
+                      )}
+                    </div>
                   </Field>
                 )}
-              </div>
+                <Field
+                  className={cn(
+                    'min-w-0 gap-1.5',
+                    apiURL &&
+                      '@lg/detection:col-span-2 @4xl/detection:col-span-1'
+                  )}
+                >
+                  <FieldTitle
+                    id='detector-effort-label'
+                    className='text-xs leading-snug'
+                  >
+                    {t('Reasoning Effort')}
+                  </FieldTitle>
+                  <Controller
+                    control={form.control}
+                    name='effort'
+                    render={({ field }) => (
+                      <RadioGroup
+                        aria-labelledby='detector-effort-label'
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        disabled={busy}
+                        className='bg-muted min-h-9 grid-cols-3 gap-1 rounded-lg p-1'
+                      >
+                        {[
+                          { value: 'low', label: t('Low') },
+                          { value: 'medium', label: t('Medium') },
+                          { value: 'high', label: t('High') },
+                        ].map(({ value, label }) => (
+                          <Label
+                            key={value}
+                            htmlFor={`detector-effort-${value}`}
+                            className={cn(
+                              'text-muted-foreground hover:text-foreground has-focus-visible:ring-ring flex min-w-0 cursor-pointer justify-center rounded-md px-1 text-center text-sm leading-5 wrap-anywhere has-focus-visible:ring-2 has-[[data-disabled]]:cursor-not-allowed has-[[data-disabled]]:opacity-50',
+                              field.value === value &&
+                                'bg-popover text-primary shadow-sm ring-1 ring-border/50 dark:bg-primary/15'
+                            )}
+                          >
+                            <RadioGroupItem
+                              id={`detector-effort-${value}`}
+                              value={value}
+                              className='sr-only absolute'
+                            />
+                            {label}
+                          </Label>
+                        ))}
+                      </RadioGroup>
+                    )}
+                  />
+                </Field>
+              </FieldGroup>
               {(optionsError || keyError) && (
                 <Alert variant='destructive'>
                   <AlertDescription>
@@ -432,11 +547,11 @@ export function DetectionForm(props: DetectionFormProps) {
                   </AlertDescription>
                 </Alert>
               )}
-              <FieldSet className='gap-1'>
-                <FieldLegend variant='label' className='mb-1'>
+              <FieldSet className='gap-2'>
+                <FieldLegend variant='label' className='mb-2 font-semibold'>
                   {t('Sampling options')}
                 </FieldLegend>
-                <div className='bg-muted/40 grid items-center gap-x-3 gap-y-2 rounded-lg px-2.5 py-2 @lg/detection:grid-cols-2 @4xl/detection:grid-cols-5'>
+                <div className='grid gap-2 @xs/detection:grid-cols-2 @3xl/detection:grid-cols-3 @5xl/detection:grid-cols-5'>
                   <DetectionSwitch
                     {...controlProps}
                     name='stream'
@@ -480,54 +595,66 @@ export function DetectionForm(props: DetectionFormProps) {
                   />
                 </div>
               </FieldSet>
-            </CardContent>
-          </Card>
-          {props.samples(
-            retry && canRetry
-              ? form.handleSubmit((input) =>
-                  runWithSelectedKey(input, retry.onSubmit)
-                )
-              : undefined
-          )}
-          {props.report}
+            </section>
+            {props.report}
+            {props.samples(
+              retry && canRetry
+                ? form.handleSubmit((input) =>
+                    runWithSelectedKey(input, retry.onSubmit)
+                  )
+                : undefined
+            )}
+          </div>
         </div>
-      </div>
-      <footer className='bg-background shrink-0 border-t'>
-        <div className='mx-auto grid w-full max-w-7xl grid-cols-2 gap-2 px-3 py-1.5 sm:flex sm:justify-end sm:px-6'>
-          <Button
-            type='button'
-            variant='outline'
-            disabled={busy || props.samplesLoading}
-            onClick={props.onRefreshSamples}
-            className='h-auto min-h-9 min-w-0 whitespace-normal'
-          >
-            <RefreshCw data-icon='inline-start' aria-hidden='true' />
-            {t('New sample prompts')}
-          </Button>
-          {busy ? (
+        <footer className='bg-card shrink-0 border-t'>
+          <div className='mx-auto grid w-full max-w-7xl grid-cols-2 gap-2 px-4 py-2 sm:flex sm:justify-end sm:px-6'>
             <Button
               type='button'
               variant='outline'
-              onClick={() => {
-                cancelled.current = true
-                props.onCancel()
-              }}
-              className='min-h-9'
+              disabled={busy || props.samplesLoading}
+              onClick={props.onRefreshSamples}
+              className='h-auto min-h-9 min-w-0 whitespace-normal sm:min-w-32'
             >
-              {t('Cancel')}
+              <RefreshCw data-icon='inline-start' aria-hidden='true' />
+              {t('New sample prompts')}
             </Button>
-          ) : (
-            <Button
-              type='submit'
-              disabled={!canSubmit}
-              className='h-auto min-h-9 min-w-0 whitespace-normal'
-            >
-              <Play data-icon='inline-start' aria-hidden='true' />
-              {t('Run detection')}
-            </Button>
-          )}
-        </div>
-      </footer>
-    </form>
+            {busy ? (
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => {
+                  cancelled.current = true
+                  props.onCancel()
+                }}
+                className='min-h-9'
+              >
+                {t('Cancel')}
+              </Button>
+            ) : (
+              <Button
+                type='submit'
+                disabled={!canSubmit}
+                className='h-auto min-h-9 min-w-0 whitespace-normal sm:min-w-32'
+              >
+                <Play data-icon='inline-start' aria-hidden='true' />
+                {t('Run detection')}
+              </Button>
+            )}
+          </div>
+        </footer>
+      </form>
+      {creatingKey && (
+        <Suspense fallback={null}>
+          <ApiKeysProvider>
+            <CreateKeyDialog
+              open
+              initialGroup={group}
+              onOpenChange={setCreatingKey}
+              onCreateSuccess={() => void keys.refetch()}
+            />
+          </ApiKeysProvider>
+        </Suspense>
+      )}
+    </>
   )
 }

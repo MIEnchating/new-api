@@ -171,6 +171,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/option/qqbot":                                      accessTokenSessionRule,
 	"GET /api/option/qqbot/chat-options":                         accessTokenSessionRule,
 	"GET /api/option/qqbot/discovered-groups":                    accessTokenSessionRule,
+	"GET /api/option/qqbot/group-info":                           accessTokenSessionRule,
 	"POST /api/option/qqbot/external-models":                     accessTokenSessionRule,
 	"PUT /api/option/qqbot":                                      accessTokenSessionRule,
 	"GET /api/user/qqbot":                                        accessTokenSessionRule,

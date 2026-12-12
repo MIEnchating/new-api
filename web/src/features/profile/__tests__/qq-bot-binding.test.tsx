@@ -46,6 +46,10 @@ it('links the QQ profile only after confirmation and re-verifies unlinking', asy
   try {
     const code = `${'a'.repeat(42)}A`
     await user.type(await screen.findByLabelText('QQ binding code'), code)
+    expect(
+      screen.getByText(/Send “bind” to the QQ bot privately/)
+    ).toBeVisible()
+    expect(view.container.textContent).not.toContain('/bind')
     const bind = screen.getByRole<HTMLButtonElement>('button', { name: 'Bind' })
     await user.click(bind)
     await waitFor(() => expect(bind.disabled).toBe(false))

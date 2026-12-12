@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { RefreshIcon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import { useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
 import { useFormContext, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -50,15 +52,11 @@ import {
 } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { SettingsControlGroup } from '../components/settings-form-layout'
 import type { QQBotFormValues, QQBotSettings } from './lib/qq-bot-settings'
 
 type TextFieldName =
   | 'app_id'
   | 'app_secret'
-  | 'groups'
-  | 'notify_groups'
-  | 'site_url'
   | 'chat_base_url'
   | 'chat_key'
   | 'chat_model'
@@ -80,7 +78,7 @@ export function QQBotTextField(props: {
       control={form.control}
       name={props.name}
       render={({ field }) => (
-        <FormItem className='content-start'>
+        <FormItem className='min-w-0 content-start'>
           <FormLabel>{props.label}</FormLabel>
           <FormControl>
             {props.secret ? (
@@ -102,7 +100,9 @@ export function QQBotTextField(props: {
             )}
           </FormControl>
           {props.description && (
-            <FormDescription>{props.description}</FormDescription>
+            <FormDescription className='text-xs leading-5 wrap-anywhere'>
+              {props.description}
+            </FormDescription>
           )}
           <FormMessage />
         </FormItem>
@@ -128,19 +128,19 @@ export function QQBotChatFields(props: { settings: QQBotSettings }) {
     messages: t('Anthropic Messages'),
   }
   return (
-    <SettingsControlGroup className='h-fit space-y-4 p-4 sm:p-5'>
-      <h3 className='text-sm font-semibold'>{t('AI Chat')}</h3>
+    <>
       <FormField
         control={form.control}
         name='chat_source'
         render={({ field }) => (
-          <FormItem>
+          <FormItem className='flex min-w-0 flex-wrap items-center gap-x-4 @min-[52rem]:justify-end'>
             <FormLabel>{t('Chat connection')}</FormLabel>
             <FormControl>
               <ToggleGroup
                 value={[field.value]}
                 disabled={submitting}
-                size='sm'
+                aria-label={t('Chat connection')}
+                className='max-w-full'
                 variant='outline'
                 onValueChange={(values) => {
                   const next = values[0] as
@@ -159,7 +159,7 @@ export function QQBotChatFields(props: { settings: QQBotSettings }) {
                   <ToggleGroupItem
                     key={value}
                     value={value}
-                    className='aria-pressed:bg-primary/10 aria-pressed:text-primary aria-pressed:font-semibold'
+                    className='aria-pressed:bg-primary/10 h-auto min-h-8 min-w-0 flex-auto py-1 wrap-anywhere whitespace-normal aria-pressed:font-semibold'
                   >
                     {label}
                   </ToggleGroupItem>
@@ -174,7 +174,7 @@ export function QQBotChatFields(props: { settings: QQBotSettings }) {
           control={form.control}
           name='chat_protocol'
           render={({ field }) => (
-            <FormItem>
+            <FormItem className='min-w-0 content-start'>
               <FormLabel>{t('API protocol')}</FormLabel>
               <Select
                 value={field.value}
@@ -192,7 +192,9 @@ export function QQBotChatFields(props: { settings: QQBotSettings }) {
               >
                 <FormControl>
                   <SelectTrigger>
-                    <SelectValue>{protocols[field.value]}</SelectValue>
+                    <SelectValue className='min-w-0 truncate'>
+                      {protocols[field.value]}
+                    </SelectValue>
                   </SelectTrigger>
                 </FormControl>
                 <SelectContent>
@@ -211,7 +213,7 @@ export function QQBotChatFields(props: { settings: QQBotSettings }) {
       {source === 'external' && (
         <QQBotExternalFields settings={props.settings} />
       )}
-    </SettingsControlGroup>
+    </>
   )
 }
 
@@ -293,12 +295,32 @@ function QQBotExternalFields(props: { settings: QQBotSettings }) {
         control={form.control}
         name='chat_model'
         render={({ field }) => (
-          <FormItem>
-            <div className='flex flex-wrap items-center justify-between gap-2'>
-              <FormLabel>{t('Model')}</FormLabel>
+          <FormItem className='min-w-0 content-start'>
+            <FormLabel>{t('Model')}</FormLabel>
+            <div className='flex flex-wrap items-start gap-2'>
+              <div className='min-w-0 flex-1 basis-40'>
+                <FormControl>
+                  {models.length > 0 ? (
+                    <ComboboxInput
+                      value={field.value}
+                      onValueChange={field.onChange}
+                      options={models.map((name) => ({
+                        value: name,
+                        label: name,
+                      }))}
+                      placeholder={t('Select Model')}
+                      maxLength={256}
+                      allowCustomValue
+                      disabled={submitting}
+                    />
+                  ) : (
+                    <Input {...field} maxLength={256} disabled={submitting} />
+                  )}
+                </FormControl>
+              </div>
               <Button
                 type='button'
-                size='sm'
+
                 variant='outline'
                 disabled={
                   submitting ||
@@ -308,27 +330,22 @@ function QQBotExternalFields(props: { settings: QQBotSettings }) {
                 }
                 onClick={() => fetchModels.mutate(input)}
               >
+                <HugeiconsIcon
+                  icon={RefreshIcon}
+                  data-icon='inline-start'
+                  aria-hidden='true'
+                />
                 {t('Fetch Models')}
               </Button>
             </div>
-            <FormControl>
-              {models.length > 0 ? (
-                <ComboboxInput
-                  value={field.value}
-                  onValueChange={field.onChange}
-                  options={models.map((name) => ({ value: name, label: name }))}
-                  placeholder={t('Select Model')}
-                  maxLength={256}
-                  allowCustomValue
-                  disabled={submitting}
-                />
-              ) : (
-                <Input {...field} maxLength={256} disabled={submitting} />
-              )}
-            </FormControl>
             <FormMessage />
             {status && (
-              <FormDescription role='status'>{status}</FormDescription>
+              <FormDescription
+                className='text-xs leading-5 wrap-anywhere'
+                role='status'
+              >
+                {status}
+              </FormDescription>
             )}
           </FormItem>
         )}
@@ -419,7 +436,7 @@ function QQBotBuiltinFields(props: { settings: QQBotSettings }) {
                 }}
               />
             </FormControl>
-            <FormDescription>
+            <FormDescription className='text-xs leading-5 wrap-anywhere'>
               {t(
                 'All allowed QQ groups use this key. Choose a dedicated API key with a quota to limit their combined usage.'
               )}
@@ -439,7 +456,7 @@ function QQBotBuiltinFields(props: { settings: QQBotSettings }) {
             {props.settings.legacy_chat_key &&
               !tokenID &&
               form.getValues('chat_model') && (
-                <FormDescription>
+                <FormDescription className='text-xs leading-5 wrap-anywhere'>
                   {t(
                     'The previously configured key is active until you select a replacement.'
                   )}
@@ -449,7 +466,7 @@ function QQBotBuiltinFields(props: { settings: QQBotSettings }) {
           </FormItem>
         )}
       />
-      <div className='grid items-start gap-3 sm:grid-cols-2'>
+      <div className='col-span-full grid items-start gap-4 @min-[52rem]:grid-cols-2 @min-[52rem]:gap-x-12'>
         <FormField
           control={form.control}
           name='chat_group'

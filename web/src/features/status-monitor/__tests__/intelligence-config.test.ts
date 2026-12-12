@@ -59,4 +59,30 @@ describe('intelligenceConfigSchema external API settings', () => {
       }).success
     ).toBe(true)
   })
+
+  it('attaches duplicate group errors to both group fields', () => {
+    const result = intelligenceConfigSchema.safeParse({
+      ...externalConfig,
+      groups: [
+        externalConfig.groups[0],
+        { ...externalConfig.groups[0], models: ['gpt-4o'] },
+      ],
+    })
+
+    expect(result.success).toBe(false)
+    if (result.success) return
+
+    expect(result.error.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: ['groups', 0, 'group'],
+          message: 'Each intelligence test group must be unique',
+        }),
+        expect.objectContaining({
+          path: ['groups', 1, 'group'],
+          message: 'Each intelligence test group must be unique',
+        }),
+      ])
+    )
+  })
 })

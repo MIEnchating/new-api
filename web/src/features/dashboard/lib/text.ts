@@ -16,6 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import DOMPurify from 'dompurify'
+import { marked } from 'marked'
+
 /**
  * Get plain text preview (strip HTML tags and Markdown formatting)
  */
@@ -24,10 +27,11 @@ export function getPreviewText(
   maxLength: number = 60
 ): string {
   if (!content) return ''
-  const plainText = content
-    .replaceAll(/<[^>]*>/g, '') // Remove HTML tags
-    .replaceAll(/[#*_]/g, '') // Remove Markdown formatting symbols
-    .trim()
+  const html = marked.parse(content, { async: false })
+  const plainText = DOMPurify.sanitize(html, {
+    ALLOWED_TAGS: [],
+    RETURN_DOM_FRAGMENT: true,
+  }).textContent.trim()
   return plainText.length > maxLength
     ? `${plainText.slice(0, maxLength)}...`
     : plainText

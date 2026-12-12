@@ -17,78 +17,42 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { useState, useMemo } from 'react'
+import { useEffect, useState, useMemo } from 'react'
 
-import { useStatus } from '@/hooks/use-status'
+import type { AnnouncementItem } from '@/features/dashboard/types'
+import {
+  getAnnouncementKey,
+  SITE_NOTICE_KEY,
+  compareAnnouncements,
+} from '@/lib/announcements'
 import { getNotice } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { statusQueryOptions } from '@/lib/status-query'
 import { useNotificationStore } from '@/stores/notification-store'
-
-function hashString(input: string): string {
-  let hash = 0
-  if (!input) return '0'
-
-  for (let i = 0; i < input.length; i += 1) {
-    const chr = input.charCodeAt(i)
-    hash = (hash << 5) - hash + chr
-    hash |= 0
-  }
-
-  return hash.toString(36)
-}
-
-/**
- * Generate a unique key for an announcement
- * Prefer backend id, fall back to a content hash so edits register
- */
-function getAnnouncementKey(item: Record<string, unknown>): string {
-  if (!item) return ''
-
-  if (item.id !== undefined && item.id !== null) {
-    return `id:${item.id}`
-  }
-
-  const fingerprint = JSON.stringify({
-    publishDate: (item?.publishDate as string) || '',
-    content: ((item?.content as string) || '').trim(),
-    extra: ((item?.extra as string) || '').trim(),
-    type: (item?.type as string) || '',
-    title: ((item?.title as string) || '').trim(),
-    link: ((item?.link as string) || '').trim(),
-  })
-  return `hash:${hashString(fingerprint)}`
-}
 
 /**
  * Hook to manage notifications (Notice + Announcements)
  * Provides unread counts and read status management
  */
 export function useNotifications() {
-  const [popoverOpen, setPopoverOpen] = useState(false)
-  const [activeTab, setActiveTab] = useState<'notice' | 'announcements'>(
-    'notice'
-  )
-
+  const [open, setOpen] = useState(false)
+  const [initialKey, setInitialKey] = useState<string>()
   // Fetch Notice from API
-  const {
-    data: noticeResponse,
-    isLoading: noticeLoading,
-    refetch: refetchNotice,
-  } = useQuery({
+  const { data: noticeResponse, isLoading: noticeLoading } = useQuery({
     queryKey: ['notice'],
     queryFn: async () => requireServerSuccess(await getNotice()),
     staleTime: 1000 * 60 * 5, // 5 minutes
   })
 
-  // Fetch Announcements from status
-  const { status, loading: statusLoading } = useStatus()
+  // Wait for the shared query instead of popping up a stale localStorage snapshot.
+  const { data: status, isLoading: statusLoading } =
+    useQuery(statusQueryOptions)
   const announcementsEnabled = status?.announcements_enabled ?? false
-  const announcements = useMemo<Record<string, unknown>[]>(() => {
-    if (!announcementsEnabled) return []
-    return ((status?.announcements || []) as Record<string, unknown>[]).slice(
-      0,
-      20
-    )
+  const announcements = useMemo<AnnouncementItem[]>(() => {
+    if (!announcementsEnabled || !Array.isArray(status?.announcements)) {
+      return []
+    }
+    return status.announcements
   }, [announcementsEnabled, status?.announcements])
 
   // Notification store
@@ -96,7 +60,11 @@ export function useNotifications() {
     lastReadNotice,
     markNoticeRead,
     markAnnouncementsRead,
-    isAnnouncementRead,
+    readAnnouncementKeys,
+    dismissedPopups,
+    dismissPopups,
+    closedUntilDate,
+    setClosedUntilDate,
   } = useNotificationStore()
 
   // Extract notice content
@@ -104,88 +72,81 @@ export function useNotifications() {
     ? (noticeResponse.data || '').trim()
     : ''
 
-  // Calculate unread counts
-  const unreadCounts = useMemo(() => {
-    const noticeUnread =
-      noticeContent && noticeContent !== lastReadNotice ? 1 : 0
-
-    const announcementsUnread = announcements.filter(
-      (item: Record<string, unknown>) => {
-        const key = getAnnouncementKey(item)
-        return !isAnnouncementRead(key)
-      }
-    ).length
-
-    return {
-      notice: noticeUnread,
-      announcements: announcementsUnread,
-      total: noticeUnread + announcementsUnread,
+  const { unreadKeys, popups } = useMemo(() => {
+    const readKeys = new Set(readAnnouncementKeys)
+    const unreadKeys = new Set<string>()
+    const popups: { key: string; identity: string }[] = []
+    if (noticeContent && noticeContent !== lastReadNotice) {
+      unreadKeys.add(SITE_NOTICE_KEY)
+      popups.push({ key: SITE_NOTICE_KEY, identity: `notice:${noticeContent}` })
     }
-  }, [noticeContent, lastReadNotice, announcements, isAnnouncementRead])
-
-  const markAnnouncementsAsRead = () => {
-    if (announcements.length > 0) {
-      const allKeys = announcements.map((item: Record<string, unknown>) =>
-        getAnnouncementKey(item)
-      )
-      markAnnouncementsRead(allKeys)
+    for (const item of [...announcements].sort(compareAnnouncements)) {
+      const key = getAnnouncementKey(item)
+      if (readKeys.has(key)) continue
+      unreadKeys.add(key)
+      if (item.autoPopup === true) popups.push({ key, identity: key })
     }
-  }
+    return { unreadKeys, popups }
+  }, [noticeContent, lastReadNotice, announcements, readAnnouncementKeys])
 
-  // Handle popover open
-  const handleOpenPopover = (tab?: 'notice' | 'announcements') => {
-    const nextTab = tab || activeTab
+  const loading = noticeLoading || statusLoading
+  const muted = closedUntilDate === new Date().toDateString()
+  const target = popups.find((item) => !dismissedPopups.includes(item.identity))
+  useEffect(() => {
+    if (open || loading || muted || !target) return
+    setInitialKey(target.key)
+    setOpen(true)
+  }, [open, loading, muted, target])
 
-    // Mark currently visible content as read when opening the notification center
-    if (noticeContent) {
+  useEffect(() => {
+    if (!muted) return
+    const midnight = new Date().setHours(24, 0, 0, 0)
+    const timer = window.setTimeout(
+      () => setClosedUntilDate(null),
+      midnight - Date.now()
+    )
+    return () => window.clearTimeout(timer)
+  }, [muted, setClosedUntilDate])
+
+  const onRead = (key: string) => {
+    if (!unreadKeys.has(key)) return
+    if (key === SITE_NOTICE_KEY) {
       markNoticeRead(noticeContent)
-    }
-    if (nextTab === 'announcements') {
-      markAnnouncementsAsRead()
-    }
-
-    setActiveTab(nextTab)
-    setPopoverOpen(true)
-  }
-
-  const handlePopoverOpenChange = (open: boolean) => {
-    if (open) {
-      handleOpenPopover(activeTab)
       return
     }
-
-    setPopoverOpen(false)
+    markAnnouncementsRead([key])
   }
 
-  // Handle tab change - mark announcements as read when switching to that tab
-  const handleTabChange = (tab: 'notice' | 'announcements') => {
-    setActiveTab(tab)
+  const onMarkAllRead = () => {
+    if (noticeContent) markNoticeRead(noticeContent)
+    markAnnouncementsRead(announcements.map(getAnnouncementKey))
+  }
 
-    if (tab === 'announcements') {
-      markAnnouncementsAsRead()
+  const onOpenChange = (next: boolean) => {
+    if (next) {
+      setInitialKey(undefined)
+    } else {
+      dismissPopups(popups.map((item) => item.identity))
     }
+    setOpen(next)
+  }
+
+  const onCloseForToday = () => {
+    setClosedUntilDate(new Date().toDateString())
+    setOpen(false)
   }
 
   return {
-    // Data
+    open,
+    onOpenChange,
     notice: noticeContent,
     announcements,
-    loading: noticeLoading || statusLoading,
-
-    // Unread counts
-    unreadCount: unreadCounts.total,
-    unreadNoticeCount: unreadCounts.notice,
-    unreadAnnouncementsCount: unreadCounts.announcements,
-
-    // Popover state
-    popoverOpen,
-    setPopoverOpen: handlePopoverOpenChange,
-    activeTab,
-    setActiveTab: handleTabChange,
-
-    // Actions
-    openPopover: handleOpenPopover,
-    closePopover: () => setPopoverOpen(false),
-    refetchNotice,
+    loading,
+    unreadKeys,
+    initialKey,
+    muted,
+    onRead,
+    onMarkAllRead,
+    onCloseForToday,
   }
 }

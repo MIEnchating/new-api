@@ -17,142 +17,157 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Link } from '@tanstack/react-router'
-import {
-  Activity,
-  ArrowRight,
-  ArrowUpRight,
-  Braces,
-  Layers3,
-  Palette,
-} from 'lucide-react'
+import { ArrowRight, BookOpen, Brain, Images, LayoutGrid } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useStatus } from '@/hooks/use-status'
 import { resolveCustomMenuPageUrl } from '@/lib/custom-menu-pages'
-import { cn } from '@/lib/utils'
 
-import { MEDIA_WORKSPACE_URL } from '../../constants'
-import { GatewayOverview } from '../gateway-overview'
+import { MEDIA_WORKSPACE_URL, type HomeTemplate } from '../../constants'
+import { ProtocolPreview } from '../hero-terminal-demo'
 
 interface HeroProps {
-  className?: string
-  isAuthenticated?: boolean
+  isAuthenticated: boolean
+  docsUrl: string
+  template: Exclude<HomeTemplate, 'original'>
 }
 
 export function Hero(props: HeroProps) {
   const { t } = useTranslation()
-  const { status } = useStatus()
-  const docsUrl =
-    (status?.docs_link as string | undefined) || 'https://docs.newapi.pro'
-  const entries = [
-    {
-      icon: Braces,
-      title: props.isAuthenticated ? t('Go to Dashboard') : t('Get Started'),
-      description: t('API access and key management'),
-      render: <Link to={props.isAuthenticated ? '/dashboard' : '/sign-up'} />,
-    },
-    {
-      icon: Layers3,
-      title: t('Explore models'),
-      description: t('Compare models and pricing'),
-      render: <Link to='/pricing' />,
-    },
-    {
-      icon: Palette,
-      title: t('Media workspace'),
-      description: t('Create in your workspace'),
-      render: <a href={resolveCustomMenuPageUrl(MEDIA_WORKSPACE_URL)} />,
-    },
-    {
-      icon: Activity,
-      title: t('Site status'),
-      description: t('Check service availability'),
-      render: <Link to='/site-status' />,
-    },
-  ]
+  const mediaUrl = resolveCustomMenuPageUrl(MEDIA_WORKSPACE_URL)
+  const startLink = (
+    <Link to={props.isAuthenticated ? '/dashboard' : '/sign-up'} />
+  )
+  const startLabel = t('Get Started')
+  const studio = props.template === 'studio' || props.template === 'papaya'
+  const orbit = props.template === 'orbit'
+  const startIsSecondary = studio || orbit
+  let primaryLink = startLink
+  let primaryLabel = startLabel
+  if (studio) {
+    primaryLink = <a href={mediaUrl} />
+    primaryLabel = t('Start creating')
+  } else if (orbit) {
+    primaryLink = <Link to='/pricing' />
+    primaryLabel = t('Explore models')
+  }
+  const SecondaryIcon = startIsSecondary ? ArrowRight : LayoutGrid
+  const descriptions = {
+    cobalt: t(
+      'Connect to OpenAI, Claude, Gemini and more. Manage API keys, usage and costs in one place.'
+    ),
+    papaya: t(
+      'Create an image from a prompt or bring OpenAI, Claude and Gemini into your product with one API.'
+    ),
+    orbit: t(
+      'Explore models, compare pricing and connect OpenAI, Claude and Gemini through one API.'
+    ),
+    aurora: t(
+      'Connect to OpenAI, Claude, Gemini and more. Manage API keys, usage and costs in one place.'
+    ),
+    atlas: t(
+      'Bring leading AI models into one platform. Simplify integration, manage access, and give your team room to build.'
+    ),
+    studio: t(
+      'Create an image from a prompt or bring OpenAI, Claude and Gemini into your product with one API.'
+    ),
+    prism: t(
+      'From model APIs to media creation, bring AI into your applications and workflows through one platform.'
+    ),
+  }
   return (
-    <section
-      className={cn(
-        'home-hero relative isolate overflow-hidden px-6 pt-24 pb-12 sm:px-8 lg:pt-28 lg:pb-16',
-        props.className
-      )}
-      aria-labelledby='home-title'
-    >
-      <div className='relative z-10 mx-auto grid max-w-6xl items-center gap-8 lg:grid-cols-[1.05fr_1fr] lg:gap-10'>
-        <div className='home-hero-copy min-w-0'>
-          <p className='home-eyebrow mb-6 flex items-center gap-3'>
-            <span
-              className='bg-primary size-1.5 rounded-full'
-              aria-hidden='true'
-            />
-            {t('One platform for AI capabilities')}
-          </p>
-          <h1
-            id='home-title'
-            className='text-[clamp(2.5rem,4.5vw,4rem)] leading-[1.16] font-semibold tracking-tight text-balance'
-          >
-            {t('Connect with AI.')}
-            <span className='home-title-accent text-primary mt-2 block'>
-              {t('Build beyond limits.')}
-            </span>
-          </h1>
-          <p className='text-muted-foreground mt-6 max-w-lg text-base leading-8 sm:text-lg'>
-            {t(
-              'From model APIs to media creation, bring AI into your applications and workflows through one platform.'
-            )}
-          </p>
-          <div className='mt-7 grid grid-cols-1 gap-3 min-[380px]:grid-cols-2'>
-            {entries.map((entry, index) => (
+    <section aria-labelledby='home-title'>
+      <div className='home-hero relative isolate overflow-clip px-5 sm:px-8'>
+        <div aria-hidden='true' className='home-art' />
+        <div className='home-stage mx-auto max-w-6xl'>
+          <div className='home-hero-copy max-w-xl'>
+            <Badge
+              variant='outline'
+              className='border-primary/20 bg-primary/5 text-primary mb-5 h-auto max-w-full gap-2 rounded-full px-3 py-1.5 whitespace-normal shadow-xs'
+            >
+              <span
+                aria-hidden='true'
+                className='bg-primary ring-primary/10 size-1.5 shrink-0 rounded-full ring-4'
+              />
+              {t('AI Application Infrastructure Foundation')}
+            </Badge>
+            <h1
+              id='home-title'
+              className='home-title text-[2.625rem] leading-[1.14] font-bold text-balance sm:text-6xl md:text-5xl lg:text-6xl xl:text-7xl'
+            >
+              {t('Unified API Gateway for')}{' '}
+              <span className='text-primary mt-1 block'>
+                {t('Vast Range of AI Models')}
+              </span>
+            </h1>
+            <p className='text-muted-foreground mt-5 max-w-lg text-base leading-7 text-pretty lg:text-lg lg:leading-8'>
+              {descriptions[props.template]}
+            </p>
+            <div className='mt-7 flex flex-wrap gap-3'>
               <Button
-                key={entry.title}
                 role='link'
-                variant={index === 0 ? 'default' : 'outline'}
-                aria-label={entry.title}
-                aria-describedby={`home-entry-${index}`}
-                className={cn(
-                  'home-entry h-auto min-w-0 justify-start gap-3 rounded-xl p-4 text-left whitespace-normal has-data-[icon=inline-end]:pr-4',
-                  index === 0 && 'home-entry-primary'
-                )}
-                render={entry.render}
+                className='home-action h-auto min-h-12 max-w-full min-w-32 gap-3 p-4 text-base whitespace-normal has-data-[icon=inline-end]:pr-4 sm:min-w-38'
+                render={primaryLink}
               >
-                <entry.icon className='size-5 shrink-0' aria-hidden='true' />
-                <span className='min-w-0 flex-1'>
-                  <span className='block text-sm font-semibold'>
-                    {entry.title}
-                  </span>
-                  <span
-                    id={`home-entry-${index}`}
-                    className='mt-1 block text-xs leading-5 font-normal opacity-75'
-                  >
-                    {entry.description}
-                  </span>
-                </span>
-                <ArrowUpRight
-                  data-icon='inline-end'
-                  className='size-4 opacity-70'
-                />
+                {primaryLabel}
+                <ArrowRight data-icon='inline-end' aria-hidden='true' />
               </Button>
-            ))}
+              <Button
+                role='link'
+                variant='outline'
+                className='home-action h-auto min-h-12 max-w-full min-w-32 gap-3 p-4 text-base whitespace-normal has-data-[icon=inline-start]:pl-4 sm:min-w-38'
+                render={startIsSecondary ? startLink : <Link to='/pricing' />}
+              >
+                <SecondaryIcon data-icon='inline-start' aria-hidden='true' />
+                {startIsSecondary ? startLabel : t('Explore models')}
+              </Button>
+            </div>
+            <div className='text-muted-foreground mt-5 flex flex-wrap items-center gap-x-5 gap-y-1 sm:gap-x-7'>
+              <Button
+                role='link'
+                variant='link'
+                className='home-shortcut'
+                render={
+                  props.docsUrl.startsWith('http') ? (
+                    <a
+                      href={props.docsUrl}
+                      target='_blank'
+                      rel='noopener noreferrer'
+                    />
+                  ) : (
+                    <Link to={props.docsUrl} />
+                  )
+                }
+              >
+                <BookOpen aria-hidden='true' />
+                {t('Read the documentation')}
+              </Button>
+              <Button
+                role='link'
+                variant='link'
+                className='home-shortcut'
+                render={studio ? <Link to='/pricing' /> : <a href={mediaUrl} />}
+              >
+                {studio ? (
+                  <LayoutGrid aria-hidden='true' />
+                ) : (
+                  <Images aria-hidden='true' />
+                )}
+                {studio ? t('Explore models') : t('Media workspace')}
+              </Button>
+              <Button
+                role='link'
+                variant='link'
+                className='home-shortcut'
+                render={<Link to='/site-status' />}
+              >
+                <Brain aria-hidden='true' />
+                {t('Intelligence Monitor')}
+              </Button>
+            </div>
           </div>
-          <Button
-            role='link'
-            variant='link'
-            className='mt-5 h-auto gap-2 p-0 has-data-[icon=inline-end]:pr-0'
-            render={
-              docsUrl.startsWith('http') ? (
-                <a href={docsUrl} target='_blank' rel='noopener noreferrer' />
-              ) : (
-                <Link to={docsUrl} />
-              )
-            }
-          >
-            {t('Read the documentation')}
-            <ArrowRight data-icon='inline-end' />
-          </Button>
-        </div>
-        <div className='home-hero-visual min-w-0'>
-          <GatewayOverview />
+          <ProtocolPreview template={props.template} />
         </div>
       </div>
     </section>

@@ -110,7 +110,7 @@ func GetCacheMetrics(c *gin.Context) {
 			"summary":           result.Summary,
 			"baseline":          perf_metrics_setting.GetHealthThresholds().WarningCacheRate,
 			"health_thresholds": perf_metrics_setting.GetHealthThresholds(),
-			"bucket_seconds":    perf_metrics_setting.GetBucketSeconds(),
+			"bucket_seconds":    result.BucketSeconds,
 			"available_groups":  availableGroups,
 			"display_groups":    displayGroups,
 			"all_groups":        len(configuredGroups) == 0,

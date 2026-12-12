@@ -31,6 +31,7 @@ import {
   DEFAULT_THEME_CUSTOMIZATION,
   resolveThemeFont,
   THEME_FONT_VALUES,
+  THEME_PRESETS,
   THEME_PRESET_VALUES,
   THEME_RADIUS_VALUES,
   THEME_SCALE_VALUES,
@@ -88,14 +89,21 @@ const ThemeCustomizationContext =
 
 export function ThemeCustomizationProvider(props: {
   children: React.ReactNode
+  sitePreset?: string
 }) {
-  const [preset, _setPreset] = useState<ThemePreset>(() =>
-    readThemePreference<ThemePreset>(
-      THEME_STORAGE_KEYS.preset,
-      THEME_PRESET_VALUES,
-      DEFAULT_THEME_CUSTOMIZATION.preset
-    )
+  const defaults = useMemo(
+    () => ({
+      ...DEFAULT_THEME_CUSTOMIZATION,
+      preset:
+        THEME_PRESETS.find((item) => item.value === props.sitePreset)?.value ??
+        DEFAULT_THEME_CUSTOMIZATION.preset,
+    }),
+    [props.sitePreset]
   )
+  const [preference, setPreference] = useState<ThemePreset | null>(() =>
+    readThemePreference(THEME_STORAGE_KEYS.preset, THEME_PRESET_VALUES, null)
+  )
+  const preset = preference ?? defaults.preset
   const [font, _setFont] = useState<ThemeFont>(() =>
     readThemePreference<ThemeFont>(
       THEME_STORAGE_KEYS.font,
@@ -158,13 +166,14 @@ export function ThemeCustomizationProvider(props: {
     applyAttribute('data-theme-content-layout', contentLayout)
   }, [contentLayout])
 
-  const setPreset = useCallback((value: ThemePreset) => {
-    _setPreset(value)
-    writeThemePreference(
-      THEME_STORAGE_KEYS.preset,
-      value === DEFAULT_THEME_CUSTOMIZATION.preset ? null : value
-    )
-  }, [])
+  const setPreset = useCallback(
+    (value: ThemePreset) => {
+      const next = value === defaults.preset ? null : value
+      setPreference(next)
+      writeThemePreference(THEME_STORAGE_KEYS.preset, next)
+    },
+    [defaults.preset]
+  )
 
   const setFont = useCallback((value: ThemeFont) => {
     _setFont(value)
@@ -199,16 +208,23 @@ export function ThemeCustomizationProvider(props: {
   }, [])
 
   const resetCustomization = useCallback(() => {
-    setPreset(DEFAULT_THEME_CUSTOMIZATION.preset)
+    setPreset(defaults.preset)
     setFont(DEFAULT_THEME_CUSTOMIZATION.font)
     setRadius(DEFAULT_THEME_CUSTOMIZATION.radius)
     setScale(DEFAULT_THEME_CUSTOMIZATION.scale)
     setContentLayout(DEFAULT_THEME_CUSTOMIZATION.contentLayout)
-  }, [setPreset, setFont, setRadius, setScale, setContentLayout])
+  }, [
+    defaults.preset,
+    setPreset,
+    setFont,
+    setRadius,
+    setScale,
+    setContentLayout,
+  ])
 
   const value = useMemo<ThemeCustomizationContextType>(
     () => ({
-      defaults: DEFAULT_THEME_CUSTOMIZATION,
+      defaults,
       customization: { preset, font, radius, scale, contentLayout },
       setPreset,
       setFont,
@@ -218,6 +234,7 @@ export function ThemeCustomizationProvider(props: {
       resetCustomization,
     }),
     [
+      defaults,
       preset,
       font,
       radius,

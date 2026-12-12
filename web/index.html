@@ -46,167 +46,154 @@
       /* Shared by the HTML bootstrap and LoadingState's page variant. Inline
          styles keep the very first paint independent of the application bundle. */
       .app-loading-screen {
-        --loading-surface: #f8faff;
-        --loading-card: #fff;
-        --loading-blue: #2b5cbe;
-        --loading-line: #dce7fb;
-        position: fixed;
-        inset: 0;
-        z-index: 50;
+        --canvas: #f9fbff;
+        --surface: #fff;
+        --trace: #bdcef9;
+        --pulse: #5753e8;
+        position: relative;
+        isolation: isolate;
         display: grid;
         place-items: center;
+        min-height: 100svh;
         overflow: hidden;
-        background: radial-gradient(
-          ellipse at 50% 45%,
-          #eaf1ff 0,
-          var(--loading-surface) 58%
-        );
-        color: var(--loading-blue);
+        background:
+          radial-gradient(ellipse at 50% 50%, #7767ff1e, transparent 50%),
+          radial-gradient(ellipse at 0 75%, #9de6ff40, transparent 56%),
+          radial-gradient(ellipse at 100% 25%, #d7c0ff52, transparent 55%),
+          var(--canvas);
+      }
+      :root.dark .app-loading-screen {
+        --canvas: #080e20;
+        --surface: #161d38;
+        --trace: #374877;
+        --pulse: #aca2ff;
       }
       .app-loading-screen::before {
         content: '';
         position: absolute;
         inset: 0;
-        background-image:
-          linear-gradient(var(--loading-line) 1px, transparent 1px),
-          linear-gradient(90deg, var(--loading-line) 1px, transparent 1px);
-        background-size: 56px 56px;
-        mask-image: radial-gradient(ellipse at center, #0005, transparent 65%);
-        pointer-events: none;
-      }
-      .app-loading-progress {
-        position: absolute;
-        inset: 0 0 auto;
-        height: 2px;
-        overflow: hidden;
-        background: var(--loading-line);
-      }
-      .app-loading-progress::after {
-        content: '';
-        display: block;
-        height: 100%;
-        width: 32%;
-        background: linear-gradient(
-          90deg,
-          transparent,
-          var(--loading-blue),
-          transparent
-        );
-        animation: app-loading-progress 2.2s ease-in-out infinite;
+        background:
+          linear-gradient(var(--trace) 1px, transparent 1px) center / 48px 48px,
+          linear-gradient(90deg, var(--trace) 1px, transparent 1px) center /
+            48px 48px;
+        mask-image: radial-gradient(ellipse closest-side, #0006, transparent);
       }
       .app-loading-mark {
         position: relative;
         display: grid;
         place-items: center;
-        width: min(320px, calc(100vw - 48px));
-        aspect-ratio: 1;
+        width: min(92vw, 680px, 160svh);
+        aspect-ratio: 640/240;
+        margin-bottom: 3rem;
       }
-      .app-loading-ring {
+      .app-loading-traces {
         position: absolute;
-        inset: 12%;
-        border: 1px solid var(--loading-line);
-        border-radius: 50%;
-        animation: app-loading-orbit 8s linear infinite;
-      }
-      .app-loading-ring::before {
-        content: '';
-        position: absolute;
-        top: -4px;
-        left: calc(50% - 4px);
-        width: 8px;
-        height: 8px;
-        border-radius: 50%;
-        background: var(--loading-blue);
-        box-shadow: 0 0 0 5px
-          color-mix(in srgb, var(--loading-blue) 9%, transparent);
-      }
-      .app-loading-ring-outer {
-        inset: 0;
-        opacity: 0.55;
-        animation-duration: 12s;
-        animation-direction: reverse;
-        animation-delay: -4s;
-      }
-      .app-loading-core {
-        display: grid;
-        place-items: center;
-        width: 88px;
-        height: 88px;
-        border: 1px solid var(--loading-line);
-        border-radius: 26px;
-        background: var(--loading-card);
-        box-shadow:
-          0 16px 48px -16px #2b5cbe40,
-          0 0 0 12px color-mix(in srgb, var(--loading-card) 50%, transparent);
-        animation: app-loading-breathe 3s ease-in-out infinite;
-      }
-      .app-loading-core svg {
-        width: 38px;
-        height: 38px;
-        fill: none;
-        stroke: currentColor;
-        stroke-width: 1.4;
+        width: 100%;
+        height: 100%;
+        stroke: var(--trace);
+        stroke-width: 1.6;
         stroke-linecap: round;
+      }
+      .app-loading-flow {
+        stroke: var(--pulse);
+        stroke-width: 3;
+        stroke-dasharray: 22 600;
+      }
+      .app-loading-flow path:nth-child(2) {
+        stroke: #259cde;
+        stroke-dasharray: 38 584;
+        animation-delay: -0.65s;
+      }
+      .app-loading-flow path:nth-child(3) {
+        stroke: #9472fa;
+        animation-delay: -1.35s;
+      }
+      .app-loading-ports {
+        fill: var(--surface);
+      }
+      .app-loading-glyphs {
+        stroke: var(--pulse);
+        stroke-width: 2;
         stroke-linejoin: round;
       }
-      .app-loading-dots {
+      .app-loading-core {
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: 16%;
+        aspect-ratio: 1;
+        border-radius: 27%;
+        color: white;
+        background: linear-gradient(145deg, #8981ff, #5241d7 90%);
+        box-shadow:
+          inset 0 2px 3px #ffffff94,
+          0 10px 28px #493fe749,
+          0 0 0 8px var(--surface);
+        animation: gateway-glow 2.5s ease-in-out infinite alternate;
+      }
+      .app-loading-core svg {
+        width: 58%;
+        stroke: currentColor;
+        fill: none;
+        stroke-width: 1.65;
+        stroke-linejoin: round;
+        stroke-linecap: round;
+      }
+      .app-loading-progress {
         position: absolute;
-        bottom: -36px;
-        display: flex;
-        gap: 8px;
-      }
-      .app-loading-dots i {
-        width: 4px;
+        top: calc(50% + min(19vw, 140px, 31svh));
+        width: clamp(110px, 22vw, 216px);
         height: 4px;
-        border-radius: 50%;
-        background: currentColor;
-        opacity: 0.3;
-        animation: app-loading-breathe 1.8s ease-in-out infinite;
+        border-radius: 4px;
+        overflow: hidden;
+        background: var(--trace);
       }
-      .app-loading-dots i:nth-child(2) {
-        animation-delay: 0.2s;
-      }
-      .app-loading-dots i:nth-child(3) {
-        animation-delay: 0.4s;
-      }
-      :root.dark .app-loading-screen {
-        --loading-surface: #101827;
-        --loading-card: #19263d;
-        --loading-blue: #83b0ff;
-        --loading-line: #263958;
-        background: radial-gradient(
-          ellipse at 50% 45%,
-          #1a2b49 0,
-          var(--loading-surface) 58%
+      .app-loading-progress::before {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(
+          90deg,
+          transparent,
+          #498df6,
+          var(--pulse),
+          transparent
         );
+        animation: gateway-progress 1.6s ease-in-out infinite;
       }
-      @keyframes app-loading-orbit {
-        to {
-          transform: rotate(360deg);
-        }
-      }
-      @keyframes app-loading-progress {
+      @keyframes gateway-progress {
         from {
           transform: translateX(-100%);
         }
         to {
-          transform: translateX(412.5%);
+          transform: translateX(100%);
         }
       }
-      @keyframes app-loading-breathe {
-        50% {
-          opacity: 0.7;
-          transform: translateY(-3px);
+      .app-loading-flow path {
+        animation: gateway-transfer 2.4s linear infinite;
+      }
+      @keyframes gateway-transfer {
+        from {
+          stroke-dashoffset: 24;
+        }
+        to {
+          stroke-dashoffset: -598;
+        }
+      }
+      @keyframes gateway-glow {
+        to {
+          box-shadow:
+            inset 0 2px 3px #ffffff94,
+            0 14px 40px #493fe744,
+            0 0 0 8px var(--surface),
+            0 0 0 19px #9183ff23,
+            0 0 0 39px #9183ff0d;
         }
       }
       @media (prefers-reduced-motion: reduce) {
-        .app-loading-screen .app-loading-mark *,
-        .app-loading-screen::before,
-        .app-loading-screen *::after {
-          animation: none;
-        }
-        .app-loading-ring-outer {
-          transform: rotate(120deg);
+        .app-loading-screen *,
+        .app-loading-screen *::before {
+          animation: none !important;
         }
       }
     </style>
@@ -227,9 +214,19 @@
           var mode = window.localStorage.getItem('newapi:theme:v1:mode')
           if (mode === 'light' || mode === 'dark') theme = mode
           var preset = window.localStorage.getItem('newapi:theme:v1:preset')
+          if (!preset) {
+            var status = JSON.parse(
+              window.localStorage.getItem('status') || 'null'
+            )
+            preset = status && status.color_preset
+          }
           if (preset) {
             // Keep aligned with THEME_PRESETS in src/lib/theme-customization.ts.
             var presets = [
+              'cobalt',
+              'papaya',
+              'orbit',
+              'cloud-peaks',
               'anthropic',
               'simple-large',
               'underground',
@@ -263,15 +260,59 @@
           class="app-loading-mark"
           aria-hidden="true"
         >
-          <div class="app-loading-ring app-loading-ring-outer"></div>
-          <div class="app-loading-ring"></div>
+          <svg
+            class="app-loading-traces"
+            viewBox="0 0 640 240"
+            fill="none"
+            focusable="false"
+          >
+            <g>
+              <path
+                d="M80 40H160C235 40 180 120 265 120H375C460 120 405 40 480 40H560"
+              />
+              <path d="M36 120H604" />
+              <path
+                d="M80 200H160C235 200 180 120 265 120H375C460 120 405 200 480 200H560"
+              />
+            </g>
+            <g class="app-loading-flow">
+              <path
+                d="M80 40H160C235 40 180 120 265 120H375C460 120 405 40 480 40H560"
+              />
+              <path d="M36 120H604" />
+              <path
+                d="M80 200H160C235 200 180 120 265 120H375C460 120 405 200 480 200H560"
+              />
+            </g>
+            <g class="app-loading-ports">
+              <circle cx="80" cy="40" r="22" />
+              <circle cx="36" cy="120" r="22" />
+              <circle cx="80" cy="200" r="22" />
+              <circle cx="560" cy="40" r="22" />
+              <circle cx="604" cy="120" r="22" />
+              <circle cx="560" cy="200" r="22" />
+            </g>
+            <g class="app-loading-glyphs">
+              <path d="M76 35l-5 5 5 5m8-10 5 5-5 5m-2-12-4 14" />
+              <path
+                d="M26 114q0-3 3-3h14q3 0 3 3v9q0 3-3 3h-10l-6 4v-5q-1 0-1-3Z M32 118h8"
+              />
+              <path d="M71 191h18v18H71Z M71 204l6-6 5 5 3-3 4 4" />
+              <path
+                d="M560 29Q562 38 571 40Q562 42 560 51Q558 42 549 40Q558 38 560 29Z"
+              />
+              <path
+                d="M604 109l10 6v10l-10 6-10-6v-10Z M594 115l10 6 10-6m-10 6v10"
+              />
+              <path d="M550 200h4m2-6v12m4-16v20m4-15v10m3-5h3" />
+            </g>
+          </svg>
           <div class="app-loading-core">
             <svg viewBox="0 0 24 24" focusable="false">
               <path d="m12 3 9 5-9 5-9-5 9-5Z" />
               <path d="m3 12 9 5 9-5M3 16l9 5 9-5" />
             </svg>
           </div>
-          <div class="app-loading-dots"><i></i><i></i><i></i></div>
         </div>
       </div>
     </div>

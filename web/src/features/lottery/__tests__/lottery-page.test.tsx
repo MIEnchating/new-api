@@ -47,10 +47,11 @@ for (const key of [
     value: domWindow[key],
   })
 }
+let reduceMotion = true
 Object.defineProperty(domWindow, 'matchMedia', {
   configurable: true,
-  value: () => ({
-    matches: true,
+  value: (query: string) => ({
+    matches: query !== '(prefers-reduced-motion: reduce)' || reduceMotion,
     addEventListener() {},
     removeEventListener() {},
   }),
@@ -78,6 +79,8 @@ const { useAuthStore } = await import('@/stores/auth-store')
 const { DEFAULT_CURRENCY_CONFIG, useSystemConfigStore } =
   await import('@/stores/system-config-store')
 const { Lottery } = await import('..')
+const { LotteryBatchResults } = await import('../lottery-batch-results')
+const { lotteryOdds } = await import('../lottery-odds')
 const { LotterySettingsDialog } = await import('../lottery-settings-dialog')
 const originalAdapter = api.defaults.adapter
 
@@ -127,6 +130,7 @@ async function flushRequests() {
 describe('lottery center', () => {
   afterAll(() => domWindow.close())
   afterEach(() => {
+    reduceMotion = true
     api.defaults.adapter = originalAdapter
     useSystemConfigStore.getState().setConfig({
       currency: { ...DEFAULT_CURRENCY_CONFIG },
@@ -190,6 +194,10 @@ describe('lottery center', () => {
     )
     assert.ok(rulesGrid)
     expect(rulesGrid.classList.contains('sm:grid-cols-2')).toBe(true)
+    expect(rulesGrid.classList.contains('grid-cols-1')).toBe(true)
+    const activity = page.getByRole('group', { name: 'Current streak' })
+    expect(activity.classList.contains('grid-cols-7')).toBe(true)
+    expect(activity.querySelectorAll('[aria-current="date"]')).toHaveLength(1)
     const overview = container.querySelector('[data-testid="lottery-overview"]')
     assert.ok(overview)
     expect(
@@ -355,9 +363,11 @@ describe('lottery center', () => {
       const table = within(dialog).getByRole('table', {
         name: 'Draw probabilities',
       })
-      expect(within(table).getByRole('row', { name: /\$8 5%/ })).toBeTruthy()
       expect(
-        within(table).getByRole('row', { name: /No prize 25%/ })
+        within(table).getByRole('row', { name: /\$8 5% 12\.46%/ })
+      ).toBeTruthy()
+      expect(
+        within(table).getByRole('row', { name: /No prize 25% 23\.04%/ })
       ).toBeTruthy()
       expect(within(table).getAllByRole('row')).toHaveLength(5)
       expect(trigger.getAttribute('aria-expanded')).toBe('true')
@@ -612,6 +622,7 @@ describe('lottery center', () => {
   test.each([
     {
       outcome: 'lower prize',
+      heading: 'Won',
       prize: 'quota_5',
       quota: 2_500_000,
       remaining: 3,
@@ -620,6 +631,7 @@ describe('lottery center', () => {
     },
     {
       outcome: 'grand prize',
+      heading: 'Grand prize',
       prize: 'quota_8',
       quota: 4_000_000,
       remaining: 10,
@@ -628,6 +640,7 @@ describe('lottery center', () => {
     },
     {
       outcome: 'miss',
+      heading: 'Result',
       prize: 'none',
       quota: 0,
       remaining: 3,
@@ -637,6 +650,7 @@ describe('lottery center', () => {
   ])(
     'reveals a $outcome before updating the guarantee progress',
     async (scenario) => {
+      reduceMotion = false
       let drawRequested = false
       api.defaults.adapter = async (config) => {
         let data: unknown = {
@@ -701,12 +715,18 @@ describe('lottery center', () => {
         ).toBe('polite')
         const revealStage = page.getByTestId('lottery-prize-stage')
         expect(revealStage.getAttribute('data-state')).toBe('drawing')
+        expect(revealStage.getAttribute('aria-busy')).toBe('true')
+        expect(within(revealStage).queryByText('Result')).toBeNull()
         expect(progress.getAttribute('aria-valuenow')).toBe('6')
 
         await within(revealStage).findByText(scenario.result, undefined, {
           timeout: 5000,
         })
         expect(revealStage.getAttribute('data-state')).toBe('revealed')
+        expect(revealStage.getAttribute('aria-busy')).toBe('false')
+        expect(
+          within(revealStage).getByRole('heading', { name: scenario.heading })
+        ).toBeTruthy()
         expect(page.getByRole('status').textContent).toContain(
           scenario.announcement
         )
@@ -753,7 +773,7 @@ describe('lottery center', () => {
       failure: 'network',
     },
   ])(
-    '$buttonId draws $count of $available chances and updates the remaining-count button',
+    'with reduced motion, $buttonId reveals $count of $available draws immediately after the response',
     async (scenario) => {
       const count = scenario.count
       const draws = Array.from({ length: count }, (_, index) => ({
@@ -765,6 +785,10 @@ describe('lottery center', () => {
         created_at: 1_786_363_200,
       }))
       const requests: unknown[] = []
+      let finishRequest: () => void
+      const pendingResponse = new Promise<void>((resolve) => {
+        finishRequest = resolve
+      })
       let completed = 0
       api.defaults.adapter = async (config) => {
         let data: unknown = {
@@ -781,6 +805,9 @@ describe('lottery center', () => {
         } else if (config.url?.endsWith('/draw')) {
           const request = JSON.parse(config.data)
           requests.push(request)
+          if (requests.length === scenario.requests.length) {
+            await pendingResponse
+          }
           if ('failure' in scenario && requests.length === 2) {
             if (scenario.failure === 'network') throw new Error('Network error')
             return {
@@ -811,22 +838,6 @@ describe('lottery center', () => {
           config,
         }
       }
-      let reveal: (() => void) | undefined
-      const clock = vi.spyOn(Date, 'now').mockReturnValue(1_786_363_200_000)
-      const originalTimeout = window.setTimeout.bind(window)
-      const timerSpy = vi
-        .spyOn(window, 'setTimeout')
-        .mockImplementation((callback, delay, ...args) => {
-          if (delay !== undefined && delay > 2000 && delay <= 2400) {
-            reveal = callback as () => void
-            return 0 as unknown as ReturnType<typeof window.setTimeout>
-          }
-          return originalTimeout(
-            callback,
-            delay,
-            ...args
-          ) as unknown as ReturnType<typeof window.setTimeout>
-        })
       const container = document.createElement('div')
       document.body.append(container)
       const root = createRoot(container)
@@ -864,8 +875,15 @@ describe('lottery center', () => {
         })
         expect(requests).toEqual(scenario.requests.map((count) => ({ count })))
         expect(button.disabled).toBe(true)
-        assert.ok(reveal)
-        await act(async () => reveal?.())
+        expect(within(container).getByRole('status').textContent).toContain(
+          'Drawing...'
+        )
+        await act(async () => {
+          finishRequest()
+          await flushRequests()
+        })
+        const stage = within(container).getByTestId('lottery-prize-stage')
+        expect(stage.getAttribute('aria-busy')).toBe('false')
         const dialog = document.querySelector('[role="dialog"]')
         if (count > 1) {
           assert.ok(dialog)
@@ -876,22 +894,106 @@ describe('lottery center', () => {
             dialog.querySelectorAll('[data-testid="lottery-batch-result"]')
               .length
           ).toBe(count)
+          fireEvent.keyDown(dialog, { key: 'Escape' })
+          expect(
+            within(stage).getByRole('heading', { name: 'Batch draw results' })
+          ).toBeTruthy()
         } else {
           expect(dialog).toBeNull()
           expect(container.textContent).toContain('Won $1')
         }
+        expect(within(stage).getByText(`$${count}`)).toBeTruthy()
         expect(allButton.textContent).toContain(
           `Draw all (${scenario.available - count})`
         )
         expect(allButton.disabled).toBe(scenario.available === count)
       } finally {
         await act(async () => root.unmount())
-        timerSpy.mockRestore()
-        clock.mockRestore()
         container.remove()
       }
     }
   )
+
+  test.each([true, false])(
+    'ten draws reveal cards in order and keep the total hidden until completion (skip=%s)',
+    async (skip) => {
+      const draws = [1, 0, 8, 5, 1, 1, 0, 0, 0, 0].map((amount, index) => ({
+        id: index + 1,
+        quota: amount * 500_000,
+        prize: amount ? `quota_${amount}` : 'none',
+        created_at: 1_786_363_200,
+        revoked_at: 0,
+        status: amount ? ('awarded' as const) : ('no_prize' as const),
+      }))
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const onOpenChange = vi.fn()
+      const { unmount } = render(
+        <I18nextProvider i18n={i18n}>
+          <LotteryBatchResults
+            draws={draws}
+            total={8_000_000}
+            open
+            onOpenChange={onOpenChange}
+            reduceMotion={false}
+            grandPrizeTypes={new Set(['quota_8'])}
+          />
+        </I18nextProvider>
+      )
+      try {
+        const dialog = within(within(document.body).getByRole('dialog'))
+        const list = dialog.getByRole('list')
+        expect(list.classList.contains('grid-cols-2')).toBe(true)
+        expect(list.classList.contains('sm:grid-cols-5')).toBe(true)
+        expect(list.getAttribute('aria-busy')).toBe('true')
+        expect(dialog.queryByText(/Total reward/)).toBeNull()
+        expect(dialog.queryAllByRole('listitem')).toHaveLength(0)
+        for (let number = 1; number <= 10; number++) {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(190)
+          })
+          const cards = dialog.getAllByRole('listitem')
+          expect(cards).toHaveLength(number)
+          expect(cards[number - 1].textContent).toContain(`Draw ${number}`)
+          expect(dialog.queryByText(/Total reward/)).toBeNull()
+          if (skip) {
+            fireEvent.click(
+              dialog.getByRole('button', { name: 'Skip animation' })
+            )
+            break
+          }
+        }
+        if (!skip) {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(360)
+          })
+        }
+        expect(list.getAttribute('aria-busy')).toBe('false')
+        const cards = dialog.getAllByRole('listitem')
+        expect(cards).toHaveLength(10)
+        expect(cards[0].textContent).toContain('$1')
+        expect(cards[1].textContent).toContain('No prize')
+        expect(cards[2].textContent).toContain('Grand prize')
+        expect(dialog.getByRole('status').textContent).toContain(
+          'Total reward: $16'
+        )
+        expect(onOpenChange).not.toHaveBeenCalled()
+      } finally {
+        unmount()
+        vi.useRealTimers()
+      }
+    }
+  )
+
+  test('only lower outcomes change hands when a guarantee is due with tied top prizes', () => {
+    const prizes = [
+      { type: 'off', name: '', amount: 50, probability: 0 },
+      { type: 'first', name: '', amount: 8, probability: 5 },
+      { type: 'other', name: '', amount: 8, probability: 10 },
+      { type: 'none', name: '', amount: 0, probability: 85 },
+    ]
+    expect(lotteryOdds(prizes, 1).longRun).toEqual([0, 0.9, 0.1, 0])
+    expect(lotteryOdds(prizes, 0).longRun).toEqual([0, 0.05, 0.1, 0.85])
+  })
 
   test('leaving the page during a draw prevents the next batch from starting', async () => {
     let resolveDraw: (() => void) | undefined
@@ -1017,6 +1119,9 @@ describe('lottery center', () => {
         ).toBeNull()
         expect(document.querySelector('[role="dialog"]')).toBeNull()
         expect(container.textContent).not.toContain('Completed 10 draws')
+        const stage = within(container).getByTestId('lottery-prize-stage')
+        expect(stage.getAttribute('data-state')).toBe('idle')
+        expect(within(stage).getByText('$8')).toBeTruthy()
         await act(async () => {
           button.click()
           await flushRequests()

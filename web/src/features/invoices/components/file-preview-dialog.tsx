@@ -58,7 +58,9 @@ export function InvoiceFilePreviewDialog(props: {
       }}
       title={t('Preview invoice')}
       description={props.filename}
-      descriptionClassName='break-all pr-6'
+      headerClassName='border-b pb-3 pe-7'
+      titleClassName='leading-snug font-semibold'
+      descriptionClassName='max-h-16 overflow-auto break-all text-xs'
       contentClassName='w-[calc(100vw-2rem)] max-w-none overflow-hidden sm:max-w-[min(90rem,calc(100vw-2rem))]'
       contentHeight='min(88dvh, 72rem)'
       bodyClassName='flex flex-col gap-3'
@@ -73,7 +75,7 @@ export function InvoiceFilePreviewDialog(props: {
     >
       {open && (
         <>
-          <div className='flex shrink-0 flex-wrap items-center gap-2'>
+          <div className='flex shrink-0 flex-wrap items-center justify-center gap-2 sm:justify-start'>
             {isImage && (
               <>
                 <Button

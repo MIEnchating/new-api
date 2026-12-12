@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronDown, RotateCcw } from 'lucide-react'
-import { memo, useMemo, type ReactNode } from 'react'
+import { ChevronDown, RotateCcw, Search, SlidersHorizontal } from 'lucide-react'
+import { memo, useId, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
@@ -27,6 +27,12 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from '@/components/ui/input-group'
+import { formatNumber } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
@@ -48,7 +54,15 @@ type FilterOption = {
   icon?: ReactNode
 }
 
+const PREVIEW_SIZE = 5
+
 type FilterSectionProps = {
+  alwaysOpen?: boolean
+  search?: {
+    label: string
+    value: string
+    onChange: (value: string) => void
+  }
   title: string
   value: string
   options: FilterOption[]
@@ -72,6 +86,7 @@ export interface PricingSidebarProps {
   tags: string[]
   models: PricingModel[]
   hasActiveFilters: boolean
+  activeFilterCount: number
   onClearFilters: () => void
   className?: string
 }
@@ -85,6 +100,7 @@ function formatGroupRatio(ratio: number | undefined): string | undefined {
 }
 
 function FilterChip(props: {
+  row?: boolean
   option: FilterOption
   active: boolean
   onClick: () => void
@@ -92,11 +108,16 @@ function FilterChip(props: {
   return (
     <Button
       type='button'
-      variant={props.active ? 'secondary' : 'outline'}
+      variant='ghost'
       size='sm'
       onClick={props.onClick}
       aria-pressed={props.active}
-      className='h-auto max-w-full gap-1.5 px-2 py-1 text-xs'
+      className={cn(
+        'min-h-8 max-w-full min-w-0 gap-1.5 rounded-md px-2 text-[13px] font-normal',
+        props.row ? 'w-full justify-start' : 'border-border/70',
+        props.active &&
+          'bg-primary/10 hover:bg-primary/15 border-primary/25 font-semibold'
+      )}
       title={props.option.label}
     >
       {props.option.icon && (
@@ -106,10 +127,12 @@ function FilterChip(props: {
       {(props.option.suffix || props.option.count != null) && (
         <span
           className={cn(
-            'rounded-md px-1.5 py-0.5 text-[12px]',
-            props.active
-              ? 'bg-background text-foreground'
-              : 'bg-muted text-muted-foreground'
+            'text-muted-foreground shrink-0 text-xs tabular-nums',
+            props.row && 'ml-auto',
+            props.option.suffix &&
+              'bg-muted min-w-11 rounded px-1.5 py-0.5 text-center font-medium',
+            props.active && 'text-foreground',
+            props.active && props.option.suffix && 'bg-primary/15'
           )}
         >
           {props.option.suffix ?? props.option.count}
@@ -120,29 +143,139 @@ function FilterChip(props: {
 }
 
 function FilterSection(props: FilterSectionProps) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(true)
+  const [expanded, setExpanded] = useState(false)
+  const listId = useId()
+  const count = props.options.length - 1
+  const search = count > PREVIEW_SIZE ? props.search : undefined
+  const canPreview = Boolean(search) && !props.alwaysOpen
+  const query = search?.value.trim().toLowerCase()
+  const selected = props.options.find(
+    (option) => option.value === props.value && option.value !== FILTER_ALL
+  )
+  let visible = props.options
+  if (query) {
+    visible = props.options.filter(
+      (option) =>
+        option.value !== FILTER_ALL &&
+        option.label.toLowerCase().includes(query)
+    )
+  } else if (canPreview && !expanded) {
+    visible = props.options.slice(0, PREVIEW_SIZE + 1)
+    if (selected && !visible.includes(selected)) {
+      visible[PREVIEW_SIZE] = selected
+    }
+  }
+
+  const title = (
+    <>
+      <span className='text-foreground shrink-0 text-sm font-semibold'>
+        {props.title}
+      </span>
+      {props.search && (
+        <span
+          aria-hidden
+          className='text-muted-foreground text-xs tabular-nums'
+        >
+          {formatNumber(count)}
+        </span>
+      )}
+    </>
+  )
+  const content = (
+    <>
+      {search && (
+        <InputGroup className='bg-muted/35 mb-2 rounded-md'>
+          <InputGroupAddon>
+            <Search aria-hidden className='size-3.5' />
+          </InputGroupAddon>
+          <InputGroupInput
+            type='search'
+            aria-label={search.label}
+            placeholder={search.label}
+            value={search.value}
+            onChange={(event) => search.onChange(event.target.value)}
+            className='text-[13px] md:text-[13px]'
+          />
+        </InputGroup>
+      )}
+      <div
+        id={listId}
+        className={cn(
+          'flex flex-wrap gap-1.5',
+          props.search && 'flex-col gap-0.5'
+        )}
+      >
+        {visible.length === 0 && (
+          <span
+            role='status'
+            className='text-muted-foreground py-3 text-center text-xs'
+          >
+            {t('No matching results')}
+          </span>
+        )}
+        {visible.map((option) => (
+          <FilterChip
+            key={option.value}
+            row={Boolean(props.search)}
+            option={option}
+            active={props.value === option.value}
+            onClick={() => {
+              props.search?.onChange('')
+              props.onChange(option.value)
+            }}
+          />
+        ))}
+      </div>
+      {canPreview && !query && (
+        <Button
+          type='button'
+          variant='ghost'
+          size='sm'
+          aria-controls={listId}
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className='text-muted-foreground mt-1 w-full text-xs aria-expanded:bg-transparent'
+        >
+          {expanded ? t('Collapse') : t('Show All')}
+          <ChevronDown
+            aria-hidden
+            className={cn('size-3.5', expanded && 'rotate-180')}
+          />
+        </Button>
+      )}
+    </>
+  )
+
+  if (props.alwaysOpen) {
+    return (
+      <section className='border-border/70 border-b pb-3'>
+        <h3 className='flex items-center gap-2 py-2.5'>{title}</h3>
+        {content}
+      </section>
+    )
+  }
+
   return (
     <Collapsible
-      defaultOpen
-      className='border-border/70 border-b pb-3 last:border-b-0'
+      open={open}
+      onOpenChange={setOpen}
+      className='border-border/70 border-b last:border-b-0 data-[panel-open]:pb-3'
     >
-      <CollapsibleTrigger className='group flex w-full items-center justify-between py-2.5 text-left'>
-        <span className='text-foreground text-sm font-semibold'>
-          {props.title}
-        </span>
-        <ChevronDown className='text-muted-foreground size-4 transition-transform group-data-[panel-open]:rotate-180' />
+      <CollapsibleTrigger className='group flex w-full items-center gap-2 py-2.5 text-left'>
+        {title}
+        {!open && selected && (
+          <span className='text-muted-foreground truncate text-xs'>
+            {selected.label}
+          </span>
+        )}
+        <ChevronDown
+          aria-hidden
+          className='text-muted-foreground ml-auto size-4 shrink-0 transition-transform group-data-[panel-open]:rotate-180'
+        />
       </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className='flex flex-wrap gap-1.5'>
-          {props.options.map((option) => (
-            <FilterChip
-              key={option.value}
-              option={option}
-              active={props.value === option.value}
-              onClick={() => props.onChange(option.value)}
-            />
-          ))}
-        </div>
-      </CollapsibleContent>
+      <CollapsibleContent>{content}</CollapsibleContent>
     </Collapsible>
   )
 }
@@ -151,6 +284,8 @@ export const PricingSidebar = memo(function PricingSidebar(
   props: PricingSidebarProps
 ) {
   const { t } = useTranslation()
+  const [groupSearch, setGroupSearch] = useState('')
+  const [vendorSearch, setVendorSearch] = useState('')
   const counts = useMemo(() => {
     const vendors = new Map<string, number>()
     const tags = new Map<string, number>()
@@ -259,20 +394,28 @@ export const PricingSidebar = memo(function PricingSidebar(
   ]
 
   return (
-    <aside className={cn('bg-card rounded-xl border p-3', props.className)}>
-      <div className='mb-2.5 flex items-center justify-between gap-2'>
-        <div>
-          <h2 className='text-foreground text-sm font-bold'>{t('Filter')}</h2>
-          <p className='text-muted-foreground mt-1 text-xs'>
-            {t('Refine models by provider, group, type, and tags.')}
-          </p>
-        </div>
+    <aside className={cn('min-w-0', props.className)}>
+      <div className='mb-1 flex min-h-8 items-center justify-between gap-2 border-b pb-2'>
+        <h2 className='flex items-center gap-2 text-sm font-semibold'>
+          <SlidersHorizontal aria-hidden className='text-primary size-4' />
+          {t('Filter')}
+          {props.hasActiveFilters && (
+            <Badge variant='secondary' className='bg-primary/10 text-xs'>
+              <span className='sr-only'>{t('Filters active')}</span>
+              {formatNumber(props.activeFilterCount)}
+            </Badge>
+          )}
+        </h2>
         <Button
           type='button'
           variant='ghost'
           size='sm'
-          onClick={props.onClearFilters}
-          disabled={!props.hasActiveFilters}
+          onClick={() => {
+            setGroupSearch('')
+            setVendorSearch('')
+            props.onClearFilters()
+          }}
+          disabled={!props.hasActiveFilters && !groupSearch && !vendorSearch}
           className='h-7 gap-1.5 px-2 text-xs'
         >
           <RotateCcw className='size-3.5' />
@@ -280,21 +423,26 @@ export const PricingSidebar = memo(function PricingSidebar(
         </Button>
       </div>
 
-      {props.hasActiveFilters && (
-        <Badge variant='secondary' className='mb-3'>
-          {t('Filters active')}
-        </Badge>
-      )}
-
       <div className='space-y-1'>
         <FilterSection
+          alwaysOpen
+          search={{
+            label: t('Search groups'),
+            value: groupSearch,
+            onChange: setGroupSearch,
+          }}
           title={t('Groups')}
           value={props.groupFilter}
           options={groupOptions}
           onChange={props.onGroupChange}
         />
         <FilterSection
-          title={t('All Vendors')}
+          search={{
+            label: t('Search vendors'),
+            value: vendorSearch,
+            onChange: setVendorSearch,
+          }}
+          title={t('Vendors')}
           value={props.vendorFilter}
           options={vendorOptions}
           onChange={props.onVendorChange}

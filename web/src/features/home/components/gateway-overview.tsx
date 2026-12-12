@@ -16,89 +16,125 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Layers3, PanelsTopLeft } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { HeaderLogo } from '@/components/layout/components/header-logo'
-import { ProviderBadge } from '@/components/provider-badge'
-import { useSystemConfig } from '@/hooks/use-system-config'
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
+import { Button } from '@/components/ui/button'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
+import type { HomeTemplate } from '../constants'
 import { modelProviders } from '../model-providers'
+import { gatewayRoutes } from './gateway-routes'
 
-export function GatewayOverview() {
+export function GatewayOverview(props: {
+  template: Exclude<HomeTemplate, 'original'>
+  selected: number
+  preview: number | null
+  onPreview: (index: number | null) => void
+  onSelect: (index: number) => void
+}) {
   const { t } = useTranslation()
-  const { systemName, logo, loading, logoLoaded } = useSystemConfig()
-
+  const { logo, systemName } = useSystemConfigStore((state) => state.config)
+  const { template } = props
+  const { hub, routes } = gatewayRoutes[template]
+  const showLogo =
+    template === 'atlas' || template === 'orbit' || template === 'prism'
+  const showTitle = template === 'atlas' || template === 'aurora'
+  const height = template === 'orbit' ? 128 : 440
+  const position = (x: number, y: number) => ({
+    left: `${x / 6}%`,
+    top: `${(y / height) * 100}%`,
+  })
   return (
-    <figure
-      className='home-orbit min-w-0'
-      aria-label={t('Integration overview')}
-    >
-      <div className='home-orbit-stage'>
-        <svg
-          className='home-network'
-          viewBox='0 0 100 100'
-          aria-hidden='true'
-          focusable='false'
-        >
-          {[
-            'M50 50 Q27 50 27 20',
-            'M50 50 Q75 50 75 24',
-            'M50 50 Q70 62 85 54',
-            'M50 50 Q45 80 70 82',
-            'M50 50 Q24 50 25 78',
-            'M50 50 Q32 35 14 48',
-          ].map((path) => (
-            <g key={path}>
-              <path className='home-network-line' d={path} />
-              <path className='home-network-signal' d={path} pathLength={100} />
-            </g>
-          ))}
-        </svg>
-        <div className='home-orbit-track' aria-hidden='true' />
-        <div
-          className='home-orbit-track home-orbit-track-outer'
-          aria-hidden='true'
-        />
-        <div className='home-orbit-halo' aria-hidden='true' />
-        <div className='home-orbit-center'>
-          <div className='home-orbit-logo'>
-            <HeaderLogo
-              src={logo}
-              alt={systemName}
-              loading={loading}
-              logoLoaded={logoLoaded}
-              className='size-full object-contain'
-            />
+    <figure className='gateway-overview' aria-label={t('Integration overview')}>
+      <div className='gateway-routes'>
+        {template === 'atlas' && (
+          <div aria-hidden='true' className='gateway-orbit' />
+        )}
+        {template === 'aurora' && (
+          <div className='gateway-client'>
+            <PanelsTopLeft aria-hidden='true' />
+            <span>{t('Your app')}</span>
           </div>
-          <p className='max-w-full truncate font-semibold'>{systemName}</p>
+        )}
+        <div className='gateway-chip' style={position(...hub)}>
+          {template === 'studio' && (
+            <img
+              src='/images/home/lake.webp'
+              alt=''
+              className='size-full object-cover'
+            />
+          )}
+          {template === 'aurora' && <Layers3 aria-hidden='true' />}
+          {showLogo && (
+            <Avatar aria-hidden='true'>
+              <AvatarImage src={logo} alt='' className='object-contain' />
+              <AvatarFallback className='bg-primary/10 text-primary'>
+                <Layers3 className='size-3/5' />
+              </AvatarFallback>
+            </Avatar>
+          )}
+          <span
+            className={
+              showTitle ? 'max-w-full shrink-0 truncate px-1' : 'sr-only'
+            }
+            title={showTitle ? systemName : undefined}
+          >
+            {systemName}
+          </span>
         </div>
-        <ul className='home-orbit-models' aria-label={t('Model ecosystems')}>
-          {modelProviders.map((provider) => (
-            <li key={provider.name} className='home-orbit-position'>
-              <div className='home-orbit-anchor'>
-                <div className='home-orbit-card'>
-                  <ProviderBadge
-                    label={provider.name}
-                    iconNode={<provider.Icon size={22} />}
-                    colorText={false}
-                    type='text'
-                    size='sm'
-                    copyable={false}
-                  />
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
+        {modelProviders.map(({ name, Icon }, index) => {
+          const [x, y, path] = routes[name]
+          const d = `M${hub.join(' ')} ${path} ${x} ${y}`
+          return (
+            <div
+              key={name}
+              className='gateway-branch'
+              data-active={(props.preview ?? props.selected) === index}
+            >
+              <svg
+                aria-hidden='true'
+                viewBox={`0 0 600 ${height}`}
+                preserveAspectRatio='none'
+              >
+                <path d={d} />
+                <path className='route-pulse' pathLength={100} d={d} />
+              </svg>
+              <Button
+                variant='outline'
+                className='gateway-destination'
+                style={position(x, y)}
+                aria-pressed={props.selected === index}
+                onPointerEnter={(event) => {
+                  if (event.pointerType === 'mouse') props.onPreview(index)
+                }}
+                onPointerLeave={() => props.onPreview(null)}
+                onFocus={(event) => {
+                  if (event.currentTarget.matches(':focus-visible')) {
+                    props.onPreview(index)
+                  }
+                }}
+                onBlur={() => props.onPreview(null)}
+                onClick={() => props.onSelect(index)}
+              >
+                <Icon size={22} aria-hidden='true' />
+                <span>{name}</span>
+              </Button>
+            </div>
+          )
+        })}
       </div>
-      <figcaption className='text-muted-foreground text-center text-xs'>
-        {t('Models, tools and workflows')}
-        <span
-          className='bg-primary/35 mx-3 inline-block size-1 rounded-full align-middle'
-          aria-hidden='true'
-        />
-        {t('Connected through one platform')}
-      </figcaption>
+      {template === 'atlas' && (
+        <figcaption className='text-muted-foreground mt-4 flex flex-wrap items-center justify-center gap-x-3 text-center text-xs sm:text-sm'>
+          <span>{t('Models, tools and workflows')}</span>
+          <span
+            className='bg-primary/40 size-1 rounded-full'
+            aria-hidden='true'
+          />
+          <span>{t('Connected through one platform')}</span>
+        </figcaption>
+      )}
     </figure>
   )
 }

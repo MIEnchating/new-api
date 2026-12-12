@@ -16,6 +16,7 @@ export default defineConfig(({ envMode }) => {
     'http://localhost:3000'
 
   const isProd = envMode === 'production'
+  const devAssetPrefix = `/_dev-assets-${Date.now()}/`
   const devProxy = Object.fromEntries(
     (['/api', '/mj', '/pg', '/v1', '/v1beta'] as const).map((key) => [
       key,
@@ -70,6 +71,9 @@ export default defineConfig(({ envMode }) => {
       host: '0.0.0.0',
       strictPort: true,
       proxy: devProxy,
+    },
+    dev: {
+      assetPrefix: isProd ? '/' : devAssetPrefix,
     },
     output: {
       copy: [

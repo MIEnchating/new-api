@@ -450,8 +450,9 @@ func validateLotteryPrizePoolJSON(raw string) error {
 	return validateLotteryPrizePool(prizes)
 }
 
+// lotteryPrizeForRoll maps a percentile against the validated GetLotteryConfig snapshot.
 func lotteryPrizeForRoll(roll int, prizes []LotteryPrize) LotteryPrize {
-	if roll < 0 || roll >= 100 || validateLotteryPrizePool(prizes) != nil {
+	if roll < 0 || roll >= 100 {
 		return LotteryPrize{Type: LotteryPrizeNone, Probability: 100}
 	}
 	cumulative := 0
@@ -461,7 +462,7 @@ func lotteryPrizeForRoll(roll int, prizes []LotteryPrize) LotteryPrize {
 			return prize
 		}
 	}
-	return prizes[len(prizes)-1]
+	return LotteryPrize{Type: LotteryPrizeNone, Probability: 100}
 }
 
 func lotteryGrandPrize(prizes []LotteryPrize) LotteryPrize {
@@ -1203,6 +1204,12 @@ func drawLotteriesAt(userId int, now time.Time, rolls []int) (LotteryDrawResult,
 	if statusBefore.AvailableChances < len(rolls) {
 		return LotteryDrawResult{}, ErrNoLotteryChances
 	}
+	// Resolve base outcomes before taking the profile lock. Only the guarantee
+	// depends on the user's serialized draw history.
+	basePrizes := make([]LotteryPrize, len(rolls))
+	for i, roll := range rolls {
+		basePrizes[i] = lotteryPrizeForRoll(roll, statusBefore.Prizes)
+	}
 	draws := make([]LotteryDraw, 0, len(rolls))
 	pityRemaining := 0
 	pityLimit := statusBefore.Rules.PityDrawLimit
@@ -1223,7 +1230,7 @@ func drawLotteriesAt(userId int, now time.Time, rolls []int) (LotteryDrawResult,
 			Where("user_id = ?", userId).Take(&profile).Error; err != nil {
 			return err
 		}
-		for i, roll := range rolls {
+		for i, prize := range basePrizes {
 			var grant LotteryChanceGrant
 			if err := lockForUpdate(tx).
 				Where("user_id = ? AND consumed < chances AND (expires_at = 0 OR expires_at > ?)", userId, now.Unix()).
@@ -1253,7 +1260,6 @@ func drawLotteriesAt(userId int, now time.Time, rolls []int) (LotteryDrawResult,
 					return err
 				}
 			}
-			prize := lotteryPrizeForRoll(roll, statusBefore.Prizes)
 			if pityRemaining == 1 && prize.Amount < grandPrize.Amount {
 				prize = grandPrize
 			}
@@ -1334,8 +1340,9 @@ func DrawLotteryBatch(userId int, count int) (LotteryDrawResult, error) {
 		return LotteryDrawResult{}, errors.New("invalid lottery draw count")
 	}
 	rolls := make([]int, count)
+	bound := big.NewInt(100)
 	for i := range rolls {
-		roll, err := rand.Int(rand.Reader, big.NewInt(100))
+		roll, err := rand.Int(rand.Reader, bound)
 		if err != nil {
 			return LotteryDrawResult{}, err
 		}

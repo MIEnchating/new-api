@@ -265,17 +265,43 @@ func PrepareModelDetectionChallenges(ctx context.Context) ([]ModelDetectionChall
 	return result.Rounds[0].Challenges, nil
 }
 
+func modelDetectionCLIPath() (string, error) {
+	if path := os.Getenv("MODEL_DETECTION_CLI_PATH"); path != "" {
+		if executable, err := exec.LookPath(path); err == nil {
+			return executable, nil
+		}
+		return "", ErrModelDetectionUnavailable
+	}
+	if executable, err := exec.LookPath("fpd"); err == nil {
+		return executable, nil
+	}
+	// npm ci installs a project-local executable that is not added to PATH.
+	// Support both running from the checkout and launching build/new-api-dev
+	// from another working directory, without overriding an explicit setting.
+	roots := make([]string, 0, 3)
+	if directory, err := os.Getwd(); err == nil {
+		roots = append(roots, directory)
+	}
+	if executable, err := os.Executable(); err == nil {
+		directory := filepath.Dir(executable)
+		roots = append(roots, directory, filepath.Dir(directory))
+	}
+	for _, root := range roots {
+		path := filepath.Join(root, "scripts", "model-detection", "node_modules", ".bin", "fpd")
+		if executable, err := exec.LookPath(path); err == nil {
+			return executable, nil
+		}
+	}
+	return "", ErrModelDetectionUnavailable
+}
+
 func RunModelDetection(ctx context.Context, input ModelDetectionRequest, challenges []ModelDetectionChallenge, relay http.Handler) (*ModelDetectionResult, error) {
 	if err := input.Validate(); err != nil {
 		return nil, err
 	}
-	path := os.Getenv("MODEL_DETECTION_CLI_PATH")
-	if path == "" {
-		path = "fpd"
-	}
-	executable, err := exec.LookPath(path)
+	executable, err := modelDetectionCLIPath()
 	if err != nil {
-		return nil, ErrModelDetectionUnavailable
+		return nil, err
 	}
 	select {
 	case modelDetectionSlots <- struct{}{}:

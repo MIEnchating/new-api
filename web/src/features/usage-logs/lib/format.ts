@@ -325,7 +325,7 @@ export function getFirstResponseTimeColor(
 /**
  * Get throughput color based on generated tokens per second
  */
-function getThroughputColor(
+export function getThroughputColor(
   tokensPerSecond: number
 ): 'success' | 'warning' | 'danger' {
   if (tokensPerSecond >= 30) return 'success'
@@ -342,6 +342,38 @@ export function getResponseTimeColor(
 ): 'success' | 'warning' | 'danger' {
   if (completionTokens < 100 || seconds <= 0) return getTimeColor(seconds)
   return getThroughputColor(completionTokens / seconds)
+}
+
+export function getThroughputMetrics(
+  completionTokens: number,
+  useTimeSec: number,
+  frtMs?: number
+): {
+  endToEnd: number | null
+  modelGeneration: number | null
+} {
+  if (
+    !Number.isFinite(completionTokens) ||
+    completionTokens <= 0 ||
+    !Number.isFinite(useTimeSec) ||
+    useTimeSec <= 0
+  ) {
+    return { endToEnd: null, modelGeneration: null }
+  }
+
+  const endToEnd = completionTokens / useTimeSec
+  const firstTokenSec =
+    frtMs != null && Number.isFinite(frtMs) && frtMs > 0 ? frtMs / 1000 : null
+  const generationTime =
+    firstTokenSec != null ? useTimeSec - firstTokenSec : null
+
+  return {
+    endToEnd,
+    modelGeneration:
+      generationTime != null && generationTime > 0
+        ? completionTokens / generationTime
+        : null,
+  }
 }
 
 /**

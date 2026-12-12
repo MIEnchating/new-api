@@ -45,6 +45,8 @@ const SITE_SECTIONS = [
           ServerAddress: settings.ServerAddress,
           general_setting: {
             docs_link: settings['general_setting.docs_link'],
+            color_preset: settings['general_setting.color_preset'],
+            partnership_link: settings['general_setting.partnership_link'],
           },
           TrustedSiteOrigins: settings.TrustedSiteOrigins,
           TaskPublicAddress: settings.TaskPublicAddress,

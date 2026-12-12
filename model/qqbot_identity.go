@@ -1,8 +1,11 @@
 package model
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,7 +17,124 @@ const (
 	qqBotBindingPurpose   = "qq_bot_bind"
 	qqBotGroupBindPurpose = "qq_bot_group_bind"
 	qqBotGroupProvider    = "qqbotg-"
+	qqBotTargetBind       = "qq_bot_target_bind"
+	qqBotGroupChallenge   = "qq_bot_group_challenge"
+	qqBotGroupReceipt     = "qq_bot_group_receipt"
 )
+
+type qqBotTargetBinding struct {
+	PrivateSubject string
+	GroupID        string
+	MemberSubject  string
+	AccountHash    string
+}
+
+// BeginQQBotBinding never looks an account up from chat. The selector is
+// matched against the reauthenticated account when the website confirms it.
+func BeginQQBotBinding(appID, privateID, account string, group bool) (string, error) {
+	binding := qqBotTargetBinding{
+		PrivateSubject: qqBotIdentitySubject(appID, privateID),
+		AccountHash:    authFlowTokenHash("qq-bot-account:" + account),
+	}
+	purpose, ttl := qqBotTargetBind, 15*time.Minute
+	if group {
+		purpose, ttl = qqBotGroupChallenge, 5*time.Minute
+	}
+	return createQQBotTargetFlow(DB, appID, purpose, binding, time.Now().Add(ttl))
+}
+
+func createQQBotTargetFlow(tx *gorm.DB, appID, purpose string, binding qqBotTargetBinding, expiry time.Time) (string, error) {
+	payload, err := common.Marshal(binding)
+	if err != nil {
+		return "", err
+	}
+	token, _, err := createAuthFlowWithTx(tx, AuthFlowCreate{
+		Purpose: purpose, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
+		Payload: string(payload), ExpiresAt: expiry,
+	})
+	return token, err
+}
+
+// QQBotGroupBindingReceipt records the signed group sender. The receipt
+// requires confirmation from the private sender before it can create a web code.
+func QQBotGroupBindingReceipt(reference, appID, groupID, memberID string) (string, error) {
+	flow, err := GetAuthFlow(reference, AuthFlowMatch{
+		Purpose: qqBotGroupChallenge, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
+	})
+	if err != nil {
+		return "", err
+	}
+	var binding qqBotTargetBinding
+	if err := common.UnmarshalJsonStr(flow.Payload, &binding); err != nil {
+		return "", err
+	}
+	binding.GroupID = groupID
+	binding.MemberSubject = qqBotIdentitySubject(appID, groupID+"\x00"+memberID)
+	return createQQBotTargetFlow(DB, appID, qqBotGroupReceipt, binding, flow.ExpiresAt)
+}
+
+func ConfirmQQBotGroupBindingReceipt(receipt, appID, privateID string, groups map[string]struct{}) (string, error) {
+	var code string
+	_, err := ConsumeAuthFlowWithAction(receipt, AuthFlowMatch{
+		Purpose: qqBotGroupReceipt, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
+	}, func(tx *gorm.DB, flow *AuthFlow) error {
+		var binding qqBotTargetBinding
+		if common.UnmarshalJsonStr(flow.Payload, &binding) != nil ||
+			binding.PrivateSubject != qqBotIdentitySubject(appID, privateID) {
+			return ErrAuthFlowInvalid
+		}
+		if _, allowed := groups[binding.GroupID]; !allowed {
+			return ErrAuthFlowInvalid
+		}
+		var err error
+		code, err = createQQBotTargetFlow(tx, appID, qqBotTargetBind, binding, time.Now().Add(15*time.Minute))
+		return err
+	})
+	return code, err
+}
+
+func BindQQBotTargetIdentity(token, appID string, identity AuthSessionIdentity, groups map[string]struct{}) error {
+	_, err := ConsumeAuthFlowWithAction(token, AuthFlowMatch{
+		Purpose: qqBotTargetBind, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
+	}, func(tx *gorm.DB, flow *AuthFlow) error {
+		var binding qqBotTargetBinding
+		if common.UnmarshalJsonStr(flow.Payload, &binding) != nil {
+			return ErrAuthFlowInvalid
+		}
+		if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
+			return err
+		}
+		var user User
+		if err := tx.Select("username").First(&user, identity.UserID).Error; err != nil {
+			return err
+		}
+		if !flow.ExpiresAt.After(time.Now()) ||
+			(binding.AccountHash != authFlowTokenHash("qq-bot-account:id:"+strconv.Itoa(identity.UserID)) &&
+				binding.AccountHash != authFlowTokenHash("qq-bot-account:name:"+strings.TrimSpace(user.Username))) {
+			return ErrAuthFlowInvalid
+		}
+		if binding.GroupID == "" {
+			return ClaimExternalIdentityWithTx(tx, QQBotIdentityProvider, binding.PrivateSubject, identity.UserID)
+		}
+		if _, allowed := groups[binding.GroupID]; !allowed {
+			return ErrAuthFlowInvalid
+		}
+		return ClaimExternalIdentityWithTx(tx, qqBotGroupIdentityProvider(appID, binding.GroupID), binding.MemberSubject, identity.UserID)
+	})
+	return err
+}
+
+// QQBotAdmissionEligible checks group eligibility only. A matching name cannot
+// establish an identity claim or authorize actions on the website account.
+func QQBotAdmissionEligible(ctx context.Context, username string) (bool, error) {
+	var user User
+	result := DB.WithContext(ctx).Select("username").
+		Where("username = ? AND status = ?", username, common.UserStatusEnabled).
+		Limit(1).Find(&user)
+	// Some MySQL collations ignore case and accents. Require an exact match
+	// on all databases.
+	return result.RowsAffected == 1 && user.Username == username, result.Error
+}
 
 func qqBotIdentitySubject(appID, openID string) string {
 	digest := sha256.Sum256([]byte(appID + "\x00" + openID))

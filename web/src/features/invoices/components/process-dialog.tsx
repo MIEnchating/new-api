@@ -103,7 +103,7 @@ export function InvoiceProcessDialog(props: {
       }}
       title={issue ? t('Complete invoicing') : t('Reject application')}
       desc={`#${props.request.id} · ${props.request.title}`}
-      className='data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-xl'
+      className='flex flex-col [overflow-wrap:anywhere] data-[size=default]:max-w-[calc(100%-2rem)] data-[size=default]:sm:max-w-xl [&>[data-slot=alert-dialog-footer]]:shrink-0 [&>[data-slot=alert-dialog-footer]]:flex-row [&>[data-slot=alert-dialog-footer]]:justify-end [&>[data-slot=alert-dialog-header]]:shrink-0'
       confirmText={t('Confirm')}
       destructive={!issue}
       isLoading={mutation.isPending || uploading}
@@ -117,12 +117,16 @@ export function InvoiceProcessDialog(props: {
       }
       handleConfirm={form.handleSubmit((input) => mutation.mutate(input))}
     >
-      <div className='space-y-5'>
-        <div className='bg-muted/40 flex items-center justify-between gap-4 rounded-lg border px-4 py-3'>
+      <div
+        role='region'
+        aria-label={t('Invoice details')}
+        className='min-h-0 min-w-0 space-y-4 overflow-y-auto overscroll-contain px-1 py-1'
+      >
+        <div className='bg-primary/5 border-primary/15 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2'>
           <span className='text-muted-foreground text-sm'>
             {t('Invoice amount')}
           </span>
-          <span className='text-xl font-semibold tabular-nums'>
+          <span className='text-primary text-xl font-semibold tabular-nums'>
             {formatNumber(
               props.request.orders.reduce(
                 (total, order) => total + order.money,

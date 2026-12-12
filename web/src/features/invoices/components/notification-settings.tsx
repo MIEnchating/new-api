@@ -17,11 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Bell } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { MultiSelect } from '@/components/multi-select'
@@ -32,6 +32,7 @@ import {
   getInvoiceNotificationSettings,
   saveInvoiceNotificationSettings,
 } from '../api'
+import { InvoiceConfigDialog } from './invoice-config-dialog'
 
 export function InvoiceNotificationDialog() {
   const { t } = useTranslation()
@@ -53,7 +54,7 @@ export function InvoiceNotificationDialog() {
   })
   const values = selected ?? query.data?.user_ids.map(String) ?? []
   return (
-    <Dialog
+    <InvoiceConfigDialog
       open={open}
       onOpenChange={(next) => {
         if (mutation.isPending) return
@@ -64,7 +65,8 @@ export function InvoiceNotificationDialog() {
       description={t(
         'Selected administrators receive new applications through their configured notification channel.'
       )}
-      trigger={<Button variant='outline'>{t('Notification settings')}</Button>}
+      icon={Bell}
+      triggerLabel={t('Notification settings')}
       footer={
         <>
           <Button
@@ -106,6 +108,6 @@ export function InvoiceNotificationDialog() {
           </p>
         </div>
       )}
-    </Dialog>
+    </InvoiceConfigDialog>
   )
 }

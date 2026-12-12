@@ -46,6 +46,7 @@ func GetStatus(c *gin.Context) {
 	common.OptionMapRWMutex.RLock()
 	defer common.OptionMapRWMutex.RUnlock()
 
+	provider, captcha := common.CaptchaSettingsLocked()
 	legalSetting := system_setting.GetLegalSettings()
 	referralUsage := operation_setting.GetAffiliateUsageRewardSetting()
 
@@ -64,13 +65,16 @@ func GetStatus(c *gin.Context) {
 		"telegram_oauth_configured":   oauth.TelegramConfigurationError() == nil,
 		"telegram_bot_name":           common.TelegramBotName,
 		"theme":                       "default",
+		"homepage_template":           operation_setting.GetGeneralSetting().HomepageTemplate,
+		"color_preset":                operation_setting.GetGeneralSetting().ColorPreset,
+		"partnership_link":            operation_setting.GetGeneralSetting().PartnershipLink,
 		"system_name":                 common.SystemName,
 		"logo":                        common.Logo,
 		"footer_html":                 common.Footer,
 		"wechat_qrcode":               common.WeChatAccountQRCodeImageURL,
 		"wechat_login":                common.WeChatAuthEnabled,
 		"server_address":              system_setting.ServerAddress,
-		"turnstile_check":             common.TurnstileCheckEnabled,
+		"turnstile_check":             common.TurnstileCheckEnabled && provider == "turnstile",
 		"turnstile_site_key":          common.TurnstileSiteKey,
 		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
 		"quota_per_unit":              common.QuotaPerUnit,
@@ -138,6 +142,10 @@ func GetStatus(c *gin.Context) {
 		"log_max_range_days":          operation_setting.GetLogSetting().MaxRangeDays,
 		"quota_remind_enabled":        common.QuotaRemindEnabled,
 		"quota_remind_threshold":      common.QuotaRemindThreshold,
+	}
+
+	if common.TurnstileCheckEnabled && provider == "aliyun" {
+		data["aliyun_captcha"] = captcha
 	}
 
 	// 根据启用状态注入可选内容

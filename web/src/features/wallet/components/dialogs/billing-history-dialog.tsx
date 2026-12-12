@@ -19,8 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   Search,
   Loader2,
-  Copy,
-  Check,
+  History,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -35,20 +34,14 @@ import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CompactDateTimeRangePicker } from '@/components/compact-date-time-range-picker'
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
+import { EmptyState } from '@/components/empty-state'
 import { MultiSelect } from '@/components/multi-select'
 import { StatusBadge } from '@/components/status-badge'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -60,7 +53,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatCurrencyFromUSD } from '@/lib/currency'
 import { formatQuota } from '@/lib/format'
 
@@ -110,7 +102,6 @@ export function BillingHistoryDialog({
   } = useBillingHistory({ enabled: open })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
-  const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
 
   const totalPages = Math.ceil(total / pageSize)
   const typeOptions = useMemo(
@@ -188,75 +179,160 @@ export function BillingHistoryDialog({
       <Dialog
         open={open}
         onOpenChange={onOpenChange}
-        title={t('Billing History')}
+        title={
+          <>
+            <IconBadge tone='primary' size='title'>
+              <History />
+            </IconBadge>
+            {t('Order History')}
+          </>
+        }
+        headerClassName='border-b pb-3 pe-7'
+        titleClassName='flex items-center gap-2.5 font-semibold leading-snug'
+        descriptionClassName='max-sm:sr-only'
+        footerClassName='py-3 sm:py-4'
+        footer={
+          !loading && (
+            <div className='flex w-full min-w-0 flex-wrap items-center justify-center gap-2 sm:justify-between'>
+              <div className='text-muted-foreground text-xs tabular-nums max-sm:sr-only'>
+                {t('Showing')} {total === 0 ? 0 : (page - 1) * pageSize + 1}-
+                {Math.min(page * pageSize, total)} {t('of')} {total}
+              </div>
+              <div className='flex flex-wrap items-center justify-center gap-2'>
+                <div className='flex items-center gap-2'>
+                  <Label className='text-muted-foreground hidden text-xs whitespace-nowrap sm:block'>
+                    {t('Rows per page')}
+                  </Label>
+                  <Select
+                    items={[
+                      { value: '10', label: '10' },
+                      { value: '20', label: '20' },
+                      { value: '50', label: '50' },
+                      { value: '100', label: '100' },
+                    ]}
+                    value={pageSize.toString()}
+                    onValueChange={(value) =>
+                      value !== null &&
+                      handlePageSizeChange(Number.parseInt(value))
+                    }
+                  >
+                    <SelectTrigger
+                      aria-label={t('Rows per page')}
+                      className='h-8 w-[4.75rem]'
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent alignItemWithTrigger={false}>
+                      <SelectGroup>
+                        <SelectItem value='10'>10</SelectItem>
+                        <SelectItem value='20'>20</SelectItem>
+                        <SelectItem value='50'>50</SelectItem>
+                        <SelectItem value='100'>100</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  aria-label={t('Go to previous page')}
+                  onClick={() => handlePageChange(page - 1)}
+                  disabled={page <= 1}
+                  className='h-8 w-8 p-0'
+                >
+                  <ChevronLeft className='h-4 w-4' />
+                </Button>
+                <div className='text-muted-foreground flex items-center gap-1 text-sm tabular-nums'>
+                  <span className='font-medium'>{page}</span>
+                  <span>/</span>
+                  <span>{Math.max(totalPages, 1)}</span>
+                </div>
+                <Button
+                  variant='outline'
+                  size='sm'
+                  aria-label={t('Go to next page')}
+                  onClick={() => handlePageChange(page + 1)}
+                  disabled={totalPages === 0 || page >= totalPages}
+                  className='h-8 w-8 p-0'
+                >
+                  <ChevronRight className='h-4 w-4' />
+                </Button>
+              </div>
+            </div>
+          )
+        }
         description={t(
           'View balance changes from top-ups, redemptions, affiliate transfers, and administrator adjustments'
         )}
-        contentClassName='flex max-h-[calc(100dvh-2rem)] flex-col max-sm:w-screen max-sm:max-w-none max-sm:rounded-none max-sm:p-4 sm:max-w-4xl'
+        contentClassName='gap-3 overflow-hidden max-sm:max-w-[calc(100%-1rem)] sm:max-w-4xl'
         contentHeight='auto'
         bodyClassName='space-y-3'
       >
         <div className='min-h-0 space-y-3'>
           {/* Search and Filter Bar */}
-          <div className='grid gap-2 sm:grid-cols-2'>
-            <div className='relative flex-1'>
-              <Search className='text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
-              <Input
-                placeholder={t('Search by order number...')}
-                value={keyword}
-                onChange={(e) => handleKeywordChange(e.target.value)}
-                onKeyDown={handleFilterKeyDown}
-                className='h-9 pl-10'
-              />
-            </div>
-            {isAdmin && (
-              <div className='relative flex-1'>
-                <Search className='text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2' />
+          <div className='bg-muted/25 grid min-w-0 gap-2 rounded-xl border p-3'>
+            <div className='flex min-w-0 flex-col gap-2 sm:flex-row'>
+              <div className='relative min-w-0 flex-1'>
+                <Search
+                  aria-hidden='true'
+                  className='text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2'
+                />
                 <Input
-                  placeholder={t('Search users by ID or name...')}
-                  value={userKeyword}
-                  onChange={(e) => handleUserKeywordChange(e.target.value)}
+                  aria-label={t('Search by order number...')}
+                  placeholder={t('Search by order number...')}
+                  value={keyword}
+                  onChange={(e) => handleKeywordChange(e.target.value)}
                   onKeyDown={handleFilterKeyDown}
-                  className='h-9 pl-10'
+                  className='bg-background h-9 pl-9'
                 />
               </div>
-            )}
-          </div>
-
-          <div className='bg-muted/20 flex flex-col gap-3 rounded-md border p-3'>
-            <div className='flex min-w-0 flex-col gap-1.5'>
-              <Label className='text-muted-foreground text-xs'>
-                {t('Type')}
-              </Label>
-              <MultiSelect
-                options={typeOptions}
-                selected={types}
-                onChange={handleTypesChange}
-                placeholder={t('All transaction types')}
-                className='min-h-9 md:h-9 md:flex-nowrap md:overflow-hidden md:[&_[data-slot=combobox-chip-input]]:min-w-0'
-              />
+              {isAdmin && (
+                <div className='relative min-w-0 flex-1'>
+                  <Search
+                    aria-hidden='true'
+                    className='text-muted-foreground absolute top-1/2 left-3 size-4 -translate-y-1/2'
+                  />
+                  <Input
+                    aria-label={t('Search users by ID or name...')}
+                    placeholder={t('Search users by ID or name...')}
+                    value={userKeyword}
+                    onChange={(e) => handleUserKeywordChange(e.target.value)}
+                    onKeyDown={handleFilterKeyDown}
+                    className='bg-background h-9 pl-9'
+                  />
+                </div>
+              )}
+              <div className='min-w-0 flex-1'>
+                <MultiSelect
+                  maxVisibleChips={1}
+                  renderSelectedSummary={
+                    types.length === typeOptions.length
+                      ? () => t('All transaction types')
+                      : undefined
+                  }
+                  options={typeOptions}
+                  selected={types}
+                  onChange={handleTypesChange}
+                  placeholder={t('All transaction types')}
+                  className='bg-background min-h-9 [&_[data-slot=combobox-chip-input]]:min-w-0'
+                />
+              </div>
             </div>
-
-            <div className='grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end'>
-              <div className='flex min-w-0 flex-col gap-1.5'>
-                <Label className='text-muted-foreground text-xs'>
-                  {t('Date Range')}
-                </Label>
-                <CompactDateTimeRangePicker
-                  start={startTime}
-                  end={endTime}
-                  className='h-9'
-                  onChange={({ start, end }) => {
-                    handleStartTimeChange(start)
-                    handleEndTimeChange(end)
-                  }}
-                />
-              </div>
+            <div className='flex min-w-0 flex-wrap items-center gap-2'>
+              <CompactDateTimeRangePicker
+                start={startTime}
+                end={endTime}
+                className='bg-background h-auto min-h-9 min-w-0 flex-[1_1_13rem] py-1 text-xs [&>span]:text-balance [&>span]:whitespace-normal'
+                onChange={({ start, end }) => {
+                  handleStartTimeChange(start)
+                  handleEndTimeChange(end)
+                }}
+              />
               <Button
                 type='button'
                 onClick={handleApplyFilters}
                 disabled={loading}
-                className='h-9 w-full gap-1.5 sm:w-auto sm:min-w-24'
+                className='h-9 grow gap-1.5 sm:min-w-24 sm:grow-0'
               >
                 {loading ? (
                   <Loader2 className='size-4 animate-spin' />
@@ -268,7 +344,7 @@ export function BillingHistoryDialog({
             </div>
           </div>
 
-          <div className='bg-muted/20 flex min-h-11 items-center justify-between gap-3 rounded-md border px-3 py-2'>
+          <div className='flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 py-0.5'>
             <div className='text-muted-foreground flex min-w-0 items-center gap-2 text-sm'>
               <CircleDollarSign className='text-primary size-4 shrink-0' />
               <span>{t('Total Amount')}</span>
@@ -277,7 +353,7 @@ export function BillingHistoryDialog({
               <Skeleton className='h-5 w-24' />
             ) : (
               <span
-                className={`text-base font-semibold tabular-nums ${totalQuota < 0 ? 'text-destructive' : 'text-foreground'}`}
+                className={`text-lg font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums ${totalQuota < 0 ? 'text-destructive' : 'text-foreground'}`}
               >
                 {formatQuota(totalQuota)}
               </span>
@@ -307,19 +383,20 @@ export function BillingHistoryDialog({
               </div>
             )}
             {!loading && records.length === 0 && (
-              <div className='text-muted-foreground flex min-h-40 flex-col items-center justify-center py-10 text-center'>
-                <p className='text-sm font-medium'>
-                  {t('No billing records found')}
-                </p>
-                <p className='mt-1 text-xs'>
-                  {keyword
+              <EmptyState
+                bordered
+                icon={History}
+                className='min-h-40'
+                title={t('No billing records found')}
+                description={
+                  keyword
                     ? t('Try adjusting your search')
-                    : t('Your transaction history will appear here')}
-                </p>
-              </div>
+                    : t('Your transaction history will appear here')
+                }
+              />
             )}
             {!loading && records.length > 0 && (
-              <div className='space-y-3'>
+              <div className='divide-y overflow-hidden rounded-xl border'>
                 {records.map((record) => {
                   const statusConfig = getStatusConfig(record.status)
                   const typeConfig = getTypeConfig(record.type)
@@ -327,69 +404,66 @@ export function BillingHistoryDialog({
                   return (
                     <div
                       key={record.id}
-                      className='rounded-lg border p-3 sm:p-4'
+                      className='grid min-w-0 items-center gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-4 sm:px-4'
                     >
-                      {/* Header Row */}
-                      <div className='flex items-start justify-between gap-2'>
-                        <div className='flex-1 space-y-1'>
-                          <div className='flex min-w-0 items-center gap-2'>
-                            <StatusBadge
-                              variant={typeConfig.variant}
-                              size='sm'
-                              copyable={false}
-                            >
-                              <TypeIcon className='size-3' />
-                              {typeConfig.label}
-                            </StatusBadge>
-                            {isAdmin && record.user_id != null && (
+                      <div className='min-w-0'>
+                        <div className='flex items-start justify-between gap-2'>
+                          <div className='min-w-0 flex-1 space-y-1'>
+                            <div className='flex min-w-0 flex-wrap items-center gap-2'>
                               <StatusBadge
-                                label={`${record.username || record.display_name || t('User')} (${record.user_id})`}
-                                variant='neutral'
+                                variant={typeConfig.variant}
                                 size='sm'
-                                copyText={String(record.user_id)}
-                              />
-                            )}
+                                copyable={false}
+                              >
+                                <TypeIcon className='size-3' />
+                                {typeConfig.label}
+                              </StatusBadge>
+                              {isAdmin && record.user_id != null && (
+                                <StatusBadge
+                                  label={`${record.username || record.display_name || t('User')} (${record.user_id})`}
+                                  variant='neutral'
+                                  className='max-w-full'
+                                  size='sm'
+                                  copyText={String(record.user_id)}
+                                />
+                              )}
+                            </div>
+                            <div className='text-muted-foreground text-xs'>
+                              {formatTimestamp(record.created_at)}
+                            </div>
                           </div>
-                          <div className='text-muted-foreground text-xs'>
-                            {formatTimestamp(record.created_at)}
-                          </div>
+                          {record.type === 'online_topup' && (
+                            <StatusBadge
+                              label={t(statusConfig.label)}
+                              variant={statusConfig.variant}
+                              showDot
+                              copyable={false}
+                            />
+                          )}
                         </div>
-                        {record.type === 'online_topup' && (
-                          <StatusBadge
-                            label={t(statusConfig.label)}
-                            variant={statusConfig.variant}
-                            showDot
-                            copyable={false}
-                          />
+
+                        {record.reference && (
+                          <div className='mt-0.5 flex min-w-0 items-center gap-1.5'>
+                            <code
+                              title={record.reference}
+                              className='text-muted-foreground min-w-0 truncate font-mono text-xs'
+                            >
+                              {record.reference}
+                            </code>
+                            <CopyButton
+                              value={record.reference}
+                              className='size-7'
+                              iconClassName='size-3.5'
+                              tooltip={t('Copy reference')}
+                            />
+                          </div>
                         )}
                       </div>
-
-                      {record.reference && (
-                        <div className='mt-2 flex min-w-0 items-center gap-1.5'>
-                          <code className='text-muted-foreground min-w-0 truncate font-mono text-xs'>
-                            {record.reference}
-                          </code>
-                          <Button
-                            variant='ghost'
-                            size='sm'
-                            className='h-5 w-5 shrink-0 p-0'
-                            onClick={() => copyToClipboard(record.reference)}
-                          >
-                            {copiedText === record.reference ? (
-                              <Check className='h-3 w-3' />
-                            ) : (
-                              <Copy className='h-3 w-3' />
-                            )}
-                          </Button>
-                        </div>
-                      )}
-
-                      {/* Details Grid */}
-                      <div className='mt-3 grid grid-cols-2 gap-3 sm:mt-4 sm:grid-cols-3 sm:gap-4'>
+                      <div className='grid grid-cols-3 gap-2 [overflow-wrap:anywhere] sm:text-end [&>div:last-child]:col-end-4 [&>div:last-child]:text-end'>
                         <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs'>
+                          <p className='text-muted-foreground text-xs'>
                             {t('Payment Method')}
-                          </Label>
+                          </p>
                           <div className='text-sm font-medium'>
                             {record.type === 'online_topup'
                               ? getPaymentMethodName(record.payment_method, t)
@@ -397,11 +471,11 @@ export function BillingHistoryDialog({
                           </div>
                         </div>
                         <div className='space-y-1'>
-                          <Label className='text-muted-foreground text-xs'>
+                          <p className='text-muted-foreground text-xs'>
                             {t('Quota Change')}
-                          </Label>
+                          </p>
                           <div
-                            className={`text-sm font-semibold ${record.quota < 0 ? 'text-red-600' : 'text-green-600'}`}
+                            className={`text-sm font-semibold tabular-nums ${record.quota < 0 ? 'text-destructive' : 'text-success'}`}
                           >
                             {record.quota > 0 ? '+' : ''}
                             {formatQuota(record.quota)}
@@ -409,10 +483,10 @@ export function BillingHistoryDialog({
                         </div>
                         {record.type === 'online_topup' && (
                           <div className='space-y-1'>
-                            <Label className='text-muted-foreground text-xs'>
+                            <p className='text-muted-foreground text-xs'>
                               {t('Payment')}
-                            </Label>
-                            <div className='text-sm font-semibold'>
+                            </p>
+                            <div className='text-sm font-semibold tabular-nums'>
                               {formatCurrencyFromUSD(record.money, {
                                 digitsLarge: 2,
                                 digitsSmall: 2,
@@ -427,7 +501,7 @@ export function BillingHistoryDialog({
                       {isAdmin &&
                         record.type === 'online_topup' &&
                         record.status === 'pending' && (
-                          <div className='mt-4 flex justify-end'>
+                          <div className='flex justify-end sm:col-span-2'>
                             <Button
                               size='sm'
                               variant='outline'
@@ -446,101 +520,26 @@ export function BillingHistoryDialog({
               </div>
             )}
           </div>
-
-          {/* Pagination */}
-          {!loading && (
-            <div className='flex flex-col items-center gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between'>
-              <div className='text-muted-foreground text-xs sm:text-sm'>
-                {t('Showing')} {total === 0 ? 0 : (page - 1) * pageSize + 1}-
-                {Math.min(page * pageSize, total)} {t('of')} {total}
-              </div>
-              <div className='flex flex-wrap items-center justify-center gap-2'>
-                <div className='flex items-center gap-2'>
-                  <Label className='text-muted-foreground text-xs whitespace-nowrap'>
-                    {t('Rows per page')}
-                  </Label>
-                  <Select
-                    items={[
-                      { value: '10', label: '10' },
-                      { value: '20', label: '20' },
-                      { value: '50', label: '50' },
-                      { value: '100', label: '100' },
-                    ]}
-                    value={pageSize.toString()}
-                    onValueChange={(value) =>
-                      value !== null &&
-                      handlePageSizeChange(Number.parseInt(value))
-                    }
-                  >
-                    <SelectTrigger className='h-8 w-[4.75rem]'>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        <SelectItem value='10'>10</SelectItem>
-                        <SelectItem value='20'>20</SelectItem>
-                        <SelectItem value='50'>50</SelectItem>
-                        <SelectItem value='100'>100</SelectItem>
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={() => handlePageChange(page - 1)}
-                  disabled={page <= 1}
-                  className='h-8 w-8 p-0'
-                >
-                  <ChevronLeft className='h-4 w-4' />
-                </Button>
-                <div className='text-muted-foreground flex items-center gap-1 text-sm'>
-                  <span className='font-medium'>{page}</span>
-                  <span>/</span>
-                  <span>{Math.max(totalPages, 1)}</span>
-                </div>
-                <Button
-                  variant='outline'
-                  size='sm'
-                  onClick={() => handlePageChange(page + 1)}
-                  disabled={totalPages === 0 || page >= totalPages}
-                  className='h-8 w-8 p-0'
-                >
-                  <ChevronRight className='h-4 w-4' />
-                </Button>
-              </div>
-            </div>
-          )}
         </div>
       </Dialog>
 
-      {/* Confirm Complete Order Dialog */}
-      <AlertDialog
+      <ConfirmDialog
         open={!!confirmTradeNo}
-        onOpenChange={(open) => !open && setConfirmTradeNo(null)}
+        onOpenChange={(open) => {
+          if (!open && !completing) setConfirmTradeNo(null)
+        }}
+        title={t('Complete Order')}
+        desc={t(
+          'Are you sure you want to manually complete this order? The user will be credited with the corresponding quota.'
+        )}
+        confirmText={completing ? t('Processing...') : t('Confirm')}
+        isLoading={completing}
+        handleConfirm={handleConfirmComplete}
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('Complete Order')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(
-                'Are you sure you want to manually complete this order? The user will be credited with the corresponding quota.'
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={completing}>
-              {t('Cancel')}
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmComplete}
-              disabled={completing}
-            >
-              {completing ? t('Processing...') : t('Confirm')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        <code className='bg-muted/60 rounded-lg px-3 py-2 text-xs break-all'>
+          {confirmTradeNo}
+        </code>
+      </ConfirmDialog>
     </>
   )
 }

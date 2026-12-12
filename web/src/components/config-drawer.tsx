@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { Radio as RadioPrimitive } from '@base-ui/react/radio'
 import { RadioGroup as Radio } from '@base-ui/react/radio-group'
 import { CircleCheck, Palette, RotateCcw } from 'lucide-react'
-import type { SVGProps } from 'react'
+import type { ReactNode, SVGProps } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { IconDir } from '@/assets/custom/icon-dir'
@@ -84,46 +84,76 @@ export function ConfigDrawer() {
   }
 
   return (
-    <Sheet>
+    <SettingsSheet
+      title={t('Theme Settings')}
+      description={t(
+        'Adjust the appearance and layout to suit your preferences.'
+      )}
+      triggerLabel={t('Open theme settings')}
+      triggerClassName='max-md:hidden'
+      footer={
+        <Button
+          variant='destructive'
+          onClick={handleReset}
+          aria-label={t('Reset all settings to default values')}
+        >
+          {t('Reset')}
+        </Button>
+      }
+    >
+      <ThemeConfig />
+      <PresetConfig />
+      <FontConfig />
+      <RadiusConfig />
+      <ScaleConfig />
+      <SidebarConfig />
+      <LayoutConfig />
+      <ContentLayoutConfig />
+      <DirConfig />
+    </SettingsSheet>
+  )
+}
+
+export function SettingsSheet(props: {
+  title: string
+  description: string
+  triggerLabel: string
+  triggerClassName?: string
+  overlayClassName?: string
+  footer: ReactNode
+  children: ReactNode
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+}) {
+  return (
+    <Sheet open={props.open} onOpenChange={props.onOpenChange}>
       <SheetTrigger
         render={
           <Button
             size='icon'
             variant='ghost'
-            aria-label={t('Open theme settings')}
+            aria-label={props.triggerLabel}
             aria-describedby='config-drawer-description'
-            className='max-md:hidden'
+            title={props.title}
+            className={props.triggerClassName}
           />
         }
       >
         <Palette className='size-[1.2rem]' aria-hidden='true' />
       </SheetTrigger>
-      <SheetContent className={sideDrawerContentClassName('sm:max-w-md')}>
+      <SheetContent
+        overlayClassName={props.overlayClassName}
+        className={sideDrawerContentClassName('sm:max-w-md')}
+      >
         <SheetHeader className={sideDrawerHeaderClassName()}>
-          <SheetTitle>{t('Theme Settings')}</SheetTitle>
+          <SheetTitle>{props.title}</SheetTitle>
           <SheetDescription id='config-drawer-description'>
-            {t('Adjust the appearance and layout to suit your preferences.')}
+            {props.description}
           </SheetDescription>
         </SheetHeader>
-        <div className={sideDrawerFormClassName()}>
-          <ThemeConfig />
-          <PresetConfig />
-          <FontConfig />
-          <RadiusConfig />
-          <ScaleConfig />
-          <SidebarConfig />
-          <LayoutConfig />
-          <ContentLayoutConfig />
-          <DirConfig />
-        </div>
+        <div className={sideDrawerFormClassName()}>{props.children}</div>
         <SheetFooter className={sideDrawerFooterClassName('grid-cols-1')}>
-          <Button
-            variant='destructive'
-            onClick={handleReset}
-            aria-label={t('Reset all settings to default values')}
-          >
-            {t('Reset')}
-          </Button>
+          {props.footer}
         </SheetFooter>
       </SheetContent>
     </Sheet>

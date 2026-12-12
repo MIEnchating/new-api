@@ -429,14 +429,13 @@ For commercial licensing, please contact support@quantumnous.com
  *   - `simple-large`: keeps intentionally neutral, high-contrast surfaces. */
 [data-theme-preset]:not([data-theme-preset='default']):not(
     [data-theme-preset='anthropic']
-  ):not([data-theme-preset='simple-large']) {
+  ):not([data-theme-preset='simple-large'], [data-theme-preset='cloud-peaks']) {
   --card: color-mix(in oklch, var(--primary) 3%, var(--background));
   --popover: color-mix(in oklch, var(--primary) 5%, var(--background));
   --muted: color-mix(in oklch, var(--primary) 7%, var(--background));
-  --muted-foreground: color-mix(
-    in oklch,
-    var(--foreground) 68%,
-    var(--primary)
+  --muted-foreground: var(
+    --preset-muted-foreground,
+    color-mix(in oklch, var(--foreground) 68%, var(--primary))
   );
   --accent: color-mix(in oklch, var(--primary) 14%, var(--background));
   --accent-foreground: var(--foreground);
@@ -454,14 +453,13 @@ For commercial licensing, please contact support@quantumnous.com
 .dark
   [data-theme-preset]:not([data-theme-preset='default']):not(
     [data-theme-preset='anthropic']
-  ):not([data-theme-preset='simple-large']) {
+  ):not([data-theme-preset='simple-large'], [data-theme-preset='cloud-peaks']) {
   --card: color-mix(in oklch, var(--primary) 8%, var(--background));
   --popover: color-mix(in oklch, var(--primary) 12%, var(--background));
   --muted: color-mix(in oklch, var(--primary) 12%, var(--background));
-  --muted-foreground: color-mix(
-    in oklch,
-    var(--foreground) 74%,
-    var(--primary)
+  --muted-foreground: var(
+    --preset-muted-foreground,
+    color-mix(in oklch, var(--foreground) 74%, var(--primary))
   );
   --accent: color-mix(in oklch, var(--primary) 18%, var(--background));
   --border: color-mix(in oklch, var(--primary) 24%, var(--background));
@@ -469,6 +467,181 @@ For commercial licensing, please contact support@quantumnous.com
   --sidebar: color-mix(in oklch, var(--primary) 5%, var(--background));
   --sidebar-accent: color-mix(in oklch, var(--primary) 18%, var(--background));
   --sidebar-border: color-mix(in oklch, var(--primary) 22%, var(--background));
+}
+
+/* Site themes reuse the semantic surface colors derived above. */
+[data-theme-preset='cobalt'] {
+  --background: #fafcff;
+  --foreground: #101e3d;
+  --primary: #174dde;
+  --radius: 0.5rem;
+  --chart-3: #2083b5;
+  --chart-5: #7256d3;
+}
+.dark [data-theme-preset='cobalt'] {
+  --background: #091324;
+  --foreground: #eaf2ff;
+  --primary: #88b5ff;
+  --chart-3: #76ddf8;
+  --chart-5: #b0a1ff;
+}
+[data-theme-preset='papaya'] {
+  --background: #fffbf4;
+  --foreground: #341f22;
+  --primary: #c13c0d;
+  --radius: 1rem;
+  --chart-3: #8050d6;
+  --chart-5: #ca4072;
+}
+.dark [data-theme-preset='papaya'] {
+  --background: #211718;
+  --foreground: #fff1e8;
+  --primary: #ff9966;
+  --chart-3: #b9a3ff;
+  --chart-5: #ffa7c5;
+}
+[data-theme-preset='orbit'] {
+  --background: #faf9ff;
+  --foreground: #1e193b;
+  --primary: #6336cf;
+  --radius: 0.75rem;
+  --chart-3: #4776d4;
+  --chart-5: #c13799;
+}
+.dark [data-theme-preset='orbit'] {
+  --background: #0c0c1f;
+  --foreground: #f3efff;
+  --primary: #bda4ff;
+  --chart-3: #7da7ff;
+  --chart-5: #ff9ae6;
+}
+:is(
+  [data-theme-preset='cobalt'],
+  [data-theme-preset='papaya'],
+  [data-theme-preset='orbit']
+) {
+  --primary-foreground: white;
+  --preset-muted-foreground: color-mix(
+    in oklch,
+    var(--foreground) 74%,
+    var(--background)
+  );
+  --secondary: var(--accent);
+  --secondary-foreground: var(--foreground);
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --ring: var(--primary);
+  --chart-1: var(--primary);
+  --chart-2: #108264;
+  --chart-4: #ac640e;
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-ring: var(--ring);
+  --table-header: var(--muted);
+  --table-header-hover: var(--accent);
+  --table-row: var(--background);
+  --table-disabled: var(--card);
+  --table-disabled-hover: var(--muted);
+  --table-disabled-border: var(--border);
+  --skeleton-base: var(--muted);
+  --skeleton-highlight: var(--background);
+}
+.dark
+  :is(
+    [data-theme-preset='cobalt'],
+    [data-theme-preset='papaya'],
+    [data-theme-preset='orbit']
+  ) {
+  --primary-foreground: var(--background);
+  --chart-2: #6ad6ad;
+  --chart-4: #ffbd75;
+}
+
+/* Cloud Peaks */
+[data-theme-preset='cloud-peaks'] {
+  --radius: 0.75rem;
+  --background: #f5f7f1;
+  --foreground: #102e31;
+  --card: #fffefa;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: #08665d;
+  --primary-foreground: #ffffff;
+  --secondary: #dcece6;
+  --secondary-foreground: #165951;
+  --muted: #e8efea;
+  --muted-foreground: #49635f;
+  --accent: #d7ece5;
+  --accent-foreground: #114c48;
+  --destructive: #b43630;
+  --destructive-foreground: #ffffff;
+  --success: #18734e;
+  --success-foreground: #ffffff;
+  --warning: #995409;
+  --warning-foreground: #ffffff;
+  --info: #1c638c;
+  --info-foreground: #ffffff;
+  --neutral: var(--muted-foreground);
+  --neutral-foreground: var(--background);
+  --border: #d2dfd8;
+  --input: #c1d3ca;
+  --ring: var(--primary);
+  --chart-1: #0a8174;
+  --chart-2: #d97738;
+  --chart-3: #447cab;
+  --chart-4: #9667b6;
+  --chart-5: #8a9a38;
+  --sidebar: #edf3ee;
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: #cfe6de;
+  --sidebar-accent-foreground: #064c45;
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--primary);
+  --skeleton-base: var(--muted);
+  --skeleton-highlight: var(--card);
+  --table-row: var(--card);
+  --table-header: var(--sidebar);
+  --table-header-hover: var(--accent);
+  --table-disabled: var(--muted);
+  --table-disabled-hover: var(--secondary);
+  --table-disabled-border: var(--border);
+}
+.dark [data-theme-preset='cloud-peaks'] {
+  --background: #091e27;
+  --foreground: #e7f6ef;
+  --card: #102c34;
+  --popover: #15353d;
+  --primary: #81e4ca;
+  --primary-foreground: #062c2b;
+  --secondary: #1d4145;
+  --secondary-foreground: #b5eee0;
+  --muted: #153138;
+  --muted-foreground: #afc8c7;
+  --accent: #234849;
+  --accent-foreground: #e5faf3;
+  --destructive: #ff9990;
+  --destructive-foreground: #391010;
+  --success: #7cdaa3;
+  --success-foreground: #082d1f;
+  --warning: #ffbd77;
+  --warning-foreground: #351d0a;
+  --info: #8fcbf6;
+  --info-foreground: #0e273f;
+  --border: #27464b;
+  --input: #395d60;
+  --chart-1: #70d8bf;
+  --chart-2: #ffaf75;
+  --chart-3: #7ab7eb;
+  --chart-4: #c7a5ef;
+  --chart-5: #c0d274;
+  --sidebar: #0c242c;
+  --sidebar-accent: #1b4647;
+  --sidebar-accent-foreground: #a3f5db;
+  --skeleton-highlight: #244549;
 }
 
 /* ── Anthropic ────────────────────────────────────────────────────────── */

@@ -640,6 +640,7 @@ export const STATIC_I18N_KEYS = [
   'Haiku Model',
   'Sonnet Model',
   'Opus Model',
+  'Fable Model',
   'Enter model name',
 
   // Billing history

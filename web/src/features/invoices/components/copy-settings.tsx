@@ -17,11 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Copy } from 'lucide-react'
 import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
@@ -33,6 +33,7 @@ import { getInvoiceSettings, saveInvoiceCopyFields } from '../api'
 import { invoiceCopyFields } from '../constants'
 import { invoiceCopyFieldLabels } from '../lib/copy-fields'
 import type { InvoiceCopyField, InvoiceSettings } from '../types'
+import { InvoiceConfigDialog } from './invoice-config-dialog'
 
 export function InvoiceCopySettingsDialog() {
   const { t } = useTranslation()
@@ -62,7 +63,7 @@ export function InvoiceCopySettingsDialog() {
     onError: (error) => handleServerError(error),
   })
   return (
-    <Dialog
+    <InvoiceConfigDialog
       open={open}
       onOpenChange={(next) => {
         if (mutation.isPending) return
@@ -73,7 +74,8 @@ export function InvoiceCopySettingsDialog() {
       description={t(
         'Choose the fields included when copying invoice details. This applies to all users. Empty fields are skipped.'
       )}
-      trigger={<Button variant='outline'>{t('Copy settings')}</Button>}
+      icon={Copy}
+      triggerLabel={t('Copy settings')}
       contentClassName='sm:max-w-lg'
       footer={
         <>
@@ -124,11 +126,11 @@ export function InvoiceCopySettingsDialog() {
               {t('Deselect all')}
             </Button>
           </div>
-          <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
+          <div className='grid grid-cols-1 gap-2 sm:grid-cols-2'>
             {invoiceCopyFields.map((field) => (
               <div
                 key={field}
-                className='flex items-center gap-3 rounded-lg border p-3'
+                className='has-[[aria-checked=true]]:bg-primary/5 has-[[aria-checked=true]]:border-primary/30 flex items-center gap-3 rounded-lg border px-3 py-2.5'
               >
                 <Checkbox
                   id={`${id}-${field}`}
@@ -158,6 +160,6 @@ export function InvoiceCopySettingsDialog() {
           )}
         </div>
       )}
-    </Dialog>
+    </InvoiceConfigDialog>
   )
 }

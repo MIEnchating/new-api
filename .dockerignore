@@ -12,6 +12,7 @@ docs
 *.db-journal
 .env
 .env.*
+data/aliyun-captcha.key
 .playwright-cli
 dev-logs
 /web/node_modules

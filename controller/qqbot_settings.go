@@ -39,7 +39,7 @@ func (h QQBotSettings) Update(c *gin.Context) {
 		return
 	}
 	var input qqbot.SettingsUpdate
-	if err := common.DecodeJsonBody(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10), &input); err != nil {
+	if err := common.DecodeJsonBody(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10), &input); err != nil {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
@@ -69,9 +69,6 @@ func (h QQBotSettings) Update(c *gin.Context) {
 			common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("The selected model is unavailable for this API key and group."))
 			return
 		}
-	}
-	if middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeQQBotSettings}) == nil {
-		return
 	}
 	if err = model.SaveQQBotSettings(c.Request.Context(), previous, sealed); err != nil {
 		if errors.Is(err, model.ErrQQBotSettingsChanged) {
@@ -127,6 +124,19 @@ func (h QQBotSettings) DiscoveredGroups(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, groups)
+}
+
+func (h QQBotSettings) GroupInfo(c *gin.Context) {
+	if _, ok := middleware.GetSessionAuthIdentity(c); !ok {
+		c.Status(http.StatusForbidden)
+		return
+	}
+	info, ok := h.Runtime.GroupInfo(c.Request.Context(), c.Query("app_id"), c.Query("group_openid"))
+	if !ok {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
+	}
+	common.ApiSuccess(c, info)
 }
 
 func (h QQBotSettings) ExternalModels(c *gin.Context) {

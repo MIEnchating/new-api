@@ -16,7 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Gift, Link2, TrendingUp, Users, WalletCards } from 'lucide-react'
+import {
+  ArrowRightLeft,
+  Gift,
+  Link2,
+  TrendingUp,
+  Users,
+  WalletCards,
+} from 'lucide-react'
+import { QRCodeSVG } from 'qrcode.react'
 import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -28,7 +36,8 @@ import {
   CardStaggerItem,
 } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { getAffiliateCode, transferAffiliateQuota } from '@/features/wallet/api'
@@ -125,18 +134,18 @@ export function Affiliate() {
   return (
     <Main>
       <div className='min-h-0 min-w-0 flex-1 overflow-auto px-4 py-5 sm:px-6 sm:py-8'>
-        <CardStaggerContainer className='mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-6'>
+        <CardStaggerContainer className='@container mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5'>
           <CardStaggerItem>
-            <header className='flex flex-wrap items-start justify-between gap-x-3 gap-y-4'>
-              <div className='flex min-w-0 flex-1 basis-56 items-center gap-3'>
-                <div className='bg-primary/10 text-primary flex size-11 shrink-0 items-center justify-center rounded-xl'>
-                  <Gift className='size-5' aria-hidden='true' />
-                </div>
-                <h1 className='text-xl font-semibold tracking-tight sm:text-2xl'>
+            <header className='flex flex-wrap items-center justify-between gap-3'>
+              <div className='flex min-w-0 items-center gap-3'>
+                <IconBadge tone='primary' size='lg'>
+                  <Gift />
+                </IconBadge>
+                <h1 className='text-xl font-semibold sm:text-2xl'>
                   {t('Referral Program')}
                 </h1>
               </div>
-              <div className='flex flex-wrap gap-2'>
+              <div className='flex max-w-full flex-wrap gap-2 @max-sm:*:grow'>
                 {isAdmin ? (
                   <AffiliateBackfillDialog
                     onSuccess={loadUser}
@@ -152,7 +161,7 @@ export function Affiliate() {
             <div
               role='group'
               aria-label={t('Referral Program')}
-              className='grid min-w-0 grid-cols-2 gap-4 md:grid-cols-3'
+              className='grid min-w-0 grid-cols-2 gap-y-5 border-t pt-5 @2xl:grid-cols-[1.5fr_1fr_1fr] @2xl:gap-y-7 @2xl:pt-7'
               data-testid='affiliate-summary'
             >
               {[
@@ -160,131 +169,136 @@ export function Affiliate() {
                   label: t('Available referral balance'),
                   value: formatQuota(user?.aff_quota ?? 0),
                   icon: WalletCards,
+                  tone: 'primary' as const,
                   primary: true,
                 },
                 {
                   label: t('Total referral income'),
                   value: formatQuota(user?.aff_history_quota ?? 0),
                   icon: TrendingUp,
+                  tone: 'success' as const,
                 },
                 {
                   label: t('People invited'),
                   value: String(user?.aff_count ?? 0),
                   icon: Users,
+                  tone: 'chart-4' as const,
                 },
-              ].map((stat) => {
-                const Icon = stat.icon
-                return (
-                  <Card
-                    key={stat.label}
-                    data-card-hover='false'
-                    className={cn(
-                      'min-w-0 gap-4 rounded-2xl py-5',
-                      stat.primary &&
-                        'bg-primary/5 col-span-2 md:col-span-1 md:row-span-2'
+              ].map((stat) => (
+                <section
+                  key={stat.label}
+                  className={cn(
+                    'flex min-w-0 flex-wrap items-center justify-between gap-3 [overflow-wrap:anywhere]',
+                    stat.primary
+                      ? 'col-span-2 @2xl:col-span-1 @2xl:border-e @2xl:pe-6'
+                      : 'items-start even:pe-2 nth-3:border-s @max-2xl:nth-3:ps-4 @2xl:ps-8'
+                  )}
+                >
+                  <div className='relative min-w-0 @3xl:ps-14'>
+                    <div className='text-muted-foreground flex items-center gap-2 text-sm font-medium'>
+                      <IconBadge
+                        tone={stat.tone}
+                        size='lg'
+                        className='size-6 @3xl:absolute @3xl:start-0 @3xl:top-2 @3xl:size-10 [&>svg]:size-3.5 @3xl:[&>svg]:size-5'
+                      >
+                        <stat.icon />
+                      </IconBadge>
+                      {stat.label}
+                    </div>
+                    {loading ? (
+                      <Skeleton className='mt-2 h-8 w-24 max-w-full' />
+                    ) : (
+                      <div className='mt-1 text-lg font-semibold tabular-nums @xs:text-xl @sm:text-2xl @2xl:text-3xl'>
+                        {stat.value}
+                      </div>
                     )}
-                  >
-                    <CardHeader className='flex flex-row items-center justify-between gap-3 px-5'>
-                      <span className='text-muted-foreground text-sm'>
-                        {stat.label}
-                      </span>
-                      <Icon
-                        className='text-primary size-4 shrink-0'
-                        aria-hidden='true'
-                      />
-                    </CardHeader>
-                    <CardContent className='flex flex-1 flex-col justify-between px-5'>
-                      {loading ? (
-                        <Skeleton className='h-9 w-28' />
-                      ) : (
-                        <div
-                          className={cn(
-                            'font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums',
-                            stat.primary
-                              ? 'text-4xl sm:text-5xl'
-                              : 'text-2xl sm:text-3xl'
+                  </div>
+                  {stat.primary ? (
+                    <>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        className='h-auto min-h-10 max-w-full px-3 py-2 whitespace-normal @2xl:min-h-9 @2xl:text-xs'
+                        onClick={() => setTransferOpen(true)}
+                        disabled={
+                          (user?.aff_quota ?? 0) < quotaUnit ||
+                          transferring ||
+                          !complianceConfirmed
+                        }
+                      >
+                        <ArrowRightLeft aria-hidden='true' />
+                        {t('Transfer to Balance')}
+                      </Button>
+                      {!complianceConfirmed ? (
+                        <p className='text-muted-foreground basis-full text-xs leading-5'>
+                          {t(
+                            'Referral reward transfer is disabled until the administrator confirms compliance terms.'
                           )}
-                        >
-                          {stat.value}
-                        </div>
-                      )}
-                      {stat.primary ? (
-                        <div>
-                          <Button
-                            type='button'
-                            className='mt-6 min-h-11 w-full whitespace-normal'
-                            onClick={() => setTransferOpen(true)}
-                            disabled={
-                              (user?.aff_quota ?? 0) < quotaUnit ||
-                              transferring ||
-                              !complianceConfirmed
-                            }
-                          >
-                            <WalletCards aria-hidden='true' />
-                            {t('Transfer to Balance')}
-                          </Button>
-                          {!complianceConfirmed ? (
-                            <p className='text-muted-foreground mt-3 text-xs leading-5'>
-                              {t(
-                                'Referral reward transfer is disabled until the administrator confirms compliance terms.'
-                              )}
-                            </p>
-                          ) : null}
-                        </div>
+                        </p>
                       ) : null}
-                    </CardContent>
-                  </Card>
-                )
-              })}
+                    </>
+                  ) : null}
+                </section>
+              ))}
               <Card
                 data-card-hover='false'
-                className='col-span-2 min-w-0 gap-4 rounded-2xl py-5'
+                className='col-span-full min-w-0 gap-0 p-0'
               >
-                <CardHeader className='px-5'>
-                  <CardTitle className='flex items-center gap-2 text-base'>
-                    <Link2 className='text-primary size-4' aria-hidden='true' />
-                    {t('Referral link')}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className='flex min-w-0 flex-col gap-3 px-5'>
-                  <div className='flex min-w-0 flex-col gap-2 sm:flex-row'>
-                    {loading ? (
-                      <Skeleton className='h-11 min-w-0 shrink-0 sm:flex-1' />
-                    ) : (
-                      <Input
-                        value={affiliateLink}
-                        readOnly
-                        aria-label={t('Referral link')}
-                        className='bg-muted/30 h-11 min-w-0 shrink-0 font-mono text-sm sm:flex-1'
+                <section className='bg-primary/5 flex min-w-0 items-center gap-6 p-4 @2xl:px-7 @2xl:py-5'>
+                  <div className='min-w-0 flex-1 space-y-4'>
+                    <h2 className='flex items-center gap-2 text-base font-semibold @2xl:text-lg'>
+                      <Link2
+                        className='text-primary size-5'
+                        aria-hidden='true'
                       />
-                    )}
-                    <CopyButton
-                      value={affiliateLink}
-                      size='default'
-                      variant='outline'
-                      tooltip={t('Copy referral link')}
-                      aria-label={t('Copy referral link')}
-                      className='min-h-11 w-full px-4 whitespace-normal sm:w-auto'
-                    >
-                      {t('Copy referral link')}
-                    </CopyButton>
+                      {t('Referral link')}
+                    </h2>
+                    <div className='flex flex-col gap-2 @lg:flex-row'>
+                      {loading && !affiliateLink ? (
+                        <Skeleton className='h-11 min-w-0 @lg:flex-1' />
+                      ) : (
+                        <Input
+                          value={affiliateLink}
+                          readOnly
+                          aria-label={t('Referral link')}
+                          className='bg-background dark:bg-background h-11 px-3 font-mono text-sm @lg:flex-1'
+                        />
+                      )}
+                      <CopyButton
+                        value={affiliateLink}
+                        disabled={!affiliateLink}
+                        size='default'
+                        variant='default'
+                        tooltip={t('Copy referral link')}
+                        aria-label={t('Copy referral link')}
+                        className='text-background h-auto min-h-11 w-full max-w-full bg-[color-mix(in_oklab,var(--primary)_65%,var(--foreground))] px-4 py-2 whitespace-normal hover:opacity-90 @lg:w-auto'
+                        iconClassName='text-current'
+                      >
+                        {t('Copy referral link')}
+                      </CopyButton>
+                    </div>
                   </div>
-                </CardContent>
+                  {/* Keep dense codes readable at 132px. Longer URLs remain copyable. */}
+                  {affiliateLink && affiliateLink.length <= 256 ? (
+                    <QRCodeSVG
+                      role='img'
+                      aria-label={t('Referral link')}
+                      value={affiliateLink}
+                      size={132}
+                      marginSize={4}
+                      className='ring-foreground/10 hidden shrink-0 rounded-lg ring-1 @3xl:block'
+                    />
+                  ) : null}
+                </section>
+                {rewards ? (
+                  <section className='space-y-4 border-t p-4 @2xl:p-7'>
+                    <h2 className='text-base font-semibold'>{t('Rules')}</h2>
+                    <ReferralProgramRules rewards={rewards} />
+                  </section>
+                ) : null}
               </Card>
             </div>
           </CardStaggerItem>
-          {rewards ? (
-            <CardStaggerItem>
-              <Card data-card-hover='false' className='rounded-2xl py-5'>
-                <CardHeader className='px-5'>
-                  <CardTitle>{t('Rules')}</CardTitle>
-                </CardHeader>
-                <CardContent className='px-5'>
-                  <ReferralProgramRules rewards={rewards} />
-                </CardContent>
-              </Card>
-            </CardStaggerItem>
-          ) : null}
         </CardStaggerContainer>
       </div>
       <TransferDialog

@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Megaphone } from 'lucide-react'
-import { memo, useState } from 'react'
+import { Megaphone, Pin } from 'lucide-react'
+import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { IconBadge } from '@/components/ui/icon-badge'
@@ -25,9 +25,11 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { useAnnouncements } from '@/features/dashboard/hooks/use-status-data'
 import { getPreviewText } from '@/features/dashboard/lib'
 import type { AnnouncementItem } from '@/features/dashboard/types'
+import { compareAnnouncements, getAnnouncementKey } from '@/lib/announcements'
 import { getAnnouncementColorClass } from '@/lib/colors'
 import { formatDateTimeObject } from '@/lib/time'
 import { cn } from '@/lib/utils'
+import { useNotificationStore } from '@/stores/notification-store'
 
 import { PanelWrapper } from '../ui/panel-wrapper'
 import { AnnouncementDetailModal } from './announcement-detail-dialog'
@@ -47,12 +49,15 @@ const AnnouncementStatusDot = memo(function AnnouncementStatusDot(props: {
 
 export function AnnouncementsPanel() {
   const { t } = useTranslation()
-  const { items: list, loading } = useAnnouncements()
+  const { readAnnouncementKeys, markAnnouncementsRead } = useNotificationStore()
+  const { items, loading } = useAnnouncements()
+  const list = useMemo(() => [...items].sort(compareAnnouncements), [items])
   const [selectedAnnouncement, setSelectedAnnouncement] =
     useState<AnnouncementItem | null>(null)
   const [isDialogOpen, setIsDialogOpen] = useState(false)
 
   const handleAnnouncementClick = (item: AnnouncementItem) => {
+    markAnnouncementsRead([getAnnouncementKey(item)])
     setSelectedAnnouncement(item)
     setIsDialogOpen(true)
   }
@@ -77,7 +82,8 @@ export function AnnouncementsPanel() {
       <ScrollArea className='h-72'>
         <div>
           {list.map((item: AnnouncementItem, idx: number) => {
-            const key = item.id ?? `announcement-${idx}`
+            const key = getAnnouncementKey(item)
+            const unread = !readAnnouncementKeys.includes(key)
             return (
               <button
                 key={key}
@@ -89,11 +95,30 @@ export function AnnouncementsPanel() {
                 )}
               >
                 <div className='flex items-start gap-2.5'>
-                  <AnnouncementStatusDot type={item.type} />
+                  {item.pinned ? (
+                    <Pin
+                      className='text-primary mt-0.5 size-3.5 shrink-0'
+                      aria-label={t('Pinned announcement')}
+                    />
+                  ) : (
+                    <AnnouncementStatusDot type={item.type} />
+                  )}
                   <div className='flex min-w-0 flex-1 flex-col gap-1'>
-                    <p className='line-clamp-1 text-sm font-medium'>
-                      {getPreviewText(item.content)}
-                    </p>
+                    <div className='flex items-center gap-2'>
+                      <p
+                        className={cn(
+                          'truncate text-sm',
+                          unread ? 'font-semibold' : 'text-muted-foreground'
+                        )}
+                      >
+                        {item.title || getPreviewText(item.content)}
+                      </p>
+                      {unread && (
+                        <span className='text-primary ms-auto shrink-0 text-xs'>
+                          {t('Unread')}
+                        </span>
+                      )}
+                    </div>
                     <div className='flex items-center justify-between'>
                       {item.publishDate && (
                         <time className='text-muted-foreground/60 text-xs'>

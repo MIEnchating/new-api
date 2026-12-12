@@ -605,6 +605,24 @@ func TestGetTokenModelsUsesRouteGroupsAndModelLimits(t *testing.T) {
 	if len(models) != 1 || models[0] != "model-b" {
 		t.Fatalf("expected route-group/model-limit intersection, got %v", models)
 	}
+
+	path := fmt.Sprintf("/api/token/%d/models?format=import", token.Id)
+	ctx, recorder = newAuthenticatedContext(t, http.MethodGet, path, nil, 1)
+	ctx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(token.Id)}}
+	GetTokenModels(ctx)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var details struct {
+		Data []map[string]any `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &details))
+	require.Len(t, details.Data, 1)
+	assert.Equal(t, "model-b", details.Data[0]["id"])
+	assert.Equal(t, "chat", details.Data[0]["kind"])
+	assert.Contains(t, details.Data[0], "supported_endpoint_types")
+	ctx, recorder = newAuthenticatedContext(t, http.MethodGet, path, nil, 2)
+	ctx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(token.Id)}}
+	GetTokenModels(ctx)
+	assert.NotContains(t, recorder.Body.String(), "model-b")
 }
 
 func TestGetTokenModelsDoesNotFallbackWhenAllRouteGroupsDisabled(t *testing.T) {

@@ -161,6 +161,8 @@ export type SiteSettings = {
   TrustedSiteOrigins: string
   TaskPublicAddress: string
   'general_setting.docs_link': string
+  'general_setting.color_preset': string
+  'general_setting.partnership_link': string
   'legal.user_agreement': string
   'legal.privacy_policy': string
   HeaderNavModules: string
@@ -204,6 +206,13 @@ export type AuthSettings = {
   WeChatServerAddress: string
   WeChatServerToken: string
   WeChatAccountQRCodeImageURL: string
+  CaptchaProvider: 'turnstile' | 'aliyun'
+  AliyunCaptchaRegion: 'cn' | 'sgp'
+  AliyunCaptchaPrefix: string
+  AliyunCaptchaSceneId: string
+  AliyunCaptchaCredentialsConfigured: boolean
+  AliyunCaptchaAccessKeyId: string
+  AliyunCaptchaAccessKeySecret: string
   TurnstileCheckEnabled: boolean
   TurnstileSiteKey: string
   TurnstileSecretKey: string

@@ -24,9 +24,9 @@ import type { ApiKey } from '@/features/keys/types'
 import { api } from '@/lib/api'
 
 vi.mock('@/features/keys/components/dialogs/cc-switch-dialog', () => ({
-  CCSwitchDialog: (props: { open: boolean; tokenId: number }) =>
+  CCSwitchDialog: (props: { open: boolean; token: ApiKey | null }) =>
     props.open ? (
-      <output data-testid='cc-switch-ready'>{props.tokenId}</output>
+      <output data-testid='cc-switch-ready'>{props.token?.id}</output>
     ) : null,
 }))
 
@@ -81,7 +81,7 @@ describe('overview CC Switch API key list', () => {
     )
 
     const importButton = screen.getByRole('button', {
-      name: 'Import to CC Switch',
+      name: 'One-click import',
     })
     expect(importButton).toHaveTextContent('One-click import')
     expect(importButton).toHaveClass('rounded-lg', 'font-semibold')
@@ -119,7 +119,7 @@ describe('overview CC Switch API key list', () => {
     )
 
     const overviewImport = screen.getByRole('button', {
-      name: 'Import to CC Switch',
+      name: 'One-click import',
     })
     expect(overviewImport).toHaveTextContent('One-click import')
     fireEvent.click(overviewImport)
@@ -130,10 +130,10 @@ describe('overview CC Switch API key list', () => {
     expect(screen.getAllByText('API Key').length).toBeGreaterThan(0)
 
     const enabledImport = screen.getByRole('button', {
-      name: 'Import to CC Switch: gemini',
+      name: 'One-click import: gemini',
     })
     const disabledImport = screen.getByRole('button', {
-      name: 'Import to CC Switch: disabled-key',
+      name: 'One-click import: disabled-key',
     })
     expect(enabledImport).toBeEnabled()
     expect(disabledImport).toBeDisabled()
@@ -193,7 +193,7 @@ describe('overview CC Switch API key list', () => {
       </QueryClientProvider>
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import to CC Switch' }))
+    fireEvent.click(screen.getByRole('button', { name: 'One-click import' }))
 
     expect(await screen.findByText('page-one-key')).toBeInTheDocument()
     expect(requestedUrls).toEqual(['/api/token/?p=1&size=8'])

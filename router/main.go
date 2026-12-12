@@ -53,6 +53,7 @@ func setQQBotRoutes(router *gin.Engine, bot *qqbot.Runtime) {
 	group.GET("", settings.Get)
 	group.GET("/chat-options", settings.ChatOptions)
 	group.GET("/discovered-groups", settings.DiscoveredGroups)
+	group.GET("/group-info", settings.GroupInfo)
 	group.POST("/external-models", middleware.UserCriticalRateLimit("qq-bot-external-models"), settings.ExternalModels)
 	group.PUT("", middleware.UserCriticalRateLimit("qq-bot-settings"), settings.Update)
 

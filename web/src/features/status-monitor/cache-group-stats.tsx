@@ -138,9 +138,9 @@ export function CacheGroupStats(props: {
     >
       <Card
         data-card-hover='false'
-        className='@container/trends min-h-0 min-w-0 flex-1 gap-0 overflow-hidden rounded-xl py-0 shadow-none ring-inset'
+        className='@container/trends min-h-0 min-w-0 flex-1 gap-0 overflow-hidden rounded-lg border py-0 shadow-none ring-0'
       >
-        <CardHeader className='flex shrink-0 flex-row flex-wrap items-center justify-between gap-3 border-b px-3 py-3 sm:px-5 sm:py-4'>
+        <CardHeader className='flex shrink-0 flex-row flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-3 py-3 @min-[48rem]/trends:px-4'>
           <div className='flex min-w-0 flex-col gap-1.5'>
             <CardTitle className='flex flex-wrap items-center gap-2 text-sm font-semibold'>
               {t('Availability trends')}
@@ -153,7 +153,7 @@ export function CacheGroupStats(props: {
                 })}
               </Badge>
             </CardTitle>
-            <CardDescription className='hidden text-xs sm:block'>
+            <CardDescription className='sr-only'>
               {view === 'pulse'
                 ? t(
                     'Each row is a monitored group. Each block is a time interval; hover or focus for details.'
@@ -163,29 +163,38 @@ export function CacheGroupStats(props: {
                   )}
             </CardDescription>
           </div>
-          <div className='flex min-w-0 shrink-0 items-center gap-2'>
+          <div className='ml-auto shrink-0'>
             <TabsList aria-label={t('View')}>
-              <TabsTrigger value='pulse' className='gap-2 px-3'>
+              <TabsTrigger
+                value='pulse'
+                aria-label={t('Pulse matrix')}
+                title={t('Pulse matrix')}
+                className='px-2 @min-[32rem]/trends:px-3'
+              >
                 <Grid2X2 aria-hidden='true' />
-                {t('Pulse matrix')}
+                <span className='hidden @min-[32rem]/trends:inline'>
+                  {t('Pulse matrix')}
+                </span>
               </TabsTrigger>
-              <TabsTrigger value='line' className='gap-2 px-3'>
+              <TabsTrigger
+                value='line'
+                aria-label={t('Line chart')}
+                title={t('Line chart')}
+                className='px-2 @min-[32rem]/trends:px-3'
+              >
                 <ChartNoAxesCombined aria-hidden='true' />
-                {t('Line chart')}
+                <span className='hidden @min-[32rem]/trends:inline'>
+                  {t('Line chart')}
+                </span>
               </TabsTrigger>
             </TabsList>
           </div>
-        </CardHeader>
-        <CardContent className='@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-0'>
-          <TabsContent
-            value='pulse'
-            className='flex min-h-0 flex-1 flex-col overflow-hidden'
-          >
+          {view === 'pulse' ? (
             <div
               data-monitor-toolbar
-              className='flex shrink-0 flex-wrap items-center gap-2.5 px-3 py-3 sm:gap-3 sm:px-5'
+              className='flex min-w-0 basis-full flex-wrap items-center gap-2 @min-[64rem]/trends:basis-auto @min-[64rem]/trends:gap-3'
             >
-              <InputGroup className='min-w-0 flex-1 sm:max-w-72'>
+              <InputGroup className='min-w-28 flex-1 @min-[32rem]/trends:max-w-60 @min-[64rem]/trends:w-48 @min-[64rem]/trends:flex-none'>
                 <InputGroupAddon>
                   <Search aria-hidden='true' />
                 </InputGroupAddon>
@@ -197,10 +206,10 @@ export function CacheGroupStats(props: {
                   onChange={(event) => setSearch(event.target.value)}
                 />
               </InputGroup>
-              <Badge variant='secondary' className='tabular-nums'>
+              <span className='text-muted-foreground sr-only text-xs tabular-nums @min-[30rem]/trends:not-sr-only'>
                 {visibleRows.length} / {rows.length} {t('Groups')}
-              </Badge>
-              <div className='flex w-full shrink-0 items-center justify-end sm:ml-auto sm:w-auto'>
+              </span>
+              <div className='ml-auto flex shrink-0 items-center'>
                 <ButtonGroup aria-label={t('Zoom')}>
                   <Button
                     size='icon-sm'
@@ -280,6 +289,13 @@ export function CacheGroupStats(props: {
                 </ButtonGroup>
               </div>
             </div>
+          ) : null}
+        </CardHeader>
+        <CardContent className='@container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden px-0'>
+          <TabsContent
+            value='pulse'
+            className='flex min-h-0 flex-1 flex-col overflow-hidden'
+          >
             <div
               className='min-h-0 flex-1 [scrollbar-width:thin] overflow-auto overscroll-contain border-t'
               role='region'
@@ -304,11 +320,11 @@ export function CacheGroupStats(props: {
                 <div
                   role='table'
                   aria-label={t('Channel health')}
-                  className='grid min-w-0 grid-cols-3 text-xs @min-[48rem]:grid-cols-[minmax(130px,1.2fr)_90px_100px_85px_minmax(180px,3fr)]'
+                  className='grid min-w-0 grid-cols-3 text-xs @min-[48rem]:grid-cols-[minmax(128px,1fr)_88px_124px_80px_minmax(250px,4fr)]'
                 >
                   <div
                     role='row'
-                    className='bg-muted text-muted-foreground z-20 col-span-3 grid grid-cols-subgrid items-center gap-x-4 px-3 py-2.5 text-[11px] font-medium sm:px-5 @min-[48rem]:sticky @min-[48rem]:top-0 @min-[48rem]:col-span-5'
+                    className='bg-muted text-muted-foreground z-20 col-span-3 grid grid-cols-subgrid items-center gap-x-2 px-3 py-2 text-xs font-medium sm:px-4 @min-[48rem]:sticky @min-[48rem]:top-0 @min-[48rem]:col-span-5'
                   >
                     <span
                       role='columnheader'
@@ -318,25 +334,25 @@ export function CacheGroupStats(props: {
                     </span>
                     <span
                       role='columnheader'
-                      className='hidden whitespace-nowrap @min-[48rem]:block'
+                      className='hidden text-center wrap-anywhere @min-[48rem]:block'
                     >
                       {t('Success rate')}
                     </span>
                     <span
                       role='columnheader'
-                      className='hidden whitespace-nowrap @min-[48rem]:block'
+                      className='hidden text-center wrap-anywhere @min-[48rem]:block'
                     >
                       {t('Average TTFT')}
                     </span>
                     <span
                       role='columnheader'
-                      className='hidden whitespace-nowrap @min-[48rem]:block'
+                      className='hidden text-center wrap-anywhere @min-[48rem]:block'
                     >
                       {t('Cache rate')}
                     </span>
                     <span
                       role='columnheader'
-                      className='col-span-3 flex justify-between gap-3 text-[10px] tabular-nums @min-[48rem]:col-span-1'
+                      className='col-span-3 flex justify-between gap-3 text-[11px] tabular-nums @min-[48rem]:col-span-1'
                       aria-live='polite'
                     >
                       <span>
@@ -355,7 +371,7 @@ export function CacheGroupStats(props: {
                     <div
                       key={group.group}
                       role='row'
-                      className='border-border/60 hover:bg-muted/30 col-span-3 grid grid-cols-subgrid items-center gap-x-4 gap-y-3 border-b px-3 py-4 transition-colors last:border-b-0 sm:px-5 @min-[48rem]:col-span-5'
+                      className='border-border/60 hover:bg-muted/30 col-span-3 grid grid-cols-subgrid items-center gap-x-2 gap-y-2 border-b px-3 py-3 transition-colors last:border-b-0 sm:px-4 @min-[48rem]:col-span-5 @min-[48rem]:py-2.5'
                     >
                       <div
                         role='cell'
@@ -379,9 +395,9 @@ export function CacheGroupStats(props: {
                       </div>
                       <div
                         role='cell'
-                        className='flex min-w-0 flex-col gap-1 tabular-nums'
+                        className='flex min-w-0 flex-col gap-1 self-end tabular-nums @min-[48rem]:items-center @min-[48rem]:self-center'
                       >
-                        <span className='text-muted-foreground text-[10px] @min-[48rem]:hidden'>
+                        <span className='text-muted-foreground text-[11px] wrap-anywhere @min-[48rem]:hidden'>
                           {t('Success rate')}
                         </span>
                         <span className='font-medium'>
@@ -394,9 +410,9 @@ export function CacheGroupStats(props: {
                       </div>
                       <div
                         role='cell'
-                        className='flex min-w-0 flex-col gap-1 tabular-nums'
+                        className='flex min-w-0 flex-col gap-1 self-end tabular-nums @min-[48rem]:items-center @min-[48rem]:self-center'
                       >
-                        <span className='text-muted-foreground text-[10px] @min-[48rem]:hidden'>
+                        <span className='text-muted-foreground text-[11px] wrap-anywhere @min-[48rem]:hidden'>
                           {t('Average TTFT')}
                         </span>
                         <span className='font-medium'>
@@ -405,9 +421,9 @@ export function CacheGroupStats(props: {
                       </div>
                       <div
                         role='cell'
-                        className='flex min-w-0 flex-col gap-1 tabular-nums'
+                        className='flex min-w-0 flex-col gap-1 self-end tabular-nums @min-[48rem]:items-center @min-[48rem]:self-center'
                       >
-                        <span className='text-muted-foreground text-[10px] @min-[48rem]:hidden'>
+                        <span className='text-muted-foreground text-[11px] wrap-anywhere @min-[48rem]:hidden'>
                           {t('Cache rate')}
                         </span>
                         <span className='font-medium'>
@@ -469,7 +485,7 @@ export function CacheGroupStats(props: {
                                 <TooltipTrigger
                                   render={<span role='img' tabIndex={0} />}
                                   aria-label={details.join('\n')}
-                                  className='focus-visible:outline-ring h-6 min-w-0 rounded-[3px] outline-offset-2 transition-opacity hover:opacity-75 focus-visible:outline-2'
+                                  className='focus-visible:outline-ring hover:outline-muted-foreground h-5 min-w-0 rounded-[3px] outline-offset-2 transition-opacity hover:opacity-75 hover:outline focus-visible:outline-2'
                                   style={{
                                     backgroundColor: monitorScoreColor(score),
                                   }}
@@ -526,8 +542,8 @@ export function CacheGroupStats(props: {
           </TabsContent>
         </CardContent>
         {view === 'pulse' ? (
-          <CardFooter className='text-muted-foreground shrink-0 px-3 py-3 text-[10px] sm:px-5 sm:text-[11px]'>
-            <div className='flex flex-wrap gap-x-5 gap-y-2'>
+          <CardFooter className='text-muted-foreground shrink-0 px-3 py-2.5 text-[11px] sm:px-4 sm:text-xs'>
+            <div className='flex flex-wrap gap-x-4 gap-y-1.5'>
               <span className='flex items-center gap-1.5'>
                 <i className='bg-success size-2 rounded-full' />
                 {t('Healthy (≥80)')}
@@ -541,7 +557,7 @@ export function CacheGroupStats(props: {
                 {t('Unhealthy (<50)')}
               </span>
               <span className='flex items-center gap-1.5'>
-                <i className='bg-success/25 size-2 rounded-full' />
+                <i className='bg-border size-2 rounded-full' />
                 {t('No data or insufficient samples')}
               </span>
             </div>

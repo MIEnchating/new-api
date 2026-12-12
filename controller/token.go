@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"sort"
@@ -483,6 +484,19 @@ func GetTokenModels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if c.Query("format") == "import" {
+		c.Header("Cache-Control", "private, no-store")
+		items := make([]gin.H, 0, len(models))
+		for _, id := range models {
+			endpoints := model.GetModelSupportEndpointTypes(id)
+			items = append(items, gin.H{
+				"id": id, "supported_endpoint_types": endpoints,
+				"kind": importModelKind(id, endpoints),
+			})
+		}
+		common.ApiSuccess(c, items)
+		return
+	}
 	common.ApiSuccess(c, models)
 }
 
@@ -715,6 +729,20 @@ func GetTokenUsage(c *gin.Context) {
 			return
 		}
 	}
+	// Magpie caps the entire balance expression at 200 bytes. Send short
+	// paths in USD so localized labels and both sets of amounts fit.
+	if c.Query("format") == "magpie" {
+		unit := common.QuotaPerUnit
+		if unit <= 0 || math.IsNaN(unit) || math.IsInf(unit, 0) {
+			unit = 500_000
+		}
+		usage := gin.H{"key": magpieUsageAmounts(token.RemainQuota, token.UsedQuota, token.UnlimitedQuota, unit)}
+		if token.AllowUserQuotaQuery {
+			usage["user"] = magpieUsageAmounts(userQuota, userUsedQuota, false, unit)
+		}
+		c.JSON(http.StatusOK, usage)
+		return
+	}
 	data := buildTokenUsageData(token, userQuota, expiredAt, buildTokenUsageLabels(c))
 	if token.AllowUserQuotaQuery {
 		data["user_quota"] = gin.H{
@@ -728,6 +756,15 @@ func GetTokenUsage(c *gin.Context) {
 		"message": "ok",
 		"data":    data,
 	})
+}
+
+func magpieUsageAmounts(remaining, used int, unlimited bool, unit float64) gin.H {
+	amounts := gin.H{"used": float64(used) / unit}
+	if !unlimited {
+		amounts["left"] = float64(remaining) / unit
+		amounts["total"] = (float64(remaining) + float64(used)) / unit
+	}
+	return amounts
 }
 
 func buildTokenUsageLabels(c *gin.Context) gin.H {

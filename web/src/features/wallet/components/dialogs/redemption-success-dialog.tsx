@@ -16,13 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Gift, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatQuotaWithCurrency } from '@/lib/currency'
+
+import { RedemptionWallet } from '../redemption-wallet'
 
 interface RedemptionSuccessDialogProps {
   quota: number
@@ -42,34 +43,39 @@ export function RedemptionSuccessDialog(props: RedemptionSuccessDialogProps) {
       onOpenChange={(open) => {
         if (!open) props.onClose()
       }}
-      title={t('Redemption successful')}
+      title={
+        <>
+          <span className='mx-auto mb-1 block w-48 max-w-[32dvh] sm:w-56'>
+            <RedemptionWallet credited />
+          </span>
+          {t('Redemption successful')}
+        </>
+      }
       description={t('Your reward has been added to your wallet.')}
       showCloseButton={false}
-      contentClassName='max-w-[calc(100%-2rem)] gap-6 p-6 shadow-xl duration-300 data-starting-style:scale-90 motion-reduce:transition-none motion-reduce:data-starting-style:scale-100 motion-reduce:data-starting-style:opacity-100 sm:max-w-sm sm:p-7'
-      headerClassName='items-center gap-2 text-center'
-      titleClassName='text-xl font-semibold'
+      contentClassName='redeem-success max-w-[min(25rem,calc(100%-2rem))] gap-5 rounded-3xl p-5 shadow-xl duration-200 motion-reduce:transition-none motion-reduce:data-starting-style:scale-100 motion-reduce:data-starting-style:opacity-100 sm:max-w-[25rem] sm:p-6 [&_[data-slot=dialog-body]]:shrink-0'
+      headerClassName='items-center gap-1.5 text-center'
+      titleClassName='text-2xl font-bold tracking-tight'
       descriptionClassName='text-sm leading-relaxed'
-      bodyClassName='space-y-6'
+      bodyClassName='space-y-5'
     >
-      <div
-        className='motion-safe:animate-in motion-safe:zoom-in-50 border-primary/20 bg-primary/10 relative mx-auto flex size-24 items-center justify-center rounded-full border motion-safe:duration-500'
-        aria-hidden='true'
-      >
-        <Gift className='text-primary size-12' strokeWidth={1.5} />
-        <Sparkles className='text-primary absolute -top-1 -right-2 size-6' />
-      </div>
-      <div className='motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-3 border-border bg-muted/50 text-foreground space-y-3 rounded-2xl border px-4 py-7 text-center motion-safe:duration-500'>
-        <p className='text-muted-foreground text-sm font-medium'>
+      <div className='redeem-ticket @container relative overflow-hidden rounded-2xl px-4 py-5 text-center'>
+        <p className='text-muted-foreground flex items-center justify-center gap-3 text-sm font-medium before:w-10 before:border-t before:border-dashed before:border-current/40 after:w-10 after:border-t after:border-dashed after:border-current/40'>
           {t('Amount received')}
         </p>
-        <p className='text-4xl leading-tight font-bold tracking-tight break-words tabular-nums sm:text-5xl'>
+        <p
+          style={{
+            fontSize: `clamp(1rem, ${145 / amount.length}cqi, min(10vw, 3rem))`,
+          }}
+          className='redeem-amount mt-2 leading-tight font-bold tracking-tight wrap-anywhere text-blue-700 tabular-nums dark:text-blue-200'
+        >
           {amount}
         </p>
       </div>
       <Button
         type='button'
         onClick={props.onClose}
-        className='h-12 w-full text-base font-semibold'
+        className='redeem-action h-auto min-h-12 w-full rounded-xl text-base font-semibold whitespace-normal'
       >
         {t('Collect reward')}
       </Button>

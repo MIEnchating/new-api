@@ -31,21 +31,18 @@ export function CTA(props: CTAProps) {
   const { t } = useTranslation()
   return (
     <section
-      className='home-cta relative overflow-hidden px-6 py-14 sm:px-8 lg:py-16'
+      className='home-cta relative isolate overflow-hidden px-5 py-10 sm:px-8 lg:py-12'
       aria-labelledby='home-cta-title'
     >
-      <AnimateInView className='relative z-10 mx-auto flex max-w-6xl flex-col items-start justify-between gap-8 lg:flex-row lg:items-center'>
+      <AnimateInView className='relative z-10 mx-auto flex max-w-6xl flex-col items-start justify-between gap-5 md:flex-row md:items-center'>
         <div className='relative max-w-2xl'>
-          <p className='mb-4 text-xs font-medium tracking-wide opacity-75'>
-            {t('AI services for your business')}
-          </p>
           <h2
             id='home-cta-title'
-            className='text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl'
+            className='text-3xl leading-tight font-semibold text-balance sm:text-4xl'
           >
             {t('Put AI to work for your business.')}
           </h2>
-          <p className='mt-5 text-sm leading-7 opacity-75'>
+          <p className='mt-2 text-sm leading-6 opacity-90'>
             {t(
               'Explore the models and pricing, then connect when you are ready.'
             )}
@@ -54,7 +51,7 @@ export function CTA(props: CTAProps) {
         <Button
           role='link'
           size='lg'
-          className='home-action home-cta-action relative h-12 shrink-0 gap-2.5 rounded-xl px-7 has-data-[icon=inline-end]:pr-7'
+          className='home-action home-cta-action relative h-12 shrink-0 gap-2.5 rounded-lg px-7 has-data-[icon=inline-end]:pr-7'
           render={
             <Link to={props.isAuthenticated ? '/dashboard' : '/sign-up'} />
           }

@@ -141,7 +141,7 @@ describe('API key table import action', () => {
     )
 
     const importButton = screen.getByRole('button', {
-      name: 'Import to CC Switch',
+      name: 'One-click import',
     })
     expect(importButton).toHaveTextContent('One-click import')
     fireEvent.click(importButton)

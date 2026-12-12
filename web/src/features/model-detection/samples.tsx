@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, FlaskConical, MessageSquareDashed } from 'lucide-react'
 import { useId, useState, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -50,6 +50,7 @@ function SampleCard(props: {
 }) {
   const { t, i18n } = useTranslation()
   const [expanded, setExpanded] = useState(false)
+  const titleId = useId()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   let status = t('Waiting to sample')
   if (props.preparing) status = t('Preparing samples…')
@@ -105,73 +106,91 @@ function SampleCard(props: {
   }
 
   return (
-    <Card size='sm' className='min-w-0 gap-0'>
-      <CardHeader className='pb-1'>
+    <Card
+      role='article'
+      aria-labelledby={titleId}
+      size='sm'
+      className='min-w-0 rounded-lg'
+    >
+      <CardHeader>
         <div className='flex flex-wrap items-center justify-between gap-2'>
-          <CardTitle>
-            <h3>
+          <CardTitle className='font-semibold'>
+            <h3 id={titleId}>
               {t('Sample {{number}}', {
                 number: formatNumber(props.index + 1, locale),
               })}
             </h3>
           </CardTitle>
-          <Badge
-            variant={
-              props.sample?.state === 'failed' ? 'destructive' : 'secondary'
-            }
-          >
-            {status}
-          </Badge>
+          {sample ? (
+            <Badge
+              variant={
+                props.sample?.state === 'failed' ? 'destructive' : 'secondary'
+              }
+            >
+              {status}
+            </Badge>
+          ) : (
+            <span className='text-muted-foreground text-xs tabular-nums'>
+              {metrics[0]}
+            </span>
+          )}
         </div>
       </CardHeader>
-      <CardContent className='flex flex-1 flex-col gap-2.5'>
-        <div className='space-y-1 border-t pt-1.5'>
-          <div className='flex items-center justify-between gap-2'>
-            <h4 className='text-muted-foreground text-xs font-medium'>
+      <CardContent className='flex flex-1 flex-col gap-3'>
+        <Collapsible
+          open={expanded}
+          onOpenChange={setExpanded}
+          className='space-y-1.5'
+        >
+          <div className='flex items-center gap-1'>
+            <h4 className='text-muted-foreground me-auto text-xs font-medium'>
               {t('Sample prompt')}
             </h4>
             {prompt && (
-              <CopyButton
-                size='sm'
-                value={prompt}
-                aria-label={t('Copy prompt')}
-              />
+              <>
+                <CollapsibleTrigger
+                  type='button'
+                  render={
+                    <Button
+                      variant='ghost'
+                      size='xs'
+                      className='group text-muted-foreground'
+                    />
+                  }
+                >
+                  {expanded ? t('Collapse') : t('Expand')}
+                  <ChevronDown
+                    aria-hidden='true'
+                    className='group-aria-expanded:rotate-180'
+                  />
+                </CollapsibleTrigger>
+                <CopyButton
+                  size='sm'
+                  className='text-muted-foreground size-6 p-0'
+                  value={prompt}
+                  tooltip={t('Copy prompt')}
+                />
+              </>
             )}
           </div>
           {prompt ? (
-            <Collapsible open={expanded} onOpenChange={setExpanded}>
-              <div className='bg-muted/45 rounded-md px-2.5 py-1.5'>
-                {!expanded && (
-                  <p className='line-clamp-2 leading-5 break-words whitespace-pre-wrap'>
-                    {prompt}
-                  </p>
-                )}
-                <CollapsibleContent>
-                  <p className='leading-5 break-words whitespace-pre-wrap'>
-                    {prompt}
-                  </p>
-                </CollapsibleContent>
-              </div>
-              <CollapsibleTrigger
-                type='button'
-                render={
-                  <Button variant='ghost' size='sm' className='group mt-1' />
-                }
-              >
-                {expanded ? t('Collapse') : t('Expand')}
-                <ChevronDown
-                  aria-hidden='true'
-                  className='group-data-[panel-open]:rotate-180'
-                />
-              </CollapsibleTrigger>
-            </Collapsible>
+            <div className='bg-muted/50 rounded-md px-3 py-2 text-sm wrap-anywhere'>
+              {!expanded && (
+                <p className='line-clamp-3 min-h-15 leading-5 whitespace-pre-wrap'>
+                  {prompt}
+                </p>
+              )}
+              <CollapsibleContent>
+                <p className='leading-5 whitespace-pre-wrap'>{prompt}</p>
+              </CollapsibleContent>
+            </div>
           ) : (
             <p className='bg-muted/45 text-muted-foreground min-h-19 rounded-md px-2.5 py-2 text-xs'>
               {props.preparing ? t('Preparing samples…') : '—'}
             </p>
           )}
-        </div>
-        <div className='mt-auto space-y-1.5 border-t pt-2'>
+        </Collapsible>
+        <div className='mt-auto space-y-1.5'>
           <h4 className='text-muted-foreground text-xs font-medium'>
             {t('Sample response')}
           </h4>
@@ -183,13 +202,18 @@ function SampleCard(props: {
               {sample.text}
             </pre>
           ) : (
-            <div className='text-muted-foreground bg-muted/20 flex min-h-20 items-center justify-center rounded-md border border-dashed bg-[radial-gradient(circle,var(--border)_1px,transparent_1px)] bg-size-[12px_12px] px-2 text-center text-xs sm:[@media(min-height:750px)]:min-h-28'>
+            <div className='text-muted-foreground flex min-h-16 items-center justify-center gap-2 rounded-md border border-dashed px-3 text-center text-xs'>
+              {!sample && (
+                <MessageSquareDashed className='size-4' aria-hidden='true' />
+              )}
               {sample ? '—' : status}
             </div>
           )}
-          <p className='text-muted-foreground pt-1 text-xs tabular-nums'>
-            {metrics.join(' · ')}
-          </p>
+          {sample && (
+            <p className='text-muted-foreground pt-1 text-xs tabular-nums'>
+              {metrics.join(' · ')}
+            </p>
+          )}
         </div>
       </CardContent>
     </Card>
@@ -220,7 +244,11 @@ export function DetectionSamples(props: {
       aria-labelledby={titleId}
       className='@container/samples space-y-2.5'
     >
-      <h2 id={titleId} className='text-base font-semibold'>
+      <h2
+        id={titleId}
+        className='flex items-center gap-2 text-base font-semibold'
+      >
+        <FlaskConical className='text-primary size-4' aria-hidden='true' />
         {t('Detection samples')}
       </h2>
       {props.samples?.length ? (

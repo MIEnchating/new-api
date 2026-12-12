@@ -63,13 +63,24 @@ export function requireSuccessfulOptionUpdate(
 
 // Configuration keys that require status refresh
 const STATUS_RELATED_KEYS = new Set([
+  'CaptchaProvider',
+  'AliyunCaptchaRegion',
+  'AliyunCaptchaPrefix',
+  'AliyunCaptchaSceneId',
+  'TurnstileCheckEnabled',
+  'TurnstileSiteKey',
   'HeaderNavModules',
   'general_setting.docs_link',
+  'general_setting.color_preset',
+  'general_setting.homepage_template',
+  'general_setting.partnership_link',
   'Logo',
   'SystemName',
   'Footer',
   'SidebarModulesAdmin',
   'Notice',
+  'console_setting.announcements',
+  'console_setting.announcements_enabled',
   'LogConsumeEnabled',
   'log_setting.user_export_enabled',
   'log_setting.max_range_days',
@@ -124,9 +135,14 @@ export function useUpdateOption() {
         queryClient.invalidateQueries({ queryKey: ['pricing'] })
       }
 
+      if (variables.key === 'Notice') {
+        queryClient.invalidateQueries({ queryKey: ['notice'] })
+      }
+
       // If updating frontend-display-related config, also refresh status
+      let refresh: Promise<void> | undefined
       if (shouldRefreshStatusForOption(variables.key)) {
-        queryClient.invalidateQueries({ queryKey: ['status'] })
+        refresh = queryClient.invalidateQueries({ queryKey: ['status'] })
         try {
           window.localStorage.removeItem('status')
         } catch {
@@ -139,6 +155,8 @@ export function useUpdateOption() {
           id: SYSTEM_OPTION_TOAST_ID,
         })
       }
+      // Keep the preview visible until the published homepage is available.
+      if (variables.key === 'general_setting.homepage_template') return refresh
     },
     onError: (error: Error, variables) => {
       if (shouldShowUpdateOptionNotification(variables)) {

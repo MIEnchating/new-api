@@ -300,8 +300,11 @@ streamLoop:
 
 			switch v := event.(type) {
 			case *bedrockruntimeTypes.ResponseStreamMemberChunk:
-				info.SetFirstResponseTime()
-				respErr := claude.HandleStreamResponseData(c, info, claudeInfo, string(v.Value.Bytes))
+				data := string(v.Value.Bytes)
+				if info.IsFirstResponsePending() && helper.HasClaudeOutput(data) {
+					info.SetFirstResponseTime()
+				}
+				respErr := claude.HandleStreamResponseData(c, info, claudeInfo, data)
 				if respErr != nil {
 					usage, err := claude.HandleStartedStreamError(c, info, claudeInfo, started, respErr)
 					return err, usage

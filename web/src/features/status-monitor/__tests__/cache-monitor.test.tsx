@@ -113,7 +113,7 @@ describe('channel monitoring overview', () => {
   it('mobile metrics stay in one compact row above a scrollable group matrix', () => {
     renderMonitor()
     const metric = screen.getByRole('article', { name: 'Success rate' })
-    expect(metric.parentElement).toHaveClass('grid-cols-3')
+    expect(metric.parentElement).toHaveClass('grid-cols-3', 'divide-x')
     expect(metric.closest('section')).toHaveClass(
       '[@media(max-height:700px)]:overflow-y-auto'
     )
@@ -130,13 +130,13 @@ describe('channel monitoring overview', () => {
       screen.getByText(
         'Each row is a monitored group. Each block is a time interval; hover or focus for details.'
       )
-    ).toHaveClass('sm:block')
+    ).toHaveClass('sr-only')
     expect(screen.getByText('Reset zoom')).toHaveClass(
       '@min-[60rem]/trends:not-sr-only'
     )
     expect(screen.getByText('Time to first token')).toHaveClass(
       'sr-only',
-      'sm:not-sr-only'
+      '@min-[60rem]/summary:not-sr-only'
     )
     const header = screen
       .getByRole('columnheader', { name: 'Success rate' })
@@ -152,16 +152,43 @@ describe('channel monitoring overview', () => {
     expect(toolbar).toHaveClass('flex-wrap')
     const zoom = screen.getByRole('group', { name: 'Zoom' })
     expect(toolbar).toContainElement(zoom)
-    expect(zoom.parentElement).toHaveClass('w-full', 'sm:w-auto')
+    expect(zoom.parentElement).toHaveClass('ml-auto', 'shrink-0')
     const row = screen
       .getByRole('cell', { name: /Primary/ })
       .closest('[role=row]')
     expect(row).not.toBeNull()
     for (const label of ['Success rate', 'Average TTFT', 'Cache rate']) {
-      expect(within(row as HTMLElement).getByText(label)).toHaveClass(
-        '@min-[48rem]:hidden'
+      const caption = within(row as HTMLElement).getByText(label)
+      expect(caption).toHaveClass('@min-[48rem]:hidden')
+      expect(caption.closest('[role=cell]')).toHaveClass('self-end')
+    }
+  })
+
+  it('compact view tabs keep their names when only the icons are visible', () => {
+    renderMonitor()
+    for (const name of ['Pulse matrix', 'Line chart']) {
+      const tab = screen.getByRole('tab', { name })
+      expect(tab).toHaveAttribute('title', name)
+      expect(tab).toHaveClass('whitespace-nowrap')
+      expect(within(tab).getByText(name)).toHaveClass(
+        'hidden',
+        '@min-[32rem]/trends:inline'
       )
     }
+  })
+
+  it('wide layouts align controls above compact rows and allow long headers to wrap', () => {
+    renderMonitor()
+    const search = screen.getByRole('searchbox')
+    const toolbar = search.closest('[data-monitor-toolbar]')
+    expect(toolbar).toHaveClass('@min-[64rem]/trends:basis-auto')
+    expect(
+      screen.getByRole('columnheader', { name: 'Average TTFT' })
+    ).not.toHaveClass('whitespace-nowrap')
+    const row = screen
+      .getByRole('cell', { name: /Primary/ })
+      .closest('[role=row]')
+    expect(row).toHaveClass('@min-[48rem]:py-2.5')
   })
 
   it('an unmatched group search offers a clear action that restores the configured groups', async () => {

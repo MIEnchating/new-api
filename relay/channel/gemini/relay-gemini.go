@@ -372,7 +372,7 @@ func geminiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 			streamErr = errors.New("Gemini stream callback stopped")
 			sr.Stop(streamErr)
 		}
-	})
+	}, helper.WithFirstResponsePredicate(helper.HasGeminiOutput))
 	info.StreamStatus.RequireTerminal()
 
 	if !hasBillableUsageMetadata {

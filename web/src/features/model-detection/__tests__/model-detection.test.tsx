@@ -218,6 +218,15 @@ function openDetector(
         },
       }
     }
+    if (
+      path === '/api/token/auto-groups' ||
+      path === '/api/token/group-metrics'
+    ) {
+      return { data: { success: true, data: { groups: [] } } }
+    }
+    if (path === '/api/token/smart-routing-templates') {
+      return { data: { success: true, data: [] } }
+    }
     if (path === '/api/status') {
       return {
         data: {
@@ -324,6 +333,65 @@ it('requires a group before selecting a model and clears the model when the grou
   expect(screen.getByRole('button', { name: 'Run detection' })).toBeEnabled()
 })
 
+it('centers reasoning labels without reserving space for the hidden radio buttons', async () => {
+  openDetector()
+  const effort = await screen.findByRole('radiogroup', {
+    name: 'Reasoning Effort',
+  })
+  expect(effort).toHaveClass('grid-cols-3')
+  for (const radio of within(effort).getAllByRole('radio')) {
+    expect(radio).toHaveClass('sr-only', 'absolute')
+    expect(radio.closest('label')).toHaveClass('justify-center')
+  }
+})
+
+it('offers only three reasoning levels and submits the selected level', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: result } })
+  const user = userEvent.setup()
+  openDetector()
+  await selectModel(user)
+  const effort = screen.getByRole('radiogroup', { name: 'Reasoning Effort' })
+  const levels = within(effort)
+  expect(levels.getAllByRole('radio')).toHaveLength(3)
+  expect(levels.getByRole('radio', { name: 'Low' })).not.toBeChecked()
+  const medium = levels.getByRole('radio', { name: 'Medium' })
+  expect(medium).toBeChecked()
+  medium.focus()
+  await user.keyboard('{ArrowRight}')
+  expect(levels.getByRole('radio', { name: 'High' })).toBeChecked()
+  await user.click(screen.getByRole('button', { name: 'Run detection' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/model-detection',
+      expect.objectContaining({ effort: 'high' }),
+      expect.anything()
+    )
+  )
+})
+
+it('marks Current site as selected and restores it after choosing another address', async () => {
+  const user = userEvent.setup()
+  openDetector()
+  const address = await screen.findByRole('combobox', { name: 'API address' })
+  await user.click(address)
+  expect(
+    await screen.findByRole('option', { name: 'Current site' })
+  ).toHaveAttribute('aria-selected', 'true')
+  await user.click(
+    screen.getByRole('option', {
+      name: 'Backup route · https://backup.example/v1',
+    })
+  )
+  expect(screen.getByRole('combobox', { name: 'API Key' })).toBeVisible()
+  await selectOption(user, 'API address', 'Current site')
+  expect(address).toHaveTextContent('Current site')
+  expect(
+    screen.queryByRole('combobox', { name: 'API Key' })
+  ).not.toBeInTheDocument()
+})
+
 it('runs the selected site endpoint with its prepared prompts and opens the saved report in the history dialog', async () => {
   const post = vi.spyOn(api, 'post').mockImplementation(async (path) => ({
     data: {
@@ -363,7 +431,6 @@ it('runs the selected site endpoint with its prepared prompts and opens the save
   expect(keySelector).toHaveValue('Detection key')
   expect(post).not.toHaveBeenCalled()
   await user.click(screen.getByRole('switch', { name: 'Parallel requests' }))
-  await selectOption(user, 'Reasoning Effort', 'Medium')
   await user.click(screen.getByRole('switch', { name: 'Image mode' }))
   await user.click(screen.getByRole('switch', { name: 'Tokenizer probe' }))
   await user.click(screen.getByRole('button', { name: 'Run detection' }))
@@ -391,7 +458,7 @@ it('runs the selected site endpoint with its prepared prompts and opens the save
   await user.click(firstSample)
   expect(firstSample).toHaveAttribute('aria-expanded', 'false')
   const results = screen.getByRole('region', { name: 'Detection results' })
-  expect(samples.compareDocumentPosition(results)).toBe(
+  expect(results.compareDocumentPosition(samples)).toBe(
     Node.DOCUMENT_POSITION_FOLLOWING
   )
   expect(post).toHaveBeenCalledWith(
@@ -484,6 +551,49 @@ it('keeps detection disabled when no eligible keys are available', async () => {
   expect(await screen.findByText('No enabled API keys')).toBeVisible()
   await user.keyboard('{Escape}')
   expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
+})
+
+it('creates a key in the selected group and refreshes the choices without starting detection', async () => {
+  const user = userEvent.setup()
+  const key = {
+    id: 21,
+    group: 'other',
+    name: 'New key',
+    status: 1,
+    expired_time: -1,
+  }
+  const keys: (typeof key)[] = []
+  const post = vi.spyOn(api, 'post').mockImplementation(async () => {
+    keys.push(key)
+    return { data: { success: true } }
+  })
+  openDetector(7, 'fixture-model', keys)
+  await selectOption(
+    user,
+    'API address',
+    'Primary route · https://primary.example'
+  )
+  const create = screen.getByRole('button', { name: 'Create API Key' })
+  expect(create).toBeDisabled()
+  await selectOption(user, 'Group', 'other')
+  await selectOption(user, 'Model Name', 'other-model')
+  await user.click(create)
+  const dialog = await screen.findByRole('dialog', { name: 'Create API Key' })
+  const save = within(dialog).getByRole('button', { name: 'Save changes' })
+  await waitFor(() => expect(save).toBeEnabled())
+  await user.type(
+    within(dialog).getByRole('textbox', { name: 'Name' }),
+    key.name
+  )
+  await user.click(save)
+  await waitFor(() => expect(dialog).not.toBeInTheDocument())
+  expect(post).toHaveBeenCalledWith(
+    '/api/token/',
+    expect.objectContaining({ group: 'other', name: key.name })
+  )
+  await selectOption(user, 'API Key', key.name)
+  expect(screen.getByRole('button', { name: 'Run detection' })).toBeEnabled()
+  expect(post).toHaveBeenCalledTimes(1)
 })
 
 it('shows a key lookup failure without starting detection and allows retrying', async () => {
@@ -746,6 +856,82 @@ it('shows tokenizer diagnostics next to the sample controls and retries only the
   })
 })
 
+it('shows sample preparation instead of empty cards until challenges arrive', async () => {
+  openDetector()
+  const get = vi.mocked(api.get)
+  const original = get.getMockImplementation()
+  if (!original) throw new Error('Expected the detector API fixture')
+  let release = () => {}
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  get.mockImplementation(async (path, options) => {
+    if (path === '/api/model-detection/challenges') await pending
+    return original(path, options)
+  })
+  expect(await screen.findByText('Preparing samples…')).toBeVisible()
+  expect(
+    screen.queryByRole('heading', { name: 'Sample 1' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
+  release()
+  expect(await screen.findByText('First detector challenge')).toBeVisible()
+  expect(screen.queryByText('Preparing samples…')).not.toBeInTheDocument()
+})
+
+it('replaces empty sample cards with a recoverable error when the CLI is unavailable', async () => {
+  const user = userEvent.setup()
+  openDetector()
+  const get = vi.mocked(api.get)
+  const original = get.getMockImplementation()
+  if (!original) throw new Error('Expected the detector API fixture')
+  let unavailable = true
+  get.mockImplementation(async (path, options) => {
+    if (path === '/api/model-detection/challenges' && unavailable) {
+      return {
+        data: {
+          success: false,
+          message: 'The model detection CLI is unavailable on this server.',
+        },
+      }
+    }
+    return original(path, options)
+  })
+  expect(
+    await screen.findByText(
+      'The model detection CLI is unavailable on this server.'
+    )
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('heading', { name: 'Sample 1' })
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
+  unavailable = false
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('First detector challenge')).toBeVisible()
+  expect(
+    screen.queryByText('The model detection CLI is unavailable on this server.')
+  ).not.toBeInTheDocument()
+})
+
+it('keeps each sampling switch with its own label and keyboard help', async () => {
+  openDetector()
+  for (const label of [
+    'Streaming output',
+    'Parallel requests',
+    'Relaxed mode',
+    'Tokenizer probe',
+    'Image mode',
+  ]) {
+    const row = await screen.findByRole('group', { name: label })
+    expect(within(row).getByRole('switch', { name: label })).toBeVisible()
+    expect(
+      within(row).getByRole('button', { name: `Help for ${label}` })
+    ).toBeVisible()
+    expect(within(row).getAllByRole('switch')).toHaveLength(1)
+  }
+})
+
 it('refreshes the three prompt cards without starting a detection', async () => {
   const post = vi.spyOn(api, 'post')
   const user = userEvent.setup()
@@ -835,8 +1021,8 @@ it('shows sampling controls and a reply area on each card before sampling', asyn
     name: 'Connection settings',
   })
   expect(
-    screen.queryByRole('heading', { name: 'Connection settings' })
-  ).toBeNull()
+    screen.getByRole('heading', { name: 'Connection settings' })
+  ).toBeVisible()
   expect(within(settings).queryByRole('combobox', { name: 'Mode' })).toBeNull()
   expect(
     within(settings).queryByRole('combobox', { name: 'API protocol' })
@@ -861,6 +1047,13 @@ it('shows sampling controls and a reply area on each card before sampling', asyn
     expect(screen.getByRole('heading', { name: 'Sample 3' })).toBeVisible()
   })
   const samples = screen.getByRole('region', { name: 'Detection samples' })
+  const first = within(samples).getByRole('article', { name: 'Sample 1' })
+  expect(first.parentElement).toHaveClass('@2xl/samples:grid-cols-3')
+  expect(within(first).getAllByText('Waiting to sample')).toHaveLength(1)
+  const expand = within(first).getByRole('button', { name: 'Expand' })
+  expect(expand).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.setup().click(expand)
+  expect(expand).toHaveAttribute('aria-expanded', 'true')
   expect(
     within(samples).getAllByRole('heading', { name: 'Sample response' })
   ).toHaveLength(3)

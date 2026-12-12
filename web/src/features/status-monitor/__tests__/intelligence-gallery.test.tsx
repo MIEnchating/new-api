@@ -161,6 +161,7 @@ it.each(['pelican', 'creative', 'candy'])(
     const previous = historyTask(1)
     previous.status = 'succeeded'
     previous.model = 'same-model'
+    previous.reasoning_effort = 'medium'
     previous.result = {
       channels: [
         {
@@ -186,6 +187,7 @@ it.each(['pelican', 'creative', 'candy'])(
     }
     const latest = historyTask(2)
     latest.model = previous.model
+    latest.reasoning_effort = 'high'
     latest.created_at = previous.created_at + 60
     latest.result = {
       channels: [
@@ -217,6 +219,7 @@ it.each(['pelican', 'creative', 'candy'])(
     )
     try {
       expect(screen.getByText('Previous result')).toBeVisible()
+      expect(screen.getByLabelText('Reasoning Effort: medium')).toBeVisible()
       expect(
         screen.getByText(
           'Latest test failed; showing the last successful result.'
@@ -468,6 +471,11 @@ it.each([
       expect(screen.getByTitle(title)).toHaveTextContent(
         tokensPerSecond.toFixed(1)
       )
+      const metrics = screen.getByTitle('Latency').parentElement
+      expect(metrics).toHaveClass('flex-wrap')
+      expect(metrics).toContainElement(screen.getByTitle(title))
+      expect(metrics).not.toContainElement(view.container.querySelector('time'))
+      expect(view.container.querySelector('time')).toHaveClass('shrink-0')
     } finally {
       view.unmount()
       client.clear()
@@ -491,7 +499,7 @@ it.each([
     ribbon: 'Failed',
   },
 ])(
-  'keeps the artwork visible with the $ribbon assessment and shows details in the preview',
+  'keeps the artwork visible without classifier explanations in the preview',
   async ({ error, label, quality, ribbon }) => {
     const task = historyTask(1)
     if (!task.result) throw new Error('Expected a result fixture')
@@ -542,8 +550,8 @@ it.each([
       await userEvent.click(preview)
       const dialog = await screen.findByRole('dialog')
       expect(
-        within(dialog).getByText(error || 'Classifier assessment detail')
-      ).toBeVisible()
+        within(dialog).queryByText('Classifier assessment detail')
+      ).not.toBeInTheDocument()
     } finally {
       view.unmount()
       client.clear()
@@ -700,6 +708,9 @@ it('filters by a card group with the keyboard and returns to all groups', async 
     )[0]
     groupButton.focus()
     await user.keyboard('{Enter}')
+    expect(screen.getByRole('tab', { name: 'premium' })).toHaveClass(
+      'data-active:bg-primary/10'
+    )
     expect(screen.getByRole('tab', { name: 'premium' })).toHaveAttribute(
       'aria-selected',
       'true'
@@ -886,6 +897,120 @@ it('keeps batch models in their configured order when results arrive out of orde
   expect(
     buildIntelligenceCards([task]).cards.map((card) => card.model)
   ).toEqual(['a', 'b'])
+})
+
+it('sorts versioned model names in natural numeric order', () => {
+  const task = historyTask(0)
+  task.status = 'running'
+  task.groups = [
+    'gpt-6.1-sol',
+    'gpt-6.3-astra',
+    'gpt-6-astra',
+    'gpt-6.2-astra',
+  ].map((model) => ({
+    group: 'standard',
+    model,
+    endpoint: 'openai-response',
+  }))
+  task.result = { channels: [] }
+
+  expect(
+    buildIntelligenceCards([task]).cards.map((card) => card.model)
+  ).toEqual(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6.3-astra'])
+})
+
+it('keeps each run’s effort with its model when sorting across runs and switching tabs', async () => {
+  const history = ['high', 'low'].map((reasoning_effort, index) => {
+    const task = historyTask(index, 'codex-pro')
+    const channel = task.result?.channels[0]
+    if (!channel) throw new Error('Expected a result fixture')
+    const groups = ['gpt-5.6-sol', 'gpt-6-astra'].map((model) => ({
+      group: task.group,
+      model,
+      endpoint: task.endpoint,
+      reasoning_effort,
+    }))
+    return {
+      ...task,
+      created_at: task.created_at - index * 600,
+      groups,
+      result: {
+        channels: groups.map(({ group, model }) => ({
+          ...channel,
+          group,
+          model,
+        })),
+      },
+    }
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { enabled: false } },
+  })
+  client.setQueryData(intelligenceResultsQueryKey, { history })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <IntelligenceMonitor />
+    </QueryClientProvider>
+  )
+  try {
+    for (const tab of ['All', 'codex-pro']) {
+      await userEvent.click(screen.getByRole('tab', { name: tab }))
+      const titles = screen.getAllByLabelText(/^Model: /)
+      expect(titles.map((title) => title.textContent)).toEqual([
+        'gpt-5.6-sol',
+        'gpt-5.6-sol',
+        'gpt-6-astra',
+        'gpt-6-astra',
+      ])
+      for (const [index, effort] of ['high', 'low', 'high', 'low'].entries()) {
+        const header = titles[index].closest(
+          '[data-slot=card-header]'
+        ) as HTMLElement
+        expect(
+          within(header).getByLabelText(`Reasoning Effort: ${effort}`)
+        ).toHaveTextContent(effort)
+      }
+    }
+  } finally {
+    view.unmount()
+    client.clear()
+  }
+})
+
+it('shows the group beside the model outside all-groups view', () => {
+  const task = historyTask(0)
+  task.status = 'succeeded'
+  if (!task.result) throw new Error('Expected a result fixture')
+  const channel = {
+    ...task.result.channels[0],
+    group: 'codex-pro-旗舰',
+    model: 'gpt-6-astra',
+    error: '',
+  }
+  task.result = { channels: [channel] }
+  const client = new QueryClient()
+  const view = render(
+    <QueryClientProvider client={client}>
+      <IntelligenceResultCard
+        id='group-badge-result'
+        task={task}
+        channel={channel}
+        group={channel.group}
+        model={channel.model}
+        status='succeeded'
+        showGroup={false}
+        onGroupSelect={() => {}}
+      />
+    </QueryClientProvider>
+  )
+
+  try {
+    expect(screen.getByLabelText('Model: gpt-6-astra')).toBeVisible()
+    expect(screen.getByText('codex-pro-旗舰')).toBeVisible()
+  } finally {
+    view.unmount()
+    client.clear()
+  }
 })
 
 it.each(['pending', 'running', 'failed', 'succeeded'] as const)(

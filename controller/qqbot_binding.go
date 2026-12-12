@@ -73,6 +73,9 @@ func (h QQBotBinding) Bind(c *gin.Context) {
 	}
 	err = model.BindQQBotIdentity(code, appID, proof.AuthSessionIdentity)
 	if errors.Is(err, model.ErrAuthFlowInvalid) {
+		err = model.BindQQBotTargetIdentity(code, appID, proof.AuthSessionIdentity, h.Runtime.ActiveGroups(appID))
+	}
+	if errors.Is(err, model.ErrAuthFlowInvalid) {
 		err = model.BindQQBotGroupIdentity(code, appID, proof.AuthSessionIdentity, h.Runtime.ActiveGroups(appID))
 	}
 	if err != nil {

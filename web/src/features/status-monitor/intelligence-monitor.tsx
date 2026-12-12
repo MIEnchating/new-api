@@ -26,8 +26,7 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { Tabs, TabsContent, TabsList } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
@@ -37,7 +36,11 @@ import {
 } from './intelligence-api'
 import { IntelligencePreviewScrollProvider } from './intelligence-preview'
 import { IntelligenceResultCard } from './intelligence-result-card'
-import { buildIntelligenceCards } from './intelligence-results'
+import {
+  buildIntelligenceCards,
+  compareIntelligenceModels,
+} from './intelligence-results'
+import { MonitorGroupTab, monitorGroupListClass } from './monitor-group-tab'
 import { RefreshControl } from './refresh-control'
 
 export function IntelligenceMonitor(props: {
@@ -93,15 +96,16 @@ export function IntelligenceMonitor(props: {
   )
     ? activeGroupKey
     : 'all'
-  const filteredCards = useMemo(
-    () =>
+  const filteredCards = useMemo(() => {
+    const visible =
       selectedGroupKey === 'all'
         ? cards.slice(0, 20)
         : cards.filter(
             (card) => JSON.stringify(card.group) === selectedGroupKey
-          ),
-    [cards, selectedGroupKey]
-  )
+          )
+    // Limit by recency first. Stable sorting keeps newer runs first for each model.
+    return visible.sort(compareIntelligenceModels)
+  }, [cards, selectedGroupKey])
   const handleGroupSelect = useCallback((group: string) => {
     focusGroup.current = true
     setActiveGroupKey(JSON.stringify(group))
@@ -141,15 +145,15 @@ export function IntelligenceMonitor(props: {
         onValueChange={(value) => {
           setActiveGroupKey(value || 'all')
         }}
-        className='min-h-0 min-w-0 flex-1 gap-3'
+        className='min-h-0 min-w-0 flex-1 gap-2'
       >
-        <div className='flex shrink-0 flex-col gap-3 border-b pb-3'>
-          <div className='flex min-w-0 flex-col gap-3 lg:flex-row lg:items-center'>
+        <div className='flex shrink-0 flex-col gap-3'>
+          <div className='flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center'>
             {groupOptions.length > 0 && (
               <TabsList
                 ref={groupTabs}
                 aria-label={t('Group')}
-                className='w-full max-w-full min-w-0 shrink-0 [scrollbar-width:none] flex-nowrap justify-start gap-1.5 overflow-x-auto bg-transparent p-1 group-data-horizontal/tabs:h-auto lg:w-auto lg:flex-1 [&::-webkit-scrollbar]:hidden'
+                className={monitorGroupListClass}
               >
                 {[
                   {
@@ -159,26 +163,13 @@ export function IntelligenceMonitor(props: {
                   },
                   ...groupOptions,
                 ].map((group) => (
-                  <TabsTrigger
+                  <MonitorGroupTab
                     key={group.key}
                     value={group.key}
-                    aria-label={group.label}
-                    className='group/group-tab hover:bg-muted/60 data-active:border-primary/20 data-active:bg-primary/10 data-active:text-primary h-9 flex-none gap-2 rounded-lg px-3 py-1.5 group-data-[variant=default]/tabs-list:data-active:shadow-none'
-                  >
-                    <span
-                      className='max-w-32 truncate sm:max-w-48'
-                      title={group.label}
-                    >
-                      {group.label}
-                    </span>
-                    <Badge
-                      aria-hidden='true'
-                      variant='secondary'
-                      className='h-5 min-w-5 px-1 text-[10px] tabular-nums'
-                    >
-                      {formatNumber(group.count, locale)}
-                    </Badge>
-                  </TabsTrigger>
+                    label={group.label}
+                    count={formatNumber(group.count, locale)}
+                    accessibleLabel={group.label}
+                  />
                 ))}
               </TabsList>
             )}
@@ -202,7 +193,7 @@ export function IntelligenceMonitor(props: {
             ref={resultsViewport}
             onScroll={handleScroll}
             value={selectedGroupKey}
-            className='@container min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-1 pt-2 pb-2'
+            className='@container min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain px-1 pt-1 pb-2'
           >
             {filteredCards.length === 0 && (
               <EmptyState
@@ -210,7 +201,7 @@ export function IntelligenceMonitor(props: {
                 bordered
               />
             )}
-            <div className='grid min-w-0 grid-cols-1 gap-4 @min-[36rem]:grid-cols-2 @min-[60rem]:grid-cols-3 @min-[60rem]:gap-6 @min-[80rem]:grid-cols-4'>
+            <div className='grid min-w-0 grid-cols-1 gap-4 @min-[36rem]:grid-cols-2 @min-[60rem]:grid-cols-3 @min-[80rem]:grid-cols-4'>
               {filteredCards.map((card) => (
                 <IntelligenceResultCard
                   key={card.id}

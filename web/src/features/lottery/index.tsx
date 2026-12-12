@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Ticket01Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import dayjs from 'dayjs'
 import {
   CalendarDays,
@@ -85,6 +87,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { useIsAdmin } from '@/hooks/use-admin'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatQuota, formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -100,6 +103,8 @@ import {
   getUserLotteryDraws,
   revokeLotteryReward,
 } from './api'
+import { LotteryBatchResults } from './lottery-batch-results'
+import { lotteryOdds } from './lottery-odds'
 import { LotteryPrizeShowcase } from './lottery-prize-showcase'
 import { LotterySettingsDialog } from './lottery-settings-dialog'
 import { ManualLotteryGrantDialog } from './manual-lottery-grant-dialog'
@@ -120,10 +125,8 @@ const USER_PAGE_SIZE = 10
 // Keep each request within the server's MaxLotteryDrawCount limit.
 const MAX_DRAW_BATCH_SIZE = 100
 const EMPTY_GRANT_RULES: LotteryChanceGrantRule[] = []
-// Give the opening animation time to play before revealing the result.
-// The API response is already available, so this delay only affects the visual
-// presentation and is skipped when the request itself fails.
-const DRAW_REVEAL_DELAY_MS = 2400
+// Ten draws have a separate card reveal after the first bounce.
+const GIFT_BOUNCE_MS = 520
 const EMPTY_DRAW_FILTERS: LotteryDrawFilters = { user: '', result: '' }
 const EMPTY_GRANT_FILTERS: LotteryGrantFilters = {
   user: '',
@@ -257,6 +260,7 @@ function grantStatusConfig(
 export function Lottery() {
   const { t, i18n } = useTranslation()
   const isAdmin = useIsAdmin()
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
   const currencyConfig = useSystemConfigStore((store) => store.config.currency)
   const [status, setStatus] = useState<LotteryStatus | null>(null)
   const [loading, setLoading] = useState(true)
@@ -578,9 +582,10 @@ export function Lottery() {
     if (!pendingDraw || !pendingDraws) return
     const remainingDelay = Math.max(
       0,
-      DRAW_REVEAL_DELAY_MS - (Date.now() - drawStartedAt.current)
+      GIFT_BOUNCE_MS * (pendingDraws.length === 10 ? 1 : 3) -
+        (Date.now() - drawStartedAt.current)
     )
-    const timer = window.setTimeout(() => {
+    const reveal = () => {
       setLatestDraw(pendingDraw)
       setPendingDraws(null)
       setDrawStartStatus(null)
@@ -600,9 +605,14 @@ export function Lottery() {
           prize: formatQuota(pendingDraw.quota),
         })
       )
-    }, remainingDelay)
+    }
+    if (reduceMotion || !remainingDelay) {
+      reveal()
+      return
+    }
+    const timer = window.setTimeout(reveal, remainingDelay)
     return () => window.clearTimeout(timer)
-  }, [pendingDraws, t])
+  }, [pendingDraws, reduceMotion, t])
 
   const handleRevokeReward = async () => {
     if (!revokeDraw) return
@@ -672,8 +682,13 @@ export function Lottery() {
   const recordColumnCount = showingGrantRecords ? 7 : showingAllRecords ? 7 : 4
   const pityDrawsRemaining = displayedStatus?.pity_draws_remaining ?? 0
   const pityDrawLimit = displayedStatus?.rules?.pity_draw_limit ?? 0
+  const odds = useMemo(
+    () => lotteryOdds(displayedStatus?.prizes ?? [], pityDrawLimit),
+    [displayedStatus?.prizes, pityDrawLimit]
+  )
   const batchReward = batchDraws.reduce((total, draw) => total + draw.quota, 0)
-  const showDrawOnStage = Boolean(status?.prizes?.length)
+  const lastReward = batchDraws.length > 0 ? batchReward : latestDraw?.quota
+  const showDrawOnStage = Boolean(displayedStatus?.prizes?.length)
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const pityProgressLabel = t(
     'Draws until guaranteed grand prize · {{draws}}',
@@ -727,7 +742,7 @@ export function Lottery() {
                       type='button'
                       variant='outline'
                       size='sm'
-                      className='min-h-11'
+                      className='min-h-10 rounded-xl sm:min-h-9'
                     />
                   }
                 >
@@ -739,7 +754,7 @@ export function Lottery() {
                     type='button'
                     variant='outline'
                     size='sm'
-                    className='min-h-11 shrink-0 whitespace-normal sm:w-auto'
+                    className='min-h-10 shrink-0 rounded-xl whitespace-normal sm:min-h-9'
                     disabled={loading}
                     onClick={() => setSettingsTab('prizes')}
                   >
@@ -755,46 +770,46 @@ export function Lottery() {
             <Card
               data-card-hover='false'
               data-testid='lottery-mystery-card'
-              className='from-primary/[0.06] to-card @container/lottery gap-0 rounded-3xl bg-linear-to-br py-0'
+              className='@container/lottery isolate gap-0 rounded-2xl bg-linear-to-br from-sky-50 via-blue-50 to-indigo-100 py-0 ring-blue-200/75 sm:bg-linear-to-r dark:from-slate-900 dark:via-blue-950 dark:to-indigo-950 dark:ring-blue-300/20'
             >
               <CardContent
                 className={cn(
-                  'grid min-w-0 gap-4 p-4 sm:p-6',
+                  'grid min-w-0 gap-4 p-4 sm:p-6 @min-[60rem]/lottery:px-9 @min-[60rem]/lottery:py-8',
                   (showDrawOnStage || (loading && !status)) &&
-                    '@min-[46rem]/lottery:grid-cols-[minmax(0,1.12fr)_minmax(0,1fr)] @min-[46rem]/lottery:grid-rows-[1fr_auto] @min-[46rem]/lottery:gap-x-7 @min-[46rem]/lottery:gap-y-5 @min-[46rem]/lottery:p-7'
+                    '@min-[46rem]/lottery:grid-cols-[minmax(0,1.04fr)_minmax(0,1fr)] @min-[46rem]/lottery:grid-rows-[auto_auto] @min-[46rem]/lottery:content-center @min-[46rem]/lottery:gap-x-9 @min-[46rem]/lottery:gap-y-6'
                 )}
                 data-testid='lottery-overview'
               >
-                <div className='flex min-w-0 flex-col justify-center gap-4'>
+                <div className='relative z-10 flex min-w-0 flex-col justify-center gap-5 @min-[46rem]/lottery:gap-7'>
                   <div className='flex flex-wrap items-center justify-between gap-x-3 gap-y-2'>
-                    <div className='flex min-w-0 items-center gap-2.5'>
-                      <IconBadge tone='primary' size='lg'>
-                        <Gift />
-                      </IconBadge>
-                      <h2 className='min-w-0 text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-3xl'>
-                        {t('Mystery gifts')}
-                      </h2>
-                    </div>
-                    <div className='bg-background/75 flex max-w-full flex-wrap items-baseline gap-x-2 rounded-xl border px-2.5 py-1.5'>
-                      <span className='text-muted-foreground text-xs [overflow-wrap:anywhere]'>
+                    <h2 className='text-2xl font-bold tracking-tight [overflow-wrap:anywhere] text-blue-950 sm:text-3xl dark:text-blue-50'>
+                      {t('Mystery gifts')}
+                    </h2>
+                    <div className='flex max-w-full flex-wrap items-center gap-x-2 rounded-full bg-white/75 px-3 py-1.5 text-blue-800 ring-1 ring-blue-200/70 dark:bg-blue-400/10 dark:text-blue-100 dark:ring-blue-300/20'>
+                      <HugeiconsIcon
+                        icon={Ticket01Icon}
+                        aria-hidden='true'
+                        className='size-4 -rotate-12'
+                      />
+                      <span className='text-xs font-medium [overflow-wrap:anywhere]'>
                         {t('Available chances')}
                       </span>
                       {loading && !drawStartStatus ? (
                         <Skeleton className='h-5 w-7' />
                       ) : (
-                        <strong className='text-primary text-xl leading-none font-semibold [overflow-wrap:anywhere] tabular-nums'>
+                        <strong className='text-lg leading-none font-bold [overflow-wrap:anywhere] tabular-nums'>
                           {formatNumber(availableChances, locale)}
                         </strong>
                       )}
                     </div>
                   </div>
                   {pityDrawsRemaining > 0 && (
-                    <div className='bg-background/70 space-y-2 rounded-xl border px-3 py-3 sm:px-4'>
+                    <div className='space-y-2.5'>
                       <div className='flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1'>
                         <p className='text-sm font-semibold'>
                           {t('Grand prize guarantee progress')}
                         </p>
-                        <p className='text-muted-foreground text-xs tabular-nums sm:text-sm'>
+                        <p className='text-xs font-medium text-blue-700 tabular-nums sm:text-sm dark:text-blue-200'>
                           {pityProgressLabel}
                         </p>
                       </div>
@@ -804,10 +819,17 @@ export function Lottery() {
                           aria-valuetext={pityProgressLabel}
                           max={pityDrawLimit}
                           value={pityDrawLimit - pityDrawsRemaining}
-                          className='[&_[data-slot=progress-indicator]]:rounded-full [&_[data-slot=progress-track]]:h-2'
+                          className='[&_[data-slot=progress-indicator]]:bg-linear-to-r [&_[data-slot=progress-indicator]]:from-sky-400 [&_[data-slot=progress-indicator]]:to-blue-600 motion-reduce:[&_[data-slot=progress-indicator]]:transition-none [&_[data-slot=progress-track]]:h-2.5 [&_[data-slot=progress-track]]:bg-blue-200/70 dark:[&_[data-slot=progress-track]]:bg-blue-300/20'
+                          style={
+                            pityDrawLimit <= 20
+                              ? {
+                                  maskImage: `repeating-linear-gradient(to right, black 0 calc(${100 / pityDrawLimit}% - 3px), transparent calc(${100 / pityDrawLimit}% - 3px) ${100 / pityDrawLimit}%)`,
+                                }
+                              : undefined
+                          }
                         />
                       )}
-                      <p className='text-muted-foreground text-xs leading-relaxed'>
+                      <p className='text-xs leading-relaxed text-slate-600 dark:text-blue-100/75'>
                         {t(
                           'Only a grand prize resets this count. Every other draw advances it.'
                         )}
@@ -815,22 +837,23 @@ export function Lottery() {
                     </div>
                   )}
                 </div>
-                {showDrawOnStage && status && (
+                {showDrawOnStage && displayedStatus && (
                   <div className='min-w-0 @min-[46rem]/lottery:col-start-2 @min-[46rem]/lottery:row-span-2 @min-[46rem]/lottery:row-start-1'>
                     <LotteryPrizeShowcase
-                      prizes={status.prizes}
+                      prizes={displayedStatus.prizes}
+                      odds={odds}
                       pityEnabled={pityDrawsRemaining > 0}
                       drawing={drawing}
-                      revealedQuota={
-                        batchDraws.length > 0 ? batchReward : latestDraw?.quota
-                      }
+                      batch={batchDraws.length > 0}
+                      prizeType={latestDraw?.prize}
+                      revealedQuota={batchResultsOpen ? undefined : lastReward}
                     />
                   </div>
                 )}
                 {loading && !status && (
                   <Skeleton className='h-28 w-full rounded-2xl @min-[46rem]/lottery:col-start-2 @min-[46rem]/lottery:row-span-2 @min-[46rem]/lottery:row-start-1 @min-[46rem]/lottery:h-full' />
                 )}
-                <div className='min-w-0'>
+                <div className='relative z-10 min-w-0'>
                   <div
                     role='group'
                     aria-label={t('Mystery gifts')}
@@ -844,6 +867,9 @@ export function Lottery() {
                         size='lg'
                         className={cn(
                           'h-auto min-h-11 min-w-0 rounded-xl px-2.5 py-2 leading-snug whitespace-normal [overflow-wrap:anywhere] sm:px-3',
+                          option.id === 'once'
+                            ? 'border-0 bg-linear-to-r from-blue-600 to-indigo-600 font-semibold text-white shadow-md shadow-blue-600/15 hover:brightness-110 disabled:opacity-65 disabled:shadow-none'
+                            : 'border-blue-200/80 bg-white/85 text-blue-950 hover:bg-white disabled:opacity-65 dark:border-blue-300/25 dark:text-blue-50',
                           option.id === 'all' &&
                             'col-span-2 @min-[27rem]/lottery:col-span-1'
                         )}
@@ -861,7 +887,9 @@ export function Lottery() {
                         }
                         onClick={() => void handleDraw(option.count)}
                       >
-                        {option.id === 'once' && <Dices aria-hidden='true' />}
+                        {option.id === 'once' && (
+                          <Dices data-icon='inline-start' aria-hidden='true' />
+                        )}
                         {option.label}
                       </Button>
                     ))}
@@ -918,7 +946,7 @@ export function Lottery() {
                       !latestDraw &&
                       !loading &&
                       !availableChances && (
-                        <p className='mt-2'>
+                        <p className='mt-2.5 text-center'>
                           {t('No lottery chances available')}
                         </p>
                       )}
@@ -1056,27 +1084,29 @@ export function Lottery() {
           )}
 
           <div
-            className='grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3'
+            className='grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_1.16fr]'
             data-testid='lottery-rules-grid'
           >
             <CardStaggerItem className='h-full min-w-0'>
               <Card
                 data-card-hover='false'
-                className='h-full min-w-0 gap-0 rounded-2xl py-0'
+                className='h-full min-w-0 gap-4 rounded-2xl py-5'
               >
-                <CardHeader className='border-b px-5 py-4'>
-                  <CardTitle className='flex items-center gap-2 text-base'>
-                    <Trophy className='text-chart-2 size-4' />
+                <CardHeader className='px-5'>
+                  <CardTitle className='flex items-center gap-2 text-base font-semibold'>
+                    <IconBadge tone='chart-2'>
+                      <Trophy />
+                    </IconBadge>
                     {t('Weekly lottery chances')}
                   </CardTitle>
                 </CardHeader>
-                <CardContent className='flex flex-col gap-3 px-5 py-4'>
+                <CardContent className='flex flex-1 flex-col justify-between gap-3 px-5'>
                   <div className='flex flex-wrap items-end justify-between gap-3'>
                     <div>
                       <p className='text-muted-foreground text-xs'>
                         {t('Weekly spending')}
                       </p>
-                      <div className='mt-1 text-lg font-semibold tabular-nums'>
+                      <div className='mt-1 text-2xl font-semibold tracking-tight tabular-nums'>
                         {loading ? (
                           <Skeleton className='h-7 w-28' />
                         ) : (
@@ -1084,7 +1114,12 @@ export function Lottery() {
                         )}
                       </div>
                     </div>
-                    <StatusBadge variant='info' size='lg'>
+                    <StatusBadge
+                      variant='cyan'
+                      size='lg'
+                      copyable={false}
+                      className='bg-chart-2/10 text-xs text-teal-800 dark:text-teal-200'
+                    >
                       {t('{{earned}} / {{limit}} chances', {
                         earned: status?.weekly_earned_chances || 0,
                         limit: status?.weekly_chance_limit ?? 0,
@@ -1094,6 +1129,7 @@ export function Lottery() {
                   <Progress
                     aria-label={t('Weekly spending')}
                     value={weeklyProgress}
+                    className='[&_[data-slot=progress-indicator]]:bg-chart-2 [&_[data-slot=progress-track]]:h-1.5'
                   />
                   <p className='text-muted-foreground text-xs leading-5'>
                     {t(
@@ -1114,21 +1150,23 @@ export function Lottery() {
             <CardStaggerItem className='h-full min-w-0'>
               <Card
                 data-card-hover='false'
-                className='h-full min-w-0 gap-0 rounded-2xl py-0'
+                className='h-full min-w-0 gap-4 rounded-2xl py-5'
               >
-                <CardHeader className='border-b px-5 py-4'>
-                  <CardTitle className='flex items-center gap-2 text-base'>
-                    <CalendarDays className='text-chart-3 size-4' />
+                <CardHeader className='px-5'>
+                  <CardTitle className='flex items-center gap-2 text-base font-semibold'>
+                    <IconBadge tone='chart-3'>
+                      <CalendarDays />
+                    </IconBadge>
                     {t('Daily activity')}
                   </CardTitle>
                 </CardHeader>
-                <CardContent className='flex flex-col gap-3 px-5 py-4'>
-                  <div className='flex flex-wrap items-center justify-between gap-3'>
+                <CardContent className='flex flex-1 flex-col justify-between gap-3 px-5'>
+                  <div className='flex flex-wrap items-end justify-between gap-3'>
                     <div>
                       <p className='text-muted-foreground text-xs'>
                         {t('Today spent')}
                       </p>
-                      <div className='mt-1 font-semibold tabular-nums'>
+                      <div className='mt-1 text-2xl font-semibold tracking-tight tabular-nums'>
                         {loading ? (
                           <Skeleton className='h-6 w-24' />
                         ) : (
@@ -1138,6 +1176,11 @@ export function Lottery() {
                     </div>
                     <StatusBadge
                       variant={status?.today_active ? 'success' : 'neutral'}
+                      copyable={false}
+                      className={cn(
+                        'text-xs',
+                        status?.today_active ? 'bg-success/10' : 'bg-muted'
+                      )}
                       size='lg'
                     >
                       {status?.today_active
@@ -1148,8 +1191,9 @@ export function Lottery() {
                   <Progress
                     aria-label={t('Today spent')}
                     value={dailyProgress}
+                    className='[&_[data-slot=progress-indicator]]:bg-chart-3 [&_[data-slot=progress-track]]:h-1.5'
                   />
-                  <p className='text-muted-foreground text-xs'>
+                  <p className='text-muted-foreground text-xs leading-5'>
                     {t(
                       'Spend {{amount}} in a single day to mark that day as active.',
                       {
@@ -1167,11 +1211,13 @@ export function Lottery() {
             <CardStaggerItem className='h-full min-w-0 sm:col-span-2 xl:col-span-1'>
               <Card
                 data-card-hover='false'
-                className='h-full min-w-0 gap-0 rounded-2xl py-0'
+                className='h-full min-w-0 gap-4 rounded-2xl py-5'
               >
-                <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3 border-b px-5 py-4'>
-                  <CardTitle className='flex items-center gap-2 text-base'>
-                    <Flame className='text-warning size-4' aria-hidden='true' />
+                <CardHeader className='flex flex-row flex-wrap items-center justify-between gap-3 px-5'>
+                  <CardTitle className='flex items-center gap-2 text-base font-semibold'>
+                    <IconBadge tone='warning'>
+                      <Flame />
+                    </IconBadge>
                     {t('Activity streak')}
                   </CardTitle>
                   <div
@@ -1188,23 +1234,29 @@ export function Lottery() {
                     </span>
                   </div>
                 </CardHeader>
-                <CardContent className='flex flex-1 flex-col gap-4 px-5 py-4'>
-                  <p className='text-muted-foreground text-xs'>
-                    {t('Current streak')}
-                  </p>
-                  <div className='grid grid-cols-7 gap-1 sm:gap-2'>
-                    {activity.map((day) => (
+                <CardContent className='flex flex-1 flex-col gap-3 px-5'>
+                  <div
+                    role='group'
+                    aria-label={t('Current streak')}
+                    className='grid grid-cols-7 gap-1 sm:gap-2'
+                  >
+                    {activity.map((day, index) => (
                       <div
                         key={day.date}
                         className='flex min-w-0 flex-col items-center gap-1.5'
                         title={day.date}
+                        aria-current={
+                          index === activity.length - 1 ? 'date' : undefined
+                        }
                       >
                         <div
                           className={cn(
-                            'flex size-8 items-center justify-center rounded-lg border',
+                            'flex aspect-square w-full max-w-8 items-center justify-center rounded-full',
                             day.active
-                              ? 'border-success/30 bg-success/10 text-success'
-                              : 'text-muted-foreground'
+                              ? 'bg-success/10 text-success'
+                              : 'bg-muted text-muted-foreground',
+                            index === activity.length - 1 &&
+                              'ring-2 ring-warning/60 ring-offset-2 ring-offset-card'
                           )}
                         >
                           {day.active ? (
@@ -1219,16 +1271,16 @@ export function Lottery() {
                       </div>
                     ))}
                   </div>
-                  <div className='mt-auto grid gap-2 border-t pt-3 sm:grid-cols-2'>
+                  <div className='mt-auto grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-2'>
                     {(status?.rules?.streak_rewards || []).map((reward) => (
                       <div
                         key={reward.days}
-                        className='bg-muted/30 rounded-xl border px-3 py-3'
+                        className='rounded-xl bg-amber-50 px-3 py-2 text-amber-950 dark:bg-amber-300/10 dark:text-amber-100'
                       >
                         <span className='text-sm font-medium'>
                           {t('{{days}}-day streak', { days: reward.days })}
                         </span>
-                        <p className='text-muted-foreground mt-0.5 text-xs'>
+                        <p className='mt-0.5 text-xs text-amber-800 dark:text-amber-200'>
                           {t('Reward: {{count}} lottery chances', {
                             count: reward.chances,
                           })}
@@ -1835,37 +1887,16 @@ export function Lottery() {
           </Dialog>
         </CardStaggerContainer>
       </div>
-      <Dialog
-        open={batchResultsOpen}
-        onOpenChange={setBatchResultsOpen}
-        title={t('Batch draw results')}
-        description={t('Completed {{count}} draws · Total reward: {{amount}}', {
-          count: batchDraws.length,
-          amount: formatQuota(batchReward),
-        })}
-        footer={
-          <Button onClick={() => setBatchResultsOpen(false)}>
-            {t('Close')}
-          </Button>
-        }
-      >
-        <ol className='grid gap-2 sm:grid-cols-2'>
-          {batchDraws.map((draw, index) => (
-            <li
-              key={draw.id}
-              data-testid='lottery-batch-result'
-              className='flex min-w-0 items-center justify-between gap-3 rounded-lg border p-3 text-sm'
-            >
-              <span className='text-muted-foreground'>
-                {t('Draw {{number}}', { number: index + 1 })}
-              </span>
-              <strong className='text-end break-words'>
-                {drawResultLabel(draw, t)}
-              </strong>
-            </li>
-          ))}
-        </ol>
-      </Dialog>
+      {batchDraws.length > 0 && (
+        <LotteryBatchResults
+          open={batchResultsOpen}
+          onOpenChange={setBatchResultsOpen}
+          draws={batchDraws}
+          grandPrizeTypes={odds.grandPrizeTypes}
+          reduceMotion={reduceMotion}
+          total={batchReward}
+        />
+      )}
       <LotterySettingsDialog
         open={settingsTab !== null}
         initialTab={settingsTab ?? undefined}

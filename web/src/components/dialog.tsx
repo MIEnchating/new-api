@@ -37,6 +37,7 @@ type DialogProps = React.ComponentProps<typeof DialogRoot> & {
   footer?: React.ReactNode
   contentHeight?: React.CSSProperties['height']
   contentClassName?: string
+  headerActions?: React.ReactNode
   headerClassName?: string
   titleClassName?: string
   descriptionClassName?: string
@@ -54,6 +55,7 @@ export function Dialog({
   footer,
   contentHeight = 'auto',
   contentClassName,
+  headerActions,
   headerClassName,
   titleClassName,
   descriptionClassName,
@@ -88,6 +90,7 @@ export function Dialog({
               {description}
             </DialogDescription>
           ) : null}
+          {headerActions}
         </DialogHeader>
 
         <div

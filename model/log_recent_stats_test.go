@@ -63,10 +63,12 @@ func TestRecentRelayRequestSamplesExcludeProbesAcrossDatabases(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, rows)
 			logs := []Log{
-				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "real", Group: "primary", UseTime: 2},
-				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "failed", Group: "primary", UseTime: 4},
+				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "real", Group: "primary", UseTime: 2, IsStream: true, Other: `{"frt":1137}`},
+				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "failed", Group: "primary", UseTime: 4, IsStream: true, Other: `{"frt":900}`},
 				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "probe", TokenName: "Model test", Group: "primary"},
-				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "named-token", TokenName: "Model test", TokenId: 1, Group: "backup"},
+				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "named-token", TokenName: "Model test", TokenId: 1, Group: "backup", Other: `{"frt":100}`},
+				{CreatedAt: now - 61, Type: LogTypeConsume, RequestId: "missing", IsStream: true, Other: `{"frt":-1000}`},
+				{CreatedAt: now - 62, Type: LogTypeConsume, RequestId: "invalid", IsStream: true, Other: `{"frt":"bad"}`},
 				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "retry", Other: `{"user_visible":false}`},
 				{CreatedAt: now - 3601, Type: LogTypeConsume, RequestId: "expired"},
 				{CreatedAt: now + 1, Type: LogTypeConsume, RequestId: "future"},
@@ -79,7 +81,9 @@ func TestRecentRelayRequestSamplesExcludeProbesAcrossDatabases(t *testing.T) {
 			assert.Equal(t, []RelayRequestSample{
 				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "named-token", Group: "backup"},
 				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "failed", Group: "primary", UseTime: 4},
-				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "real", Group: "primary", UseTime: 2},
+				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "real", Group: "primary", UseTime: 2, TTFTMs: 1137},
+				{CreatedAt: now - 61, Type: LogTypeConsume, RequestId: "missing"},
+				{CreatedAt: now - 62, Type: LogTypeConsume, RequestId: "invalid"},
 			}, rows)
 		})
 	}

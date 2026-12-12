@@ -31,6 +31,7 @@ import { getLobeIcon } from '@/lib/lobe-icon'
 import { resolveModelProvider } from '@/lib/model-provider'
 import { cn } from '@/lib/utils'
 
+import { getReasoningEffortVariant } from '../lib/format'
 import { isResponseModelMismatch } from '../lib/response-model'
 import type { LogOtherData } from '../types'
 import { DetailRow } from './dialogs/log-detail-layout'
@@ -201,6 +202,21 @@ export function ModelBadge(props: ModelBadgeProps) {
         )}
       </PopoverContent>
     </Popover>
+  )
+}
+
+export function ReasoningEffortBadge(props: { effort: string }) {
+  const effort = props.effort.trim()
+  if (!effort) return null
+
+  return (
+    <StatusBadge
+      label={effort}
+      variant={getReasoningEffortVariant(effort)}
+      size='sm'
+      copyable={false}
+      className='h-5 max-w-full self-start px-1.5 text-xs'
+    />
   )
 }
 

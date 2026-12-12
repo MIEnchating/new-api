@@ -32,6 +32,7 @@ function initializeBootstrapTheme(options: {
   systemDark: boolean
   mode?: string
   preset?: string
+  sitePreset?: string
   storageUnavailable?: boolean
 }): Document {
   const indexHtml = readFileSync(resolve('index.html'), 'utf8')
@@ -57,6 +58,9 @@ function initializeBootstrapTheme(options: {
       localStorage: {
         getItem(key: string) {
           if (options.storageUnavailable) throw new Error('Storage unavailable')
+          if (key === 'status') {
+            return JSON.stringify({ color_preset: options.sitePreset })
+          }
           if (key === THEME_STORAGE_KEYS.mode) return options.mode ?? null
           if (key === THEME_STORAGE_KEYS.preset) return options.preset ?? null
           return null
@@ -156,6 +160,27 @@ describe('system branding', () => {
 
     expect(document.body.getAttribute('data-theme-preset')).toBe('ocean-breeze')
   })
+
+  test.each([
+    [undefined, 'orbit', 'orbit'],
+    ['papaya', 'orbit', 'papaya'],
+    ['cobalt', undefined, 'cobalt'],
+    ['cloud-peaks', undefined, 'cloud-peaks'],
+    [undefined, 'cloud-peaks', 'cloud-peaks'],
+    ['default', 'cloud-peaks', null],
+    ['rose-garden', 'cloud-peaks', 'rose-garden'],
+    [undefined, 'unknown', null],
+  ])(
+    'prefers saved preset %s over site preference %s before first paint',
+    (preset, sitePreset, expected) => {
+      const document = initializeBootstrapTheme({
+        preset,
+        sitePreset,
+        systemDark: true,
+      })
+      expect(document.body.getAttribute('data-theme-preset')).toBe(expected)
+    }
+  )
 
   test.each(['ocean-breeze%22%20invalid', 'unknown-preset', 'default'])(
     'ignores invalid saved preset %s before React mounts',

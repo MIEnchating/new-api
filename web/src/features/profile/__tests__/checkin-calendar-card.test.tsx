@@ -19,8 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import i18next from 'i18next'
 import { toast } from 'sonner'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import { toIntlLocale } from '@/i18n/languages'
 
 import { getCheckinStatus, performCheckin } from '../api'
 import { CheckinCalendarCard } from '../components/checkin-calendar-card'
@@ -84,7 +87,12 @@ describe('check-in calendar card', () => {
       const toggle = await screen.findByRole('button', {
         name: /Daily Check-in/,
       })
+      expect(toggle).toHaveAttribute('aria-expanded', String(!checkedToday))
       if (checkedToday) {
+        expect(screen.getAllByText('Checked in')).toHaveLength(1)
+        expect(
+          screen.queryByRole('button', { name: 'Check in now' })
+        ).toBeNull()
         await user.click(toggle)
       }
 
@@ -100,6 +108,87 @@ describe('check-in calendar card', () => {
       }
     }
   )
+
+  it('marks zero-reward dates and lets users navigate months with the keyboard', async () => {
+    vi.setSystemTime(new Date(2026, 11, 12, 12))
+    try {
+      vi.mocked(getCheckinStatus).mockResolvedValue({
+        success: true,
+        data: {
+          enabled: true,
+          stats: {
+            checked_in_today: false,
+            total_checkins: 1,
+            total_quota: 0,
+            checkin_count: 1,
+            records: [{ checkin_date: '2026-12-01', quota_awarded: 0 }],
+          },
+        },
+      })
+      const user = userEvent.setup()
+      renderCheckinCard()
+      const record = await screen.findByRole('button', {
+        name: /December 1, 2026.*Checked in/,
+      })
+      expect(record).toHaveClass('aspect-square')
+      expect(
+        screen.getByText('12', { selector: 'time[aria-current="date"]' })
+      ).toBeVisible()
+      const previous = screen.getByRole('button', { name: 'November 2026' })
+      previous.focus()
+      await user.keyboard('{Enter}')
+      expect(
+        await screen.findByRole('heading', { name: 'November 2026' })
+      ).toBeVisible()
+      expect(screen.queryByRole('button', { name: /Checked in/ })).toBeNull()
+      await user.click(
+        await screen.findByRole('button', { name: 'December 2026' })
+      )
+      expect(
+        await screen.findByRole('heading', { name: 'December 2026' })
+      ).toBeVisible()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('updates the weekday labels with the interface language', async () => {
+    vi.mocked(getCheckinStatus).mockResolvedValue({
+      success: true,
+      data: {
+        enabled: true,
+        stats: {
+          checked_in_today: false,
+          total_checkins: 0,
+          total_quota: 0,
+          checkin_count: 0,
+          records: [],
+        },
+      },
+    })
+    const original = i18next.language
+    renderCheckinCard()
+    try {
+      for (const language of [
+        'zhCN',
+        'zhTW',
+        'en',
+        'fr',
+        'ja',
+        'ru',
+        'vi',
+        'invalid_locale',
+      ]) {
+        await i18next.changeLanguage(language)
+        const sunday = new Intl.DateTimeFormat(toIntlLocale(language), {
+          weekday: 'short',
+        }).format(new Date(2026, 0, 4))
+        expect(await screen.findByText(sunday)).toBeVisible()
+      }
+    } finally {
+      await i18next.changeLanguage(original)
+    }
+  })
 
   it('announces the calendar-month reward and confirms chances when the month is completed', async () => {
     vi.mocked(getCheckinStatus).mockResolvedValue({
@@ -131,16 +220,10 @@ describe('check-in calendar card', () => {
     expect(
       screen.queryByText('Today', { selector: 'span' })
     ).not.toBeInTheDocument()
-    const calendarDates = screen
-      .getAllByRole('button')
-      .filter((button) => /^\d+$/.test(button.textContent ?? ''))
-    expect(calendarDates.length).toBeGreaterThanOrEqual(35)
-    expect(calendarDates.length).toBeLessThanOrEqual(42)
-    expect(
-      calendarDates.every((button) =>
-        button.classList.contains('aspect-square')
-      )
-    ).toBe(true)
+    expect(hint.closest('button')).toBeNull()
+    expect(screen.getByRole('time', { current: 'date' })).toHaveClass(
+      'aspect-square'
+    )
     const collapseButton = screen.getByRole('button', {
       name: /Daily Check-in/,
     })

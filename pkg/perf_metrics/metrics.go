@@ -448,16 +448,23 @@ func QueryCache(hours int, groups []string, includeLegacy bool) (CacheQueryResul
 			hours = 24 * 30
 		}
 		endTs := perfMetricsNow().Unix()
-		startTs := endTs - int64(hours)*3600
+		fromTs := endTs - int64(hours)*3600
+		interval := perf_metrics_setting.GetBucketSeconds()
+		// Include the current partial interval and exclude the prior window's last bucket.
+		startTs := fromTs - fromTs%interval + interval
 		allowedGroups := allowedGroupSet(groups)
 		groupBuckets := map[string]map[int64]counters{}
 
-		rows, err := model.GetPerfMetricCacheBucketsAll(startTs, endTs, groups, includeLegacy)
+		rows, err := model.GetPerfMetricCacheBucketsAll(fromTs, endTs, groups, includeLegacy)
 		if err != nil {
 			return CacheQueryResult{}, err
 		}
 		for _, row := range rows {
-			mergeCacheGroupBucket(groupBuckets, row.Group, row.BucketTs, counters{
+			if row.BucketTs < startTs {
+				continue
+			}
+			// Historical counters can have finer granularity than the current setting.
+			mergeCacheGroupBucket(groupBuckets, row.Group, row.BucketTs-row.BucketTs%interval, counters{
 				requestCount:          row.RequestCount,
 				successCount:          row.SuccessCount,
 				ttftSumMs:             row.TtftSumMs,
@@ -487,7 +494,7 @@ func QueryCache(hours int, groups []string, includeLegacy bool) (CacheQueryResul
 			if snapshot.requestCount == 0 {
 				return true
 			}
-			mergeCacheGroupBucket(groupBuckets, k.group, k.bucketTs, snapshot)
+			mergeCacheGroupBucket(groupBuckets, k.group, k.bucketTs-k.bucketTs%interval, snapshot)
 			return true
 		})
 
@@ -496,6 +503,7 @@ func QueryCache(hours int, groups []string, includeLegacy bool) (CacheQueryResul
 		}
 
 		result := buildCacheQueryResult(groupBuckets)
+		result.BucketSeconds = interval
 		result.StartTs = startTs
 		result.EndTs = endTs
 		return result, nil
@@ -871,8 +879,25 @@ func QueryRecentRequestStatus() (RecentRequestStats, error) {
 	return buildRecentRequestStatus(rows, now), nil
 }
 
+type requestStatusAccumulator struct {
+	RecentRequestStats
+	hourlyTTFT []int64
+}
+
+func (a *requestStatusAccumulator) summary() RecentRequestStats {
+	if n := len(a.hourlyTTFT); n > 0 {
+		slices.Sort(a.hourlyTTFT)
+		// Nearest rank keeps each percentile tied to an observed request.
+		a.OneHour.TTFTP50Ms = a.hourlyTTFT[(n*50-1)/100]
+		a.OneHour.TTFTP90Ms = a.hourlyTTFT[(n*90-1)/100]
+		a.OneHour.TTFTP95Ms = a.hourlyTTFT[(n*95-1)/100]
+	}
+	return a.RecentRequestStats
+}
+
 func buildRecentRequestStatus(rows []model.RelayRequestSample, now int64) RecentRequestStats {
-	stats := RecentRequestStats{ByGroup: make(map[string]RecentRequestStats)}
+	var overall requestStatusAccumulator
+	groups := make(map[string]*requestStatusAccumulator)
 	seen := make(map[string]struct{}, len(rows))
 	// Rows are newest first. Keep the final log for each request, so retries
 	// and duplicate log records never inflate the rate or the timeline.
@@ -885,8 +910,12 @@ func buildRecentRequestStatus(rows []model.RelayRequestSample, now int64) Recent
 		if group == "" {
 			group = "default"
 		}
-		groupStats := stats.ByGroup[group]
-		for _, target := range []*RecentRequestStats{&stats, &groupStats} {
+		groupStats := groups[group]
+		if groupStats == nil {
+			groupStats = &requestStatusAccumulator{}
+			groups[group] = groupStats
+		}
+		for _, target := range []*requestStatusAccumulator{&overall, groupStats} {
 			for _, window := range []struct {
 				seconds int64
 				stats   *RequestWindowStats
@@ -898,6 +927,13 @@ func buildRecentRequestStatus(rows []model.RelayRequestSample, now int64) Recent
 				value.RequestCount++
 				if row.Type == model.LogTypeConsume {
 					value.SuccessCount++
+					if row.TTFTMs > 0 {
+						value.TTFTCount++
+						value.AvgTTFTMs += (float64(row.TTFTMs) - value.AvgTTFTMs) / float64(value.TTFTCount)
+						if value == &target.OneHour {
+							target.hourlyTTFT = append(target.hourlyTTFT, row.TTFTMs)
+						}
+					}
 				} else {
 					value.FailureCount++
 				}
@@ -912,7 +948,11 @@ func buildRecentRequestStatus(rows []model.RelayRequestSample, now int64) Recent
 				Time: row.CreatedAt, LatencyMs: max(row.UseTime, 0) * 1000, Success: row.Type == model.LogTypeConsume,
 			})
 		}
-		stats.ByGroup[group] = groupStats
+	}
+	stats := overall.summary()
+	stats.ByGroup = make(map[string]RecentRequestStats, len(groups))
+	for group, value := range groups {
+		stats.ByGroup[group] = value.summary()
 	}
 	return stats
 }

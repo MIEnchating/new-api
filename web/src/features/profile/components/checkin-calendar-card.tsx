@@ -16,23 +16,37 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import {
   CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
-  Sparkles,
+  Check,
+  CircleCheck,
+  Info,
 } from 'lucide-react'
 import { useEffect, useState, useMemo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { AliyunCaptchaButton } from '@/components/aliyun-captcha'
 import { Dialog } from '@/components/dialog'
 import { Turnstile } from '@/components/turnstile'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
+import {
+  Card,
+  CardHeader,
+  CardContent,
+  CardDescription,
+  CardFooter,
+} from '@/components/ui/card'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@/components/ui/collapsible'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -41,8 +55,11 @@ import {
   TooltipTrigger,
   TooltipProvider,
 } from '@/components/ui/tooltip'
+import type { AliyunCaptchaConfig } from '@/features/auth/types'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatQuotaWithCurrency } from '@/lib/currency'
 import dayjs from '@/lib/dayjs'
+import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -52,37 +69,37 @@ import type { CheckinRecord } from '../types'
 
 interface CheckinCalendarCardProps {
   checkinEnabled: boolean
+  aliyunCaptcha?: AliyunCaptchaConfig
   turnstileEnabled: boolean
   turnstileSiteKey: string
 }
 
 export function CheckinCalendarCard({
   checkinEnabled,
+  aliyunCaptcha,
   turnstileEnabled,
   turnstileSiteKey,
 }: CheckinCalendarCardProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.language)
   const [currentMonth, setCurrentMonth] = useState(() => {
     const now = new Date()
     return new Date(now.getFullYear(), now.getMonth(), 1)
   })
   const [checkinLoading, setCheckinLoading] = useState(false)
   const [turnstileModalVisible, setTurnstileModalVisible] = useState(false)
-  const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
+  const [captchaWidgetKey, setCaptchaWidgetKey] = useState(0)
   const [initialLoaded, setInitialLoaded] = useState(false)
   const [collapsed, setCollapsed] = useState<boolean>(false)
 
-  const currentMonthStr = useMemo(() => {
-    const y = currentMonth.getFullYear()
-    const m = String(currentMonth.getMonth() + 1).padStart(2, '0')
-    return `${y}-${m}`
-  }, [currentMonth])
+  const currentMonthStr = dayjs(currentMonth).format('YYYY-MM')
 
   // Fetch checkin status
   /* eslint-disable @tanstack/query/exhaustive-deps */
   const {
     data: checkinData,
     isLoading,
+    isPlaceholderData,
     refetch,
   } = useQuery({
     queryKey: ['checkin-status', currentMonthStr],
@@ -95,6 +112,7 @@ export function CheckinCalendarCard({
     },
     enabled: checkinEnabled,
     staleTime: 30000,
+    placeholderData: keepPreviousData,
   })
   /* eslint-enable @tanstack/query/exhaustive-deps */
 
@@ -115,11 +133,7 @@ export function CheckinCalendarCard({
     )
   }, [checkinData?.stats?.records])
 
-  const todayString = useMemo(() => {
-    const d = new Date()
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-  }, [])
-
+  const todayString = dayjs().format('YYYY-MM-DD')
   const checkedToday = checkinData?.stats?.checked_in_today === true
   const todayAward = checkinRecordsMap[todayString]
 
@@ -167,95 +181,88 @@ export function CheckinCalendarCard({
             return
           }
           if (token && shouldTriggerTurnstile(res.message)) {
-            setTurnstileWidgetKey((v) => v + 1)
+            setCaptchaWidgetKey((v) => v + 1)
           }
           handleServerError(res, t('Check-in failed'))
         }
       } catch (error) {
         handleServerError(error, t('Check-in failed'))
       } finally {
+        if (aliyunCaptcha) setCaptchaWidgetKey((v) => v + 1)
         setCheckinLoading(false)
       }
     },
-    [refetch, shouldTriggerTurnstile, t, turnstileSiteKey]
+    [aliyunCaptcha, refetch, shouldTriggerTurnstile, t, turnstileSiteKey]
   )
 
-  const handlePrevMonth = () => {
-    setCurrentMonth(
-      new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1, 1)
-    )
-  }
-
-  const handleNextMonth = () => {
-    setCurrentMonth(
-      new Date(currentMonth.getFullYear(), currentMonth.getMonth() + 1, 1)
-    )
-  }
-
-  // Build calendar grid
-  const calendarDays = useMemo(() => {
-    const year = currentMonth.getFullYear()
-    const month = currentMonth.getMonth()
-    const firstDay = new Date(year, month, 1)
-    const lastDay = new Date(year, month + 1, 0)
-    const daysInMonth = lastDay.getDate()
-    const startDayOfWeek = firstDay.getDay() // 0 = Sunday
-
-    const days: Array<{ date: Date; isCurrentMonth: boolean }> = []
-
-    // Fill leading empty days
-    for (let i = 0; i < startDayOfWeek; i++) {
-      const d = new Date(year, month, -startDayOfWeek + i + 1)
-      days.push({ date: d, isCurrentMonth: false })
-    }
-
-    // Fill current month days
-    for (let i = 1; i <= daysInMonth; i++) {
-      days.push({ date: new Date(year, month, i), isCurrentMonth: true })
-    }
-
-    // Fill trailing empty days to complete the grid
-    const remaining = 7 - (days.length % 7)
-    if (remaining < 7) {
-      for (let i = 1; i <= remaining; i++) {
-        days.push({ date: new Date(year, month + 1, i), isCurrentMonth: false })
-      }
-    }
-
-    return days
-  }, [currentMonth])
-
-  const weekDays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
+  const previousMonth = dayjs(currentMonth).subtract(1, 'month').toDate()
+  const nextMonth = dayjs(currentMonth).add(1, 'month').toDate()
+  const monthLabel = new Intl.DateTimeFormat(locale, {
+    year: 'numeric',
+    month: 'long',
+  })
+  const dateLabel = new Intl.DateTimeFormat(locale, { dateStyle: 'long' })
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short' })
+  const firstSunday = dayjs(currentMonth).subtract(currentMonth.getDay(), 'day')
+  const weeks = Math.ceil(
+    (currentMonth.getDay() + dayjs(currentMonth).daysInMonth()) / 7
+  )
+  const calendarDays = Array.from({ length: weeks * 7 }, (_, i) =>
+    firstSunday.add(i, 'day')
+  )
 
   if (!checkinEnabled) {
     return null
   }
 
-  if (isLoading) {
+  if (isLoading && !initialLoaded) {
     return (
-      <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-        <div className='p-6'>
-          <div className='flex items-start justify-between gap-4'>
-            <div className='flex items-center gap-3'>
-              <Skeleton className='h-10 w-10 rounded-xl' />
-              <div className='space-y-2'>
-                <Skeleton className='h-5 w-32' />
-                <Skeleton className='h-3 w-56' />
-              </div>
-            </div>
-            <Skeleton className='h-9 w-28 rounded-md' />
-          </div>
+      <Card data-card-hover='false' className='gap-3 p-4'>
+        <div className='flex items-center justify-between gap-3'>
+          <Skeleton className='h-9 w-1/2' />
+          <Skeleton className='h-9 w-1/4' />
         </div>
+        <Skeleton className='h-4 w-full' />
+        <Skeleton className='h-4 w-2/3' />
       </Card>
     )
   }
 
-  let checkinButtonLabel = t('Check in now')
-  if (checkinLoading) {
-    checkinButtonLabel = t('Loading...')
-  } else if (checkedToday) {
-    checkinButtonLabel = t('Checked in')
-  }
+  const stats = [
+    {
+      label: t('Total check-ins'),
+      value: formatNumber(checkinData?.stats?.total_checkins ?? 0, locale),
+    },
+    {
+      label: t('This month'),
+      value: formatQuotaWithCurrency(monthlyQuota, { digitsLarge: 0 }),
+    },
+    {
+      label: t('Total earned'),
+      value: formatQuotaWithCurrency(checkinData?.stats?.total_quota ?? 0, {
+        digitsLarge: 0,
+      }),
+    },
+  ]
+
+  const checkinButton = aliyunCaptcha ? (
+    <AliyunCaptchaButton
+      key={captchaWidgetKey}
+      config={aliyunCaptcha}
+      disabled={checkinLoading || isPlaceholderData}
+      label={t('Check in now')}
+      onVerify={doCheckin}
+    />
+  ) : (
+    <Button
+      size='lg'
+      className='h-auto min-h-9 max-w-full px-4 py-1.5 whitespace-normal'
+      onClick={() => doCheckin()}
+      disabled={checkinLoading || isPlaceholderData}
+    >
+      {checkinLoading ? t('Loading...') : t('Check in now')}
+    </Button>
+  )
 
   return (
     <TooltipProvider delay={100}>
@@ -264,7 +271,7 @@ export function CheckinCalendarCard({
         onOpenChange={(open) => {
           setTurnstileModalVisible(open)
           if (!open) {
-            setTurnstileWidgetKey((v) => v + 1)
+            setCaptchaWidgetKey((v) => v + 1)
           }
         }}
         title={t('Security Check')}
@@ -277,218 +284,199 @@ export function CheckinCalendarCard({
         </div>
         <div className='flex justify-center py-4'>
           <Turnstile
-            key={turnstileWidgetKey}
+            key={captchaWidgetKey}
             siteKey={turnstileSiteKey}
             onVerify={(token) => {
               doCheckin(token)
             }}
             onExpire={() => {
-              setTurnstileWidgetKey((v) => v + 1)
+              setCaptchaWidgetKey((v) => v + 1)
             }}
           />
         </div>
       </Dialog>
 
-      <Card data-card-hover='false' className='gap-0 overflow-hidden py-0'>
-        {/* Header */}
-        <div className='border-b p-4 sm:p-5'>
-          <div className='grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-3 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-3'>
-            <IconBadge
-              tone='primary'
-              size='lg'
-              className='row-span-2 sm:row-span-1 sm:mt-0.5'
-            >
-              <CalendarDays strokeWidth={2} />
-            </IconBadge>
-            <button
-              type='button'
-              className='min-w-0 rounded-lg text-left whitespace-normal outline-none'
-              onClick={() => setCollapsed((v) => !v)}
-              aria-expanded={!collapsed}
-            >
-              <div className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
-                <h3 className='text-base font-semibold tracking-tight sm:text-lg'>
+      <Card data-card-hover='false' className='@container gap-0 py-0'>
+        <Collapsible
+          open={!collapsed}
+          onOpenChange={(open) => setCollapsed(!open)}
+        >
+          <CardHeader className='gap-2.5 p-4 @sm:p-5'>
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+              <h3 className='min-w-0'>
+                <CollapsibleTrigger className='group focus-visible:ring-ring flex max-w-full items-center gap-2 rounded-lg text-start text-base font-semibold wrap-anywhere outline-none focus-visible:ring-2'>
+                  <IconBadge tone='primary' size='title'>
+                    <CalendarDays />
+                  </IconBadge>
                   {t('Daily Check-in')}
-                </h3>
-                {checkedToday && (
-                  <span className='bg-success/10 text-success inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium sm:text-xs'>
-                    <Sparkles className='size-3' />
+                  <ChevronDown
+                    aria-hidden
+                    className='text-muted-foreground size-4 shrink-0 group-aria-expanded:rotate-180 motion-safe:transition-transform'
+                  />
+                </CollapsibleTrigger>
+              </h3>
+              {checkedToday ? (
+                <div className='flex min-w-0 flex-wrap items-center gap-2'>
+                  <Badge
+                    variant='secondary'
+                    className='bg-success/10 h-auto max-w-full py-1 whitespace-normal'
+                  >
+                    <CircleCheck aria-hidden />
                     {t('Checked in')}
-                  </span>
-                )}
-                <span className='text-muted-foreground inline-flex items-center'>
-                  {collapsed ? (
-                    <ChevronDown className='size-4' />
-                  ) : (
-                    <ChevronUp className='size-4' />
-                  )}
-                </span>
-              </div>
-              <p className='text-muted-foreground mt-1 text-xs leading-relaxed break-words sm:text-sm'>
-                {checkedToday && todayAward !== undefined
-                  ? `${t('Today')} +${formatQuotaWithCurrency(todayAward)}`
-                  : t(
-                      'Daily check-ins earn random quota rewards. A full calendar month also earns 10 lottery chances.'
-                    )}
-              </p>
-            </button>
-            <Button
-              onClick={() => doCheckin()}
-              disabled={checkinLoading || checkedToday}
-              size='sm'
-              className='col-span-2 w-full sm:col-start-3 sm:row-span-2 sm:row-start-1 sm:w-auto sm:self-center'
-            >
-              {checkinButtonLabel}
-            </Button>
-          </div>
-        </div>
-
-        {!collapsed ? (
-          <>
-            {/* Stats */}
-            <div className='grid grid-cols-3 divide-x border-b'>
-              <div className='min-w-0 px-2 py-3 text-center sm:px-4 sm:py-4'>
-                <div className='text-lg font-semibold tracking-tight tabular-nums sm:text-2xl'>
-                  {checkinData?.stats?.total_checkins || 0}
-                </div>
-                <div className='text-muted-foreground mt-0.5 text-[10px] leading-tight font-medium sm:mt-1 sm:text-xs'>
-                  {t('Total check-ins')}
-                </div>
-              </div>
-              <div className='min-w-0 px-2 py-3 text-center sm:px-4 sm:py-4'>
-                <div className='text-lg font-semibold tracking-tight tabular-nums sm:text-2xl'>
-                  {formatQuotaWithCurrency(monthlyQuota, { digitsLarge: 0 })}
-                </div>
-                <div className='text-muted-foreground mt-0.5 text-[10px] leading-tight font-medium sm:mt-1 sm:text-xs'>
-                  {t('This month')}
-                </div>
-              </div>
-              <div className='min-w-0 px-2 py-3 text-center sm:px-4 sm:py-4'>
-                <div className='text-lg font-semibold tracking-tight tabular-nums sm:text-2xl'>
-                  {formatQuotaWithCurrency(
-                    checkinData?.stats?.total_quota || 0,
-                    {
-                      digitsLarge: 0,
-                    }
+                  </Badge>
+                  {todayAward !== undefined && (
+                    <span className='text-sm font-semibold wrap-anywhere tabular-nums'>
+                      <span className='sr-only'>{t('Today')} </span>+
+                      {formatQuotaWithCurrency(todayAward)}
+                    </span>
                   )}
                 </div>
-                <div className='text-muted-foreground mt-0.5 text-[10px] leading-tight font-medium sm:mt-1 sm:text-xs'>
-                  {t('Total earned')}
-                </div>
-              </div>
+              ) : (
+                checkinButton
+              )}
             </div>
-
-            {/* Calendar */}
-            <div className='p-4 sm:p-5'>
-              <div className='space-y-3'>
-                {/* Month navigation */}
-                <div className='flex items-center justify-between'>
-                  <h4 className='text-xs font-semibold sm:text-sm'>
-                    {dayjs(currentMonth).format('YYYY-MM')}
-                  </h4>
-                  <div className='flex items-center gap-0.5 sm:gap-1'>
-                    <Button
-                      variant='ghost'
-                      size='icon'
-                      className='h-7 w-7 sm:h-8 sm:w-8'
-                      onClick={handlePrevMonth}
-                    >
-                      <ChevronLeft className='h-3.5 w-3.5 sm:h-4 sm:w-4' />
-                    </Button>
-                    <Button
-                      variant='ghost'
-                      size='icon'
-                      className='h-7 w-7 sm:h-8 sm:w-8'
-                      onClick={handleNextMonth}
-                    >
-                      <ChevronRight className='h-3.5 w-3.5 sm:h-4 sm:w-4' />
-                    </Button>
+            {(!collapsed || !checkedToday) && (
+              <CardDescription className='text-[13px] leading-relaxed text-balance wrap-anywhere'>
+                {t(
+                  'Daily check-ins earn random quota rewards. A full calendar month also earns 10 lottery chances.'
+                )}
+              </CardDescription>
+            )}
+          </CardHeader>
+          <CollapsibleContent>
+            <CardContent className='pb-4 @sm:px-5'>
+              <dl className='bg-muted/50 grid grid-cols-3 divide-x rounded-lg py-3 text-center'>
+                {stats.map((stat) => (
+                  <div
+                    key={stat.label}
+                    className='flex min-w-0 flex-col gap-1 px-1.5 wrap-anywhere'
+                  >
+                    <dt className='text-muted-foreground text-xs'>
+                      {stat.label}
+                    </dt>
+                    <dd className='mt-auto text-base font-semibold tabular-nums @xs:text-lg'>
+                      {isPlaceholderData ? (
+                        <Skeleton className='mx-auto h-6 w-2/3' />
+                      ) : (
+                        stat.value
+                      )}
+                    </dd>
                   </div>
+                ))}
+              </dl>
+              <div className='mx-auto mt-4 max-w-md'>
+                <div className='flex items-center justify-between gap-2'>
+                  <Button
+                    variant='ghost'
+                    size='icon'
+                    aria-label={monthLabel.format(previousMonth)}
+                    onClick={() => setCurrentMonth(previousMonth)}
+                  >
+                    <ChevronLeft aria-hidden />
+                  </Button>
+                  <h4
+                    aria-live='polite'
+                    className='text-center text-sm font-semibold'
+                  >
+                    {monthLabel.format(currentMonth)}
+                  </h4>
+                  <Button
+                    variant='ghost'
+                    size='icon'
+                    aria-label={monthLabel.format(nextMonth)}
+                    onClick={() => setCurrentMonth(nextMonth)}
+                  >
+                    <ChevronRight aria-hidden />
+                  </Button>
                 </div>
-
-                {/* Calendar grid */}
-                <div className='grid grid-cols-7 gap-1 sm:gap-1.5'>
-                  {/* Week day headers */}
-                  {weekDays.map((day) => (
-                    <div
-                      key={day}
-                      className='text-muted-foreground flex aspect-square max-h-9 items-center justify-center text-[10px] font-medium sm:text-xs'
+                <div
+                  aria-busy={isPlaceholderData}
+                  className='mt-2 grid grid-cols-7 justify-items-center gap-x-1 gap-y-1.5'
+                >
+                  {calendarDays.slice(0, 7).map((date) => (
+                    <span
+                      key={date.day()}
+                      className='text-muted-foreground pb-1 text-xs font-medium'
                     >
-                      {day}
-                    </div>
+                      {weekday.format(date.toDate())}
+                    </span>
                   ))}
-
-                  {/* Calendar days */}
-                  {calendarDays.map((dayObj) => {
-                    const dateStr = `${dayObj.date.getFullYear()}-${String(
-                      dayObj.date.getMonth() + 1
-                    ).padStart(2, '0')}-${String(
-                      dayObj.date.getDate()
-                    ).padStart(2, '0')}`
-                    const isToday = dateStr === todayString
-                    const quotaAwarded = checkinRecordsMap[dateStr]
-                    const isCheckedIn = quotaAwarded !== undefined
-                    const dayNum = dayObj.date.getDate()
-
-                    const dayButton = (
-                      <Button
-                        key={dateStr}
-                        variant={isToday ? 'default' : 'ghost'}
-                        disabled={!dayObj.isCurrentMonth}
-                        className={cn(
-                          'relative flex aspect-square h-auto max-h-10 w-full flex-col items-center justify-center rounded-lg px-0 text-xs font-medium sm:text-sm',
-                          !dayObj.isCurrentMonth &&
-                            'text-muted-foreground/40 cursor-default',
-                          !isToday && isCheckedIn && 'font-semibold'
-                        )}
-                      >
-                        <span className='tabular-nums'>{dayNum}</span>
-                        {isCheckedIn && !isToday && (
-                          <span className='bg-success absolute bottom-0.5 size-1 rounded-full sm:bottom-1' />
-                        )}
-                      </Button>
+                  {calendarDays.map((date) => {
+                    const dateStr = date.format('YYYY-MM-DD')
+                    const outside = date.month() !== currentMonth.getMonth()
+                    const isToday = !outside && dateStr === todayString
+                    const award = checkinRecordsMap[dateStr]
+                    const checked = !outside && award !== undefined
+                    const cellClass = cn(
+                      'relative flex aspect-square w-full max-w-10 items-center justify-center rounded-lg text-sm tabular-nums',
+                      outside && 'text-muted-foreground/45',
+                      isToday &&
+                        'bg-primary text-primary-foreground font-semibold',
+                      checked &&
+                        !isToday &&
+                        'bg-success/10 hover:bg-success/20 font-medium'
                     )
-
-                    if (isCheckedIn && dayObj.isCurrentMonth) {
+                    if (!checked) {
                       return (
-                        <Tooltip key={dateStr}>
-                          <TooltipTrigger render={dayButton} />
-                          <TooltipContent>
-                            <div className='text-xs'>
-                              <div className='font-medium'>
-                                {t('Checked in')}
-                              </div>
-                              <div className='text-muted-foreground mt-0.5'>
-                                +{formatQuotaWithCurrency(quotaAwarded)}
-                              </div>
-                            </div>
-                          </TooltipContent>
-                        </Tooltip>
+                        <time
+                          key={dateStr}
+                          dateTime={dateStr}
+                          aria-hidden={outside}
+                          aria-current={isToday ? 'date' : undefined}
+                          className={cellClass}
+                        >
+                          {date.date()}
+                        </time>
                       )
                     }
-
-                    return dayButton
+                    const reward = `+${formatQuotaWithCurrency(award)}`
+                    return (
+                      <Tooltip key={dateStr}>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              variant={isToday ? 'default' : 'ghost'}
+                              aria-current={isToday ? 'date' : undefined}
+                              aria-label={`${dateLabel.format(date.toDate())} · ${t('Checked in')} · ${reward}`}
+                              className={cn(
+                                cellClass,
+                                'h-auto flex-col gap-0 border-0 p-0 leading-none'
+                              )}
+                            />
+                          }
+                        >
+                          {date.date()}
+                          <Check
+                            aria-hidden
+                            strokeWidth={3}
+                            className={cn(
+                              'size-2.5',
+                              !isToday && 'text-success'
+                            )}
+                          />
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          {t('Checked in')} · {reward}
+                        </TooltipContent>
+                      </Tooltip>
+                    )
                   })}
                 </div>
-
-                <p className='text-muted-foreground border-t pt-3 text-center text-xs leading-relaxed'>
-                  {t('You can only check in once per day')}
-                </p>
-                <div className='bg-muted/30 text-muted-foreground rounded-lg border p-3 text-xs leading-relaxed'>
-                  <ul className='list-disc space-y-1 pl-4'>
-                    <li>
-                      {t('Check in daily to receive random quota rewards')}
-                    </li>
-                    <li>
-                      {t('Rewards will be added directly to your balance')}
-                    </li>
-                    <li>{t('Do not repeat check-in; only once per day')}</li>
-                  </ul>
-                </div>
               </div>
-            </div>
-          </>
-        ) : null}
+            </CardContent>
+            <CardFooter className='flex-col items-start gap-1.5 px-4 py-3 text-xs leading-relaxed @sm:px-5'>
+              <p className='flex items-start gap-1.5 font-medium'>
+                <Info aria-hidden className='mt-0.5 size-3.5 shrink-0' />
+                {t('You can only check in once per day')}
+              </p>
+              <ul className='text-muted-foreground flex list-disc flex-col gap-0.5 ps-5'>
+                <li>{t('Check in daily to receive random quota rewards')}</li>
+                <li>{t('Rewards will be added directly to your balance')}</li>
+                <li>{t('Do not repeat check-in; only once per day')}</li>
+              </ul>
+            </CardFooter>
+          </CollapsibleContent>
+        </Collapsible>
       </Card>
     </TooltipProvider>
   )

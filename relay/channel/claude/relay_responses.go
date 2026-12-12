@@ -160,7 +160,7 @@ func ClaudeResponsesStreamHandler(c *gin.Context, resp *http.Response, info *rel
 				return
 			}
 		}
-	})
+	}, helper.WithFirstResponsePredicate(helper.HasClaudeOutput))
 	if streamErr != nil {
 		return nil, streamErr
 	}

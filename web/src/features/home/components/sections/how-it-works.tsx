@@ -30,15 +30,9 @@ import {
   AccordionTrigger,
 } from '@/components/ui/accordion'
 import { Button } from '@/components/ui/button'
-import { useStatus } from '@/hooks/use-status'
 
-import { HeroTerminalDemo } from '../hero-terminal-demo'
-
-export function HowItWorks() {
+export function HowItWorks({ docsUrl }: { docsUrl: string }) {
   const { t } = useTranslation()
-  const { status } = useStatus()
-  const docsUrl =
-    (status?.docs_link as string | undefined) || 'https://docs.newapi.pro'
   const steps = [
     {
       title: t('Create an API key'),
@@ -55,26 +49,58 @@ export function HowItWorks() {
       ),
     },
   ]
+  const questions = [
+    {
+      question: t('Can I keep my current SDK?'),
+      answer: t(
+        'If your SDK supports a custom base URL, set the gateway address, key and model ID. Test one request with the matching API example before switching traffic.'
+      ),
+    },
+    {
+      question: t('How can I estimate monthly costs?'),
+      answer: t(
+        'Run a sample of typical requests. Divide the logged cost by the number of requests, then multiply by your expected monthly volume. Repeat for each model.'
+      ),
+    },
+    {
+      question: t('How do I run a limited pilot?'),
+      answer: t(
+        'Create a separate key with an expiry date, a limited quota and only the models needed for the pilot. Review usage before expanding access.'
+      ),
+    },
+  ]
   return (
     <section
-      className='home-integration px-6 py-16 sm:px-8 lg:py-20'
+      className='home-integration mx-auto grid max-w-7xl gap-10 px-5 py-12 sm:px-8 lg:grid-cols-2 lg:gap-16 lg:px-16 lg:py-16'
       aria-labelledby='home-integration-title'
     >
-      <div className='mx-auto max-w-6xl'>
-        <AnimateInView className='flex flex-col justify-between gap-6 sm:flex-row sm:items-end'>
-          <div>
-            <p className='home-eyebrow mb-4'>{t('How It Works')}</p>
-            <h2
-              id='home-integration-title'
-              className='text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl'
-            >
-              {t('Three steps to get started')}
-            </h2>
-          </div>
+      <AnimateInView>
+        <h2 id='home-integration-title' className='text-3xl font-semibold'>
+          {t('Three steps to get started')}
+        </h2>
+        <ol className='home-steps mt-7 grid gap-5'>
+          {steps.map((step, index) => (
+            <li key={step.title} className='relative flex gap-4'>
+              <span
+                className='home-step-number grid size-9 shrink-0 place-items-center rounded-full border font-mono text-sm'
+                aria-hidden='true'
+              >
+                0{index + 1}
+              </span>
+              <div>
+                <h3 className='font-semibold'>{step.title}</h3>
+                <p className='text-muted-foreground mt-1 text-sm leading-6'>
+                  {step.desc}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ol>
+        <div className='mt-6 flex flex-wrap gap-x-5 gap-y-2'>
           <Button
             role='link'
             variant='outline'
-            className='h-11 w-fit gap-2 rounded-xl px-5 has-data-[icon=inline-end]:pr-5'
+            className='h-auto min-h-10 max-w-full px-4 whitespace-normal'
             render={
               docsUrl.startsWith('http') ? (
                 <a href={docsUrl} target='_blank' rel='noopener noreferrer' />
@@ -83,85 +109,69 @@ export function HowItWorks() {
               )
             }
           >
-            {t('Read the documentation')}
-            <ArrowUpRight data-icon='inline-end' />
+            {t('Read the documentation')} <ArrowUpRight aria-hidden='true' />
           </Button>
-        </AnimateInView>
-        <ol className='home-steps mt-12 grid gap-8 md:grid-cols-3 md:gap-10'>
-          {steps.map((step, index) => (
-            <AnimateInView
-              as='li'
-              key={step.title}
-              delay={index * 100}
-              className='relative'
-            >
-              <span
-                className='home-step-number mb-6 inline-flex size-11 items-center justify-center rounded-xl border font-mono text-sm'
-                aria-hidden='true'
-              >
-                0{index + 1}
-              </span>
-              <h3 className='text-lg font-semibold'>{step.title}</h3>
-              <p className='text-muted-foreground mt-3 max-w-xs text-base leading-8'>
-                {step.desc}
-              </p>
-            </AnimateInView>
-          ))}
-        </ol>
-        <div className='bg-background border-border/60 mt-12 overflow-hidden rounded-2xl border'>
-          <Accordion className='px-5 sm:px-7'>
-            <AccordionItem value='api-example'>
-              <AccordionTrigger className='items-center py-5 hover:no-underline'>
-                <span className='flex items-center gap-3'>
-                  <Code2 className='text-primary size-5' aria-hidden='true' />
-                  {t('View API example')}
-                </span>
+          <Button
+            role='link'
+            variant='link'
+            className='h-auto min-h-10 max-w-full px-0 whitespace-normal'
+            render={<a href='#home-api-example' />}
+          >
+            <Code2 aria-hidden='true' />
+            {t('View API example')}
+          </Button>
+        </div>
+      </AnimateInView>
+      <AnimateInView delay={100} className='min-w-0'>
+        <h2 className='text-3xl font-semibold'>{t('FAQ')}</h2>
+        <Accordion className='mt-3'>
+          {questions.map((item) => (
+            <AccordionItem key={item.question} value={item.question}>
+              <AccordionTrigger className='items-center py-5 text-base'>
+                {item.question}
               </AccordionTrigger>
-              <AccordionContent className='pb-6'>
-                <HeroTerminalDemo />
+              <AccordionContent className='text-muted-foreground pb-5 leading-7'>
+                {item.answer}
               </AccordionContent>
             </AccordionItem>
-          </Accordion>
-          <div className='border-border/60 flex flex-col justify-between gap-5 border-t px-5 py-6 sm:px-7 lg:flex-row lg:items-center'>
-            <div className='max-w-lg'>
-              <p className='text-sm font-medium'>
-                {t('Supported Applications')}
-              </p>
-              <p className='text-muted-foreground mt-2 text-xs leading-6'>
-                {t(
-                  'Supports one-click configuration and perfectly adapts to NewAPI multi-protocol configuration.'
-                )}
-              </p>
-            </div>
-            <div className='flex flex-wrap gap-x-6 gap-y-4'>
-              <a
-                href='https://cherry-ai.com'
-                target='_blank'
-                rel='noopener noreferrer'
-                className='flex items-center gap-2 text-sm hover:underline'
-              >
-                <ProviderBadge
-                  label='Cherry Studio'
-                  iconNode={<CherryStudio size={18} />}
-                  colorText={false}
-                  type='text'
-                  copyable={false}
-                />
-                <ArrowUpRight className='size-3.5' aria-hidden='true' />
-              </a>
-              <a
-                href='https://ccswitch.io'
-                target='_blank'
-                rel='noopener noreferrer'
-                className='flex items-center gap-2 text-sm hover:underline'
-              >
-                CC Switch
-                <ArrowUpRight className='size-3.5' aria-hidden='true' />
-              </a>
-            </div>
-          </div>
+          ))}
+        </Accordion>
+        <div className='border-border flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-6'>
+          <p className='text-muted-foreground text-sm'>
+            {t('Supported Applications')}
+          </p>
+          <a
+            href='https://cherry-ai.com'
+            target='_blank'
+            rel='noopener noreferrer'
+            className='flex items-center gap-2 text-sm hover:underline'
+          >
+            <ProviderBadge
+              label='Cherry Studio'
+              iconNode={<CherryStudio size={18} />}
+              colorText={false}
+              type='text'
+              copyable={false}
+            />
+            <ArrowUpRight className='size-3.5' aria-hidden='true' />
+          </a>
+          <a
+            href='https://ccswitch.io'
+            target='_blank'
+            rel='noopener noreferrer'
+            className='flex items-center gap-2 text-sm hover:underline'
+          >
+            <img alt='' className='size-5' src='/images/cc-switch.png' /> CC
+            Switch
+            <ArrowUpRight className='size-3.5' aria-hidden='true' />
+          </a>
         </div>
-      </div>
+        <p className='text-muted-foreground mt-2 text-xs leading-5'>
+          {t(
+            'Supports one-click configuration and perfectly adapts to NewAPI multi-protocol configuration.'
+          )}
+        </p>
+      </AnimateInView>
     </section>
   )
 }

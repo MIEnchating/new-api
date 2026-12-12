@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -24,6 +25,7 @@ import { toast } from 'sonner'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import {
   deleteIntelligenceRecord,
   retryIntelligenceModel,
@@ -41,6 +43,10 @@ export function IntelligenceHistory(props: { history: IntelligenceTask[] }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const client = useQueryClient()
+  const [collapsed, setCollapsed] = useState(new Set<string>())
+  const allCollapsed = props.history.every((task) =>
+    collapsed.has(task.task_id)
+  )
   const [selected, setSelected] = useState<IntelligenceTask | null>(null)
   const [retryTarget, setRetryTarget] = useState<{
     task: IntelligenceTask
@@ -93,17 +99,39 @@ export function IntelligenceHistory(props: { history: IntelligenceTask[] }) {
   return (
     <section
       aria-label={t('Intelligence test history')}
-      className='@container/history flex min-w-0 flex-col gap-4'
+      className='@container/history flex min-w-0 flex-col gap-3'
     >
-      <header className='flex flex-col gap-1.5'>
+      <header className='flex flex-wrap items-center justify-between gap-2'>
         <div className='flex items-center gap-2'>
-          <h3 className='text-sm font-semibold'>
+          <h3 className='text-base font-semibold'>
             {t('Intelligence test history')}
           </h3>
           <Badge variant='secondary' className='tabular-nums'>
             {formatNumber(props.history.length, locale)}
           </Badge>
         </div>
+        {props.history.length > 1 && (
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            className='h-7 text-xs'
+            onClick={() =>
+              setCollapsed(
+                new Set(
+                  allCollapsed ? [] : props.history.map((task) => task.task_id)
+                )
+              )
+            }
+          >
+            {allCollapsed ? (
+              <ChevronsUpDown aria-hidden='true' />
+            ) : (
+              <ChevronsDownUp aria-hidden='true' />
+            )}
+            {allCollapsed ? t('Expand all') : t('Collapse all')}
+          </Button>
+        )}
       </header>
       {props.history.length === 0 ? (
         <EmptyState title={t('No intelligence test results yet')} bordered />
@@ -112,6 +140,15 @@ export function IntelligenceHistory(props: { history: IntelligenceTask[] }) {
           {props.history.map((task) => (
             <IntelligenceHistoryRun
               key={task.task_id}
+              open={!collapsed.has(task.task_id)}
+              onOpenChange={(open) =>
+                setCollapsed((current) => {
+                  const next = new Set(current)
+                  if (open) next.delete(task.task_id)
+                  else next.add(task.task_id)
+                  return next
+                })
+              }
               task={queued?.before === task ? queued.after : task}
               deleting={remove.isPending || retry.isPending}
               onRetry={(target) => setRetryTarget({ task, target })}

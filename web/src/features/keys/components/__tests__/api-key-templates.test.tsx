@@ -150,6 +150,55 @@ test('ordinary users can manage templates with the key drawer mounted without pr
   expect(screen.queryByText('sk-first')).not.toBeInTheDocument()
 })
 
+test('switching personal templates preserves drafts and opens the invalid template on save', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/user/self/groups'
+          ? { default: { ratio: 1 } }
+          : {
+              templates: [template, { ...template, id: 'gpt', name: 'GPT' }],
+              max_user_templates: 3,
+            },
+    },
+  }))
+  const put = vi.spyOn(api, 'put')
+  renderTemplates()
+  await user.click(screen.getByRole('button', { name: 'Routing templates' }))
+  const first = await screen.findByRole('tab', { name: 'Claude' })
+  expect(first).toHaveAttribute('aria-selected', 'true')
+  expect(
+    screen.getByRole('tablist', { name: 'Routing templates' })
+  ).toHaveClass('overflow-x-auto')
+  expect(screen.getByRole('tabpanel')).toHaveClass('overflow-y-auto')
+  const name = screen.getByRole('textbox', { name: 'Template name' })
+  await user.clear(name)
+  await user.type(name, 'Draft')
+  await user.click(screen.getByRole('tab', { name: 'GPT' }))
+  expect(screen.getByRole('textbox', { name: 'Template name' })).toHaveValue(
+    'GPT'
+  )
+  await user.click(screen.getByRole('tab', { name: 'Draft' }))
+  expect(screen.getByRole('textbox', { name: 'Template name' })).toHaveValue(
+    'Draft'
+  )
+  await user.click(screen.getByRole('button', { name: 'Add template' }))
+  expect(screen.getByRole('textbox', { name: 'Template name' })).toHaveValue('')
+  await user.click(screen.getByRole('tab', { name: 'GPT' }))
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(await screen.findByText('Template name is required')).toBeVisible()
+  expect(screen.getByRole('tab', { selected: true })).toHaveTextContent(
+    'Routing template #3'
+  )
+  expect(put).not.toHaveBeenCalled()
+  await user.click(
+    screen.getByRole('button', { name: 'Remove routing template' })
+  )
+  expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('GPT')
+})
+
 test('the global template editor saves model restrictions without a user quota or key copy action', async () => {
   const user = userEvent.setup()
   vi.spyOn(api, 'get').mockImplementation(async (url) => {

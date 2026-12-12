@@ -30,6 +30,26 @@ export const THEME_PRESETS = [
     swatches: ['oklch(0.72 0.18 250)', 'oklch(0.7 0.12 280)'],
   },
   {
+    value: 'cobalt',
+    name: 'Cobalt',
+    swatches: ['#1246df', '#91dcff'],
+  },
+  {
+    value: 'papaya',
+    name: 'Papaya',
+    swatches: ['#ed4716', '#ffcb5e'],
+  },
+  {
+    value: 'orbit',
+    name: 'Orbit',
+    swatches: ['#36228a', '#c29cff'],
+  },
+  {
+    value: 'cloud-peaks',
+    name: 'Cloud Peaks',
+    swatches: ['#085f59', '#a5ded1'],
+  },
+  {
     // Inspired by Anthropic's official brand language: warm cream canvas
     // (#faf9f5) paired with clay/coral (#d97757) as the single accent.
     // Swatches preview the canvas → accent gradient that defines the system.
@@ -161,6 +181,7 @@ export const PRESET_DEFAULT_FONT: Partial<
   Record<ThemePreset, ResolvedThemeFont>
 > = {
   default: 'sans',
+  'cloud-peaks': 'sans',
   anthropic: 'serif',
 }
 

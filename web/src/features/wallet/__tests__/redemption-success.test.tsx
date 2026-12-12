@@ -126,6 +126,11 @@ test('shows the credited amount only after success and closes on Collect without
   await user.type(input, 'packet-code')
   await user.click(screen.getByRole('button', { name: 'Redeem' }))
   expect(screen.getByRole('button', { name: 'Redeem' })).toBeDisabled()
+  expect(input).toHaveAttribute('readonly')
+  expect(screen.getByRole('form', { name: 'Have a Code?' })).toHaveAttribute(
+    'aria-busy',
+    'true'
+  )
   expect(
     screen.queryByRole('dialog', { name: 'Redemption successful' })
   ).not.toBeInTheDocument()
@@ -244,4 +249,49 @@ test('updates the reward card language and supports Escape to close', async () =
   expect(within(dialog).getByRole('button', { name: '收下' })).toBeVisible()
   await userEvent.setup().keyboard('{Escape}')
   expect(onClose).toHaveBeenCalledOnce()
+})
+
+test('rejects whitespace and submits a pasted code with Enter, ready for another redemption after closing', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { success: true, data: 500000 },
+  })
+  renderWallet()
+  const user = userEvent.setup()
+  const input = await screen.findByRole('textbox', { name: 'Have a Code?' })
+  const redeem = screen.getByRole('button', { name: 'Redeem' })
+  await user.type(input, '   {Enter}')
+  expect(redeem).toBeDisabled()
+  const code = 'long-voucher-'.repeat(8)
+  await user.paste(`${code} `)
+  await user.keyboard('{Enter}')
+  const first = await screen.findByRole('dialog')
+  expect(post).toHaveBeenCalledWith('/api/user/topup', { key: code })
+  await user.click(
+    within(first).getByRole('button', { name: 'Collect reward' })
+  )
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  )
+  expect(redeem).toBeDisabled()
+  await user.type(input, 'another-code{Enter}')
+  expect(
+    within(await screen.findByRole('dialog')).getByText('$1')
+  ).toBeVisible()
+  expect(
+    post.mock.calls.filter(([url]) => url === '/api/user/topup')
+  ).toHaveLength(2)
+})
+
+test('keeps a long amount readable in the reward card and offers an immediate action with reduced motion', () => {
+  render(
+    <I18nextProvider i18n={i18n}>
+      <RedemptionSuccessDialog quota={500000000000000} onClose={vi.fn()} />
+    </I18nextProvider>
+  )
+  const card = screen.getByRole('dialog')
+  expect(card).toHaveClass('motion-reduce:transition-none')
+  expect(within(card).getByText(/^\$1[\d,]+/)).toHaveClass('wrap-anywhere')
+  expect(
+    within(card).getByRole('button', { name: 'Collect reward' })
+  ).toBeEnabled()
 })

@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -213,4 +214,72 @@ func setupRelayRouterTestDB(t *testing.T) {
 			require.NoError(t, os.Unsetenv("SQL_DSN"))
 		}
 	})
+}
+
+func TestCodexCatalogUsesBearerModelPermissions(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, i18n.Init())
+	original := operation_setting.SelfUseModeEnabled
+	operation_setting.SelfUseModeEnabled = true
+	t.Cleanup(func() { operation_setting.SelfUseModeEnabled = original })
+	user := model.User{Username: "catalog-user", Status: common.UserStatusEnabled, Group: "default", Quota: 100}
+	require.NoError(t, model.DB.Create(&user).Error)
+	require.NoError(t, model.DB.Create(&[]model.Token{
+		{UserId: user.Id, Key: "catalogkey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true, ModelLimitsEnabled: true, ModelLimits: "gpt-6.2-sol,gpt-image-2,private-group,custom-chat,codex-auto-review"},
+		{UserId: user.Id, Key: "expiredcatalog", Status: common.TokenStatusEnabled, ExpiredTime: 1, UnlimitedQuota: true},
+		{UserId: user.Id, Key: "emptycatalog", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true, ModelLimitsEnabled: true, ModelLimits: "gpt-image-2"},
+	}).Error)
+	require.NoError(t, model.DB.Create(&[]model.Ability{
+		{Group: "default", Model: "gpt-6.2-sol", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "gpt-6.2-sol", ChannelId: 2, Enabled: true},
+		{Group: "default", Model: "gpt-image-2", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "custom-chat", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "codex-auto-review", ChannelId: 1, Enabled: true},
+		{Group: "default", Model: "not-allowed", ChannelId: 1, Enabled: true},
+		{Group: "private", Model: "private-group", ChannelId: 1, Enabled: true},
+	}).Error)
+	engine := gin.New()
+	SetRelayRouter(engine)
+	get := func(key, query string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/v1/codex/models"+query, nil)
+		if key != "" {
+			r.Header.Set("Authorization", "Bearer sk-"+key)
+		}
+		engine.ServeHTTP(w, r)
+		return w
+	}
+	for _, key := range []string{"", "expiredcatalog", "unknown"} {
+		w := get(key, "?key=catalogkey")
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+		assert.NotContains(t, w.Body.String(), "catalogkey")
+	}
+	w := get("catalogkey", "?client_version=0.177.3&fast=gpt-6.2-sol&lite=gpt-6.2-sol&direct=custom-chat&code=gpt-6.2-sol&code=not-allowed")
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Header().Get("Cache-Control"), "no-store")
+	assert.NotContains(t, w.Body.String(), "catalogkey")
+	var result struct {
+		Models []map[string]any `json:"models"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+	require.Len(t, result.Models, 3)
+	assert.Equal(t, "codex-auto-review", result.Models[0]["slug"])
+	assert.Equal(t, "hide", result.Models[0]["visibility"])
+	custom := result.Models[1]
+	assert.Equal(t, "custom-chat", custom["slug"])
+	assert.Equal(t, "direct", custom["tool_mode"])
+	assert.Equal(t, []any{"text"}, custom["input_modalities"])
+	assert.NotContains(t, custom, "use_responses_lite")
+	gpt := result.Models[2]
+	assert.Equal(t, "gpt-6.2-sol", gpt["slug"])
+	assert.Equal(t, "GPT-6.2-Sol", gpt["display_name"])
+	assert.Equal(t, "list", gpt["visibility"])
+	assert.Equal(t, float64(500000), gpt["context_window"])
+	assert.Equal(t, []any{"text", "image"}, gpt["input_modalities"])
+	assert.Len(t, gpt["supported_reasoning_levels"], 6)
+	assert.Equal(t, "code_mode_only", gpt["tool_mode"])
+	assert.Equal(t, true, gpt["use_responses_lite"])
+	assert.Equal(t, []any{"fast"}, gpt["additional_speed_tiers"])
+	assert.NotEmpty(t, gpt["base_instructions"])
+	assert.JSONEq(t, `{"models":[]}`, get("emptycatalog", "").Body.String())
 }

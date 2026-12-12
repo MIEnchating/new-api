@@ -18,3 +18,23 @@ For commercial licensing, please contact support@quantumnous.com
 */
 export const MEDIA_WORKSPACE_URL =
   'https://image.yunmian.tech/auth/sso/start?issuer={origin}'
+
+export const siteThemes = ['cobalt', 'papaya', 'orbit'] as const
+export function isSiteTheme(
+  value: string
+): value is (typeof siteThemes)[number] {
+  return siteThemes.some((theme) => theme === value)
+}
+
+export const templates = [
+  'original',
+  ...siteThemes,
+  'aurora',
+  'atlas',
+  'studio',
+  'prism',
+] as const
+export type HomeTemplate = (typeof templates)[number]
+export function isHomeTemplate(value: unknown): value is HomeTemplate {
+  return templates.some((template) => template === value)
+}

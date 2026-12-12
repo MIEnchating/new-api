@@ -1,6 +1,7 @@
 package perfmetrics
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/QuantumNous/new-api/model"
@@ -28,6 +29,36 @@ func TestRecentRequestStatusUsesFinalResultsAndSeparateWindows(t *testing.T) {
 	require.Len(t, stats.ByGroup["a"].Samples, 3)
 	assert.Equal(t, RequestSample{Time: now, LatencyMs: 2000, Success: true}, stats.ByGroup["a"].Samples[0])
 	assert.Empty(t, buildRecentRequestStatus(nil, now).ByGroup)
+}
+
+func TestRecentRequestStatusFirstTokenWindowsAndPercentiles(t *testing.T) {
+	const now int64 = 10000
+	rows := []model.RelayRequestSample{
+		{CreatedAt: now, RequestId: "retry", Type: model.LogTypeConsume, Group: "b", TTFTMs: 8000},
+		{CreatedAt: now - 1, RequestId: "retry", Type: model.LogTypeConsume, Group: "a", TTFTMs: 9000},
+		{CreatedAt: now - 2, RequestId: "failure", Type: model.LogTypeError, Group: "a", TTFTMs: 5000},
+		{CreatedAt: now - 3, RequestId: "no-timing", Type: model.LogTypeConsume, Group: "a"},
+	}
+	for i := int64(20); i > 0; i-- {
+		rows = append(rows, model.RelayRequestSample{
+			CreatedAt: now - (21-i)*180, RequestId: strconv.FormatInt(i, 10),
+			Type: model.LogTypeConsume, Group: "a", TTFTMs: i * 100,
+		})
+	}
+	stats := buildRecentRequestStatus(rows, now)
+	a := stats.ByGroup["a"]
+	assert.EqualValues(t, 1, a.FiveMinutes.TTFTCount)
+	assert.EqualValues(t, 2000, a.FiveMinutes.AvgTTFTMs)
+	assert.EqualValues(t, 10, a.ThirtyMinutes.TTFTCount)
+	assert.EqualValues(t, 1550, a.ThirtyMinutes.AvgTTFTMs)
+	assert.EqualValues(t, 20, a.OneHour.TTFTCount)
+	assert.EqualValues(t, 1050, a.OneHour.AvgTTFTMs)
+	assert.EqualValues(t, 1000, a.OneHour.TTFTP50Ms)
+	assert.EqualValues(t, 1800, a.OneHour.TTFTP90Ms)
+	assert.EqualValues(t, 1900, a.OneHour.TTFTP95Ms)
+	assert.EqualValues(t, 8000, stats.ByGroup["b"].OneHour.TTFTP95Ms)
+	assert.EqualValues(t, 21, stats.OneHour.TTFTCount)
+	assert.EqualValues(t, 2000, stats.OneHour.TTFTP95Ms)
 }
 
 func TestBuildRequestWindowStats(t *testing.T) {

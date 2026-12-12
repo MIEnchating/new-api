@@ -49,7 +49,7 @@ export function CCSwitchImport(props: { compact?: boolean }) {
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const [page, setPage] = useState(1)
   const [searchInput, setSearchInput] = useState('')
-  const [selectedKeyId, setSelectedKeyId] = useState<number | null>(null)
+  const [selectedKey, setSelectedKey] = useState<ApiKey | null>(null)
   const [resolvedKey, setResolvedKey] = useState('')
   const [activeKeyAction, setActiveKeyAction] = useState<{
     id: number
@@ -115,7 +115,7 @@ export function CCSwitchImport(props: { compact?: boolean }) {
       const fullKey = await resolveKey(apiKey)
       if (!fullKey) return
 
-      setSelectedKeyId(apiKey.id)
+      setSelectedKey(apiKey)
       setResolvedKey(fullKey)
       setKeyDialogOpen(false)
       window.requestAnimationFrame(() => setImportDialogOpen(true))
@@ -146,13 +146,13 @@ export function CCSwitchImport(props: { compact?: boolean }) {
       {props.compact ? (
         <ApiKeyImportButton
           onClick={() => setKeyDialogOpen(true)}
-          aria-label={t('Import to CC Switch')}
+          aria-label={t('One-click import')}
         />
       ) : (
         <ApiKeyImportButton
           className='w-full'
           onClick={() => setKeyDialogOpen(true)}
-          aria-label={t('Import to CC Switch')}
+          aria-label={t('One-click import')}
         />
       )}
 
@@ -165,7 +165,7 @@ export function CCSwitchImport(props: { compact?: boolean }) {
             setSearchInput('')
           }
         }}
-        title={t('Import to CC Switch')}
+        title={t('One-click import')}
         description={t('Select an API key to continue with one-click import.')}
         contentClassName='sm:max-w-4xl'
         contentHeight='auto'
@@ -236,9 +236,7 @@ export function CCSwitchImport(props: { compact?: boolean }) {
               </p>
               {!search && (
                 <p className='text-muted-foreground mt-1 max-w-xs text-xs leading-5'>
-                  {t(
-                    'Create an enabled API key before importing it to CC Switch.'
-                  )}
+                  {t('Create an enabled API key before importing it.')}
                 </p>
               )}
             </div>
@@ -330,7 +328,7 @@ export function CCSwitchImport(props: { compact?: boolean }) {
                           loading={isImporting}
                           disabled={!isEnabled}
                           onClick={() => handleImport(apiKey)}
-                          aria-label={`${t('Import to CC Switch')}: ${apiKey.name}`}
+                          aria-label={`${t('One-click import')}: ${apiKey.name}`}
                         />
                       </div>
                     </div>
@@ -381,7 +379,7 @@ export function CCSwitchImport(props: { compact?: boolean }) {
           setImportDialogOpen(open)
           if (!open) setResolvedKey('')
         }}
-        tokenId={selectedKeyId ?? 0}
+        token={selectedKey}
         tokenKey={resolvedKey}
       />
     </>

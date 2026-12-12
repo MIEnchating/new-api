@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import DOMPurify from 'dompurify'
+import { Mail } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -26,7 +27,6 @@ import {
   WebPreview,
   WebPreviewBody,
 } from '@/components/ai-elements/web-preview'
-import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
@@ -41,6 +41,7 @@ import {
   saveInvoiceEmailTemplates,
 } from '../api'
 import type { InvoiceEmailTemplates } from '../types'
+import { InvoiceConfigDialog } from './invoice-config-dialog'
 
 const CodeBlockEditor = lazy(() =>
   import('@/components/ai-elements/code-block').then((module) => ({
@@ -52,18 +53,19 @@ export function InvoiceEmailTemplatesDialog() {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   return (
-    <Dialog
+    <InvoiceConfigDialog
       open={open}
       onOpenChange={setOpen}
       title={t('Invoice email templates')}
       description={t(
         'Edit email subjects and HTML. Saved templates apply to future emails.'
       )}
-      trigger={<Button variant='outline'>{t('Email templates')}</Button>}
+      icon={Mail}
+      triggerLabel={t('Email templates')}
       contentClassName='sm:max-w-6xl'
     >
       {open && <InvoiceEmailTemplatesEditor onClose={() => setOpen(false)} />}
-    </Dialog>
+    </InvoiceConfigDialog>
   )
 }
 
@@ -116,10 +118,7 @@ function InvoiceEmailTemplatesEditor(props: { onClose: () => void }) {
       ],
     })
     // Preview cannot execute scripts, submit forms, navigate, or load remote assets.
-    return (
-      '<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; style-src &apos;unsafe-inline&apos;; img-src data:; form-action &apos;none&apos;; base-uri &apos;none&apos;">' +
-      html
-    )
+    return `<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; style-src &apos;unsafe-inline&apos;; img-src data:; form-action &apos;none&apos;; base-uri &apos;none&apos;">${html}`
   }, [preview.data])
   const previewCurrent = current === debounced && !preview.isFetching
   if (settings.isPending) return <LoadingState />
@@ -194,7 +193,7 @@ function InvoiceEmailTemplatesEditor(props: { onClose: () => void }) {
               'Applicant',
               'URL',
             ].map((name) => (
-              <code key={name}>{'{{.' + name + '}}'}</code>
+              <code key={name}>{`{{.${name}}}`}</code>
             ))}
           </div>
           <Button
@@ -228,7 +227,7 @@ function InvoiceEmailTemplatesEditor(props: { onClose: () => void }) {
               <p className='bg-muted/40 rounded-md border px-3 py-2 text-sm break-words'>
                 {preview.data.subject}
               </p>
-              <WebPreview className='h-[520px] overflow-hidden bg-white'>
+              <WebPreview className='h-[clamp(18rem,50dvh,32rem)] overflow-hidden bg-white'>
                 <WebPreviewBody
                   srcDoc={document}
                   sandbox=''
@@ -240,7 +239,7 @@ function InvoiceEmailTemplatesEditor(props: { onClose: () => void }) {
           )}
         </section>
       </div>
-      <div className='flex justify-end gap-2 border-t pt-4'>
+      <div className='bg-popover sticky bottom-0 flex flex-wrap justify-end gap-2 border-t py-3'>
         <Button
           variant='outline'
           disabled={mutation.isPending}

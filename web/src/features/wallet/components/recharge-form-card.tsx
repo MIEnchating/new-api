@@ -16,14 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Gift, ExternalLink, Loader2, Receipt, WalletCards } from 'lucide-react'
+import { ExternalLink, Loader2, Receipt, WalletCards } from 'lucide-react'
 import { useState, useEffect } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -52,6 +51,7 @@ import type {
   WaffoPayMethod,
 } from '../types'
 import { CreemProductsSection } from './creem-products-section'
+import { RedemptionWallet } from './redemption-wallet'
 
 interface RechargeFormCardProps {
   topupInfo: TopupInfo | null
@@ -515,51 +515,72 @@ export function RechargeFormCard({
 
       {/* Redemption Code Section */}
       {redemptionEnabled ? (
-        <div className='space-y-2.5 border-t pt-4 sm:space-y-3 sm:pt-6'>
-          <div className='flex items-center gap-2'>
-            <IconBadge tone='warning' size='xs'>
-              <Gift />
-            </IconBadge>
-            <Label
-              htmlFor='redemption-code'
-              className='text-muted-foreground text-xs font-medium tracking-wider uppercase'
-            >
-              {t('Have a Code?')}
-            </Label>
-          </div>
-          <div className='grid grid-cols-[minmax(0,1fr)_auto] gap-2'>
-            <Input
-              id='redemption-code'
-              value={redemptionCode}
-              onChange={(e) => onRedemptionCodeChange(e.target.value)}
-              placeholder={t('Enter your redemption code')}
-              className='h-9 min-w-0'
-            />
-            <Button
-              onClick={onRedeem}
-              disabled={redeeming}
-              variant='outline'
-              className='h-9 px-4'
-            >
-              {redeeming && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
-              {t('Redeem')}
-            </Button>
-          </div>
-          {topupLink && (
-            <p className='text-muted-foreground text-xs'>
-              {t('Need a redemption code?')}{' '}
-              <a
-                href={topupLink}
-                target='_blank'
-                rel='noopener noreferrer'
-                className='inline-flex items-center gap-1 underline-offset-4 hover:underline'
+        <form
+          aria-labelledby='redemption-label'
+          aria-busy={redeeming}
+          className='redeem-entry @container rounded-2xl border border-blue-200/70 p-3 transition-colors focus-within:border-blue-400 sm:p-4 dark:border-blue-400/25 dark:focus-within:border-blue-400'
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (!redeeming && redemptionCode.trim()) onRedeem()
+          }}
+        >
+          <div className='grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-2.5 @md:gap-x-4'>
+            <div className='-mx-2 w-14 @md:row-span-2 @md:w-28'>
+              <RedemptionWallet />
+            </div>
+            <div className='flex flex-wrap items-center justify-between gap-2'>
+              <Label
+                id='redemption-label'
+                htmlFor='redemption-code'
+                className='font-semibold'
               >
-                {t('Get one here')}
-                <ExternalLink className='h-3 w-3' />
-              </a>
-            </p>
-          )}
-        </div>
+                {t('Have a Code?')}
+              </Label>
+              {topupLink && (
+                <a
+                  href={topupLink}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                  className='inline-flex items-center gap-1 text-xs font-medium text-blue-700 underline-offset-4 hover:underline dark:text-blue-300'
+                >
+                  <span className='hidden @lg:inline'>
+                    {t('Need a redemption code?')}
+                  </span>
+                  {t('Get one here')}
+                  <ExternalLink aria-hidden='true' className='size-3' />
+                </a>
+              )}
+            </div>
+            <div className='col-span-full grid min-w-0 gap-2 @xs:grid-cols-[minmax(0,1fr)_auto] @md:col-span-1'>
+              <Input
+                id='redemption-code'
+                value={redemptionCode}
+                readOnly={redeeming}
+                onChange={(e) => onRedemptionCodeChange(e.target.value)}
+                placeholder={t('Enter your redemption code')}
+                autoComplete='off'
+                autoCapitalize='none'
+                spellCheck={false}
+                className='bg-background dark:bg-background/60 h-10 min-w-0 rounded-xl px-3'
+              />
+              <Button
+                type='submit'
+                disabled={redeeming || !redemptionCode.trim()}
+                className='redeem-action relative h-auto min-h-10 rounded-xl px-5 font-semibold whitespace-normal'
+              >
+                {redeeming && (
+                  <Loader2
+                    aria-hidden='true'
+                    className='absolute size-4 motion-safe:animate-spin'
+                  />
+                )}
+                <span className={redeeming ? 'opacity-0' : undefined}>
+                  {t('Redeem')}
+                </span>
+              </Button>
+            </div>
+          </div>
+        </form>
       ) : (
         <Alert className='border-t'>
           <AlertDescription>

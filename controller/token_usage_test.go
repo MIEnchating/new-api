@@ -30,6 +30,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -138,4 +139,37 @@ func TestGetTokenUsageUsesAuthenticatedTokenID(t *testing.T) {
 	require.Equal(t, 3_000_000, response.Data.TotalAvailable)
 	require.Equal(t, common.QuotaPerUnit, response.Data.QuotaPerUnit)
 	require.Equal(t, 9_000_000, response.Data.Account.TotalAvailable)
+}
+
+func TestMagpieUsageRespectsAccountPermissionAndUnlimitedKeys(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	db := setupTokenControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.Create(&model.User{Id: 42, Username: "magpie-owner", Quota: 8_000_000, UsedQuota: 2_000_000}).Error)
+	previousUnit := common.QuotaPerUnit
+	t.Cleanup(func() { common.QuotaPerUnit = previousUnit })
+	common.QuotaPerUnit = 1_000_000
+	for _, tc := range []struct {
+		name             string
+		allow, unlimited bool
+		want             string
+	}{
+		{"both limits", true, false, `{"user":{"left":8,"used":2,"total":10},"key":{"left":3,"used":1,"total":4}}`},
+		{"key only", false, false, `{"key":{"left":3,"used":1,"total":4}}`},
+		{"unlimited", true, true, `{"user":{"left":8,"used":2,"total":10},"key":{"used":1}}`},
+		{"unlimited without account access", false, true, `{"key":{"used":1}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := &model.Token{UserId: 42, Name: tc.name, Key: tc.name, Status: common.TokenStatusEnabled, ExpiredTime: -1,
+				AllowUserQuotaQuery: tc.allow, UnlimitedQuota: tc.unlimited, RemainQuota: 3_000_000, UsedQuota: 1_000_000}
+			require.NoError(t, db.Create(token).Error)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/usage/token/?format=magpie", nil)
+			c.Set("token_id", token.Id)
+			GetTokenUsage(c)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			assert.JSONEq(t, tc.want, recorder.Body.String())
+		})
+	}
 }

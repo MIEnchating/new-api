@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { LayoutTemplate } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -55,6 +56,7 @@ export function ApiKeyTemplatesDialog() {
           />
         }
       >
+        <LayoutTemplate aria-hidden='true' />
         {t('Routing templates')}
       </Button>
     )
@@ -109,11 +111,33 @@ function UserApiKeyTemplatesDialog() {
       )}
       trigger={
         <Button variant='outline' size='sm'>
+          <LayoutTemplate aria-hidden='true' />
           {t('Routing templates')}
         </Button>
       }
-      contentClassName='sm:max-w-4xl'
-      footer={<div ref={setActions} />}
+      contentClassName='w-[calc(100%-1.5rem)] max-w-none gap-0 overflow-hidden p-0 sm:w-[calc(100%-3rem)] sm:max-w-[1040px] sm:p-0 [&>[data-slot=dialog-body]]:mx-0 [&>[data-slot=dialog-close]]:top-3.5 [&>[data-slot=dialog-close]]:right-4'
+      headerClassName='gap-1 border-b py-4 ps-4 pe-14 sm:ps-6'
+      titleClassName='text-base leading-6 font-semibold'
+      descriptionClassName='text-xs leading-5'
+      bodyClassName={query.isSuccess ? 'p-0' : 'p-6'}
+      footerClassName='bg-popover m-0 grid grid-cols-2 px-4 py-3 sm:m-0 sm:flex sm:px-6 sm:py-3'
+      footer={
+        query.isSuccess && (
+          <>
+            <Button
+              variant='outline'
+              className='h-9 sm:min-w-20'
+              onClick={() => setOpen(false)}
+            >
+              {t('Close')}
+            </Button>
+            <div
+              ref={setActions}
+              className='[&_button]:min-h-9 [&_button]:w-full [&_button]:px-4 [&_button]:whitespace-normal'
+            />
+          </>
+        )
+      }
     >
       {query.isPending && <LoadingState />}
       {query.isError && <ErrorState onRetry={() => query.refetch()} />}

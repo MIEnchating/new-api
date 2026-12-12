@@ -131,7 +131,7 @@ export function InvoiceOrderPicker(props: {
             timestamp={row.original.complete_time}
             format='absolute'
             justNowLabel={t('Just now')}
-            className='w-32 text-xs whitespace-nowrap'
+            className='text-muted-foreground text-xs whitespace-normal sm:whitespace-nowrap'
           />
         ),
       },
@@ -189,8 +189,12 @@ export function InvoiceOrderPicker(props: {
       emptyIcon={<ReceiptText className='size-6' aria-hidden='true' />}
       emptyCellClassName='h-64'
       mobileProps={{ enableRowSelection: true }}
-      className='h-auto min-h-0 lg:flex-1'
-      tableClassName='min-h-64'
+      className='h-[clamp(19rem,46dvh,28rem)] min-h-0 lg:h-[clamp(19rem,calc(100dvh-26rem),32rem)]'
+      getRowClassName={({ id }) =>
+        rowSelection[id]
+          ? '[--data-table-card-bg:var(--accent)] data-[state=selected]:bg-primary/5'
+          : undefined
+      }
       showPagination={(query.data?.total ?? 0) > 0}
       paginationInFooter={false}
       toolbarProps={{

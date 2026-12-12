@@ -64,7 +64,7 @@ export const CC_SWITCH_APP_CONFIGS = {
   agy: {
     label: 'Antigravity CLI',
     defaultApiFormat: 'gemini_native',
-    apiFormats: GEMINI_API_FORMATS,
+    apiFormats: ['gemini_native', 'openai_chat'],
   },
   grokbuild: {
     label: 'Grok Build',
@@ -103,6 +103,16 @@ export const CC_SWITCH_APP_CONFIGS = {
   },
   dsh: {
     label: 'DeepSeek Harness',
+    defaultApiFormat: 'openai_chat',
+    apiFormats: OPENAI_AND_ANTHROPIC_FORMATS,
+  },
+  workbuddy: {
+    label: 'WorkBuddy',
+    defaultApiFormat: 'openai_chat',
+    apiFormats: ['openai_chat'],
+  },
+  zcode: {
+    label: 'ZCode',
     defaultApiFormat: 'openai_chat',
     apiFormats: OPENAI_AND_ANTHROPIC_FORMATS,
   },
@@ -280,7 +290,57 @@ export function resolveCCSwitchEndpointInfo(
       ]
 }
 
+export const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
+export interface AgyModelOptions {
+  displayName?: string
+  maxTokens?: number
+  maxOutputTokens?: number
+  effortVariants?: string[]
+  defaultEffort?: string
+  supportsImages?: boolean
+}
+
+export interface CodexModelOptions {
+  fast?: boolean
+  lite?: boolean
+  toolMode?: 'direct' | 'code'
+}
+
+export function validAgyLimits(id: string, options?: AgyModelOptions): boolean {
+  const context = options?.maxTokens
+  const output = options?.maxOutputTokens
+  if (context === undefined) {
+    return output === undefined && /gemini|gpt|claude/i.test(id)
+  }
+  if (!Number.isSafeInteger(context) || context <= 0) return false
+  return (
+    output === undefined ||
+    (Number.isSafeInteger(output) && output > 0 && output * 2 <= context)
+  )
+}
+
+export function getCodexCatalogURL(
+  endpoint: string,
+  preferences?: Map<string, CodexModelOptions>
+): string {
+  const url = new URL(endpoint)
+  url.pathname = `${getCCSwitchUsageBaseUrl(url.pathname)}/v1/codex/models`
+  url.search = ''
+  url.hash = ''
+  for (const [id, options] of preferences ?? []) {
+    if (options.fast) url.searchParams.append('fast', id)
+    if (options.lite) url.searchParams.append('lite', id)
+    if (options.toolMode) url.searchParams.append(options.toolMode, id)
+  }
+  return url.href
+}
+
 interface BuildCCSwitchURLParams {
+  backupAddresses?: string[]
+  agyOptions?: Map<string, AgyModelOptions>
+  codexOptions?: Map<string, CodexModelOptions>
+  useCodexCatalog?: boolean
   app: CCSwitchAppType
   apiFormat?: CCSwitchApiFormat
   name: string
@@ -321,7 +381,12 @@ export function isValidCCSwitchEndpoint(endpoint: string): boolean {
     const parsed = new URL(endpoint.trim())
     return (
       (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      Boolean(parsed.host)
+      Boolean(parsed.host) &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash &&
+      !endpoint.includes(',')
     )
   } catch {
     return false
@@ -343,6 +408,10 @@ export function buildCCSwitchURL({
   name,
   models,
   additionalModels = [],
+  backupAddresses = [],
+  agyOptions,
+  codexOptions,
+  useCodexCatalog = true,
   apiKey,
   serverAddress: rawServerAddress,
   endpoint: rawEndpoint,
@@ -363,12 +432,41 @@ export function buildCCSwitchURL({
   params.set('app', app)
   params.set('apiFormat', apiFormat)
   params.set('name', name)
-  params.set('endpoint', endpoint)
+  const endpoints = new Set([endpoint])
+  for (const address of backupAddresses) {
+    if (
+      isValidCCSwitchEndpoint(address) &&
+      new URL(address).protocol === 'https:'
+    ) {
+      endpoints.add(getDefaultCCSwitchEndpoint(app, address, apiFormat))
+    }
+  }
+  params.set('endpoint', [...endpoints].join(','))
   params.set('apiKey', apiKey)
   for (const [key, value] of Object.entries(models)) {
     if (value.trim()) params.set(key, value.trim())
   }
-  if (app === 'copilot' && additionalModels.length > 0) {
+  if (app === 'codex') {
+    // Routed Chat/Anthropic cards use CC Switch's local provider instead.
+    const catalog =
+      useCodexCatalog &&
+      apiFormat === 'openai_responses' &&
+      isValidCCSwitchEndpoint(endpoint)
+        ? `model_catalog_url = ${JSON.stringify(getCodexCatalogURL(endpoint, codexOptions))}\n`
+        : ''
+    params.set('configFormat', 'toml')
+    params.set(
+      'config',
+      encodeBase64Utf8(`model_provider = "custom"
+model_reasoning_effort = "high"
+
+[model_providers.custom]
+requires_openai_auth = false
+${catalog}http_headers = { "x-openai-actor-authorization" = "new-api" }
+`)
+    )
+  }
+  if (app === 'agy' || (app === 'copilot' && additionalModels.length > 0)) {
     const modelIds = [
       ...new Set(
         [models.model ?? '', ...additionalModels]
@@ -376,16 +474,28 @@ export function buildCCSwitchURL({
           .filter(Boolean)
       ),
     ]
-    params.set('configFormat', 'json')
-    params.set(
-      'config',
-      encodeBase64Utf8(
-        JSON.stringify({
-          provider: { baseUrl: endpoint, apiKey },
-          models: modelIds.map((id) => ({ id })),
+    let config
+    if (app === 'agy') {
+      const modelOptions = Object.fromEntries(
+        modelIds.flatMap((id) => {
+          const options = agyOptions?.get(id)
+          return options ? [[id, options]] : []
         })
       )
-    )
+      if (modelIds.some((id) => !validAgyLimits(id, agyOptions?.get(id)))) {
+        throw new Error('Invalid Antigravity context window')
+      }
+      config = {
+        gateway: { models: modelIds, defaultModel: modelIds[0], modelOptions },
+      }
+    } else {
+      config = {
+        provider: { baseUrl: endpoint, apiKey },
+        models: modelIds.map((id) => ({ id })),
+      }
+    }
+    params.set('configFormat', 'json')
+    params.set('config', encodeBase64Utf8(JSON.stringify(config)))
   }
   params.set('homepage', serverAddress)
   if (iconUrl) {

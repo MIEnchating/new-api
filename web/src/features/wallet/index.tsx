@@ -206,9 +206,7 @@ export function Wallet(props: WalletProps) {
 
   // Handle redemption
   const handleRedeem = async () => {
-    if (!redemptionCode) return
-
-    const success = await redeemCode(redemptionCode)
+    const success = await redeemCode(redemptionCode.trim())
     if (success) {
       setRedemptionCode('')
       await fetchUser()

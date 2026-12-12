@@ -22,13 +22,18 @@ export function formatMonitorPercent(value: number | null | undefined) {
     : `${Math.max(0, Math.min(100, value)).toFixed(1)}%`
 }
 
-export function formatMonitorLatency(value: number | null | undefined) {
-  return value == null ? '--' : `${(value / 1000).toFixed(1)} s`
+export function formatMonitorLatency(
+  value: number | null | undefined,
+  digits = 1
+) {
+  return value == null || !Number.isFinite(value)
+    ? '--'
+    : `${(value / 1000).toFixed(digits)} s`
 }
 
 export function monitorScoreColor(score: number | null | undefined) {
   if (score == null || !Number.isFinite(score)) {
-    return 'color-mix(in srgb, var(--success) 25%, transparent)'
+    return 'var(--border)'
   }
   if (score >= 80) return 'var(--success)'
   if (score >= 50) {

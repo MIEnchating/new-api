@@ -1,3 +1,4 @@
+import { zodResolver } from '@hookform/resolvers/zod'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,7 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { zodResolver } from '@hookform/resolvers/zod'
+import {
+  AiChat02Icon,
+  Link01Icon,
+  UserGroupIcon,
+} from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -26,24 +32,25 @@ import { CopyButton } from '@/components/copy-button'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Form, FormField } from '@/components/ui/form'
-import {
-  SecureVerificationDialog,
-  useSecureVerification,
-} from '@/features/auth/secure-verification'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  getServerErrorStatus,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   SettingsForm,
-  SettingsControlGroup,
   SettingsSwitchField,
 } from '../components/settings-form-layout'
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import {
+  managedQQGroups,
   qqBotSettingsSchema,
+  qqGroupIDs,
   type QQBotFormValues,
   type QQBotSettings,
 } from './lib/qq-bot-settings'
@@ -56,13 +63,21 @@ type SettingsResponse = { success: boolean; data: QQBotSettings }
 
 export function QQBotSettingsSection() {
   const { t } = useTranslation()
+  const authBootstrapState = useAuthStore((state) => state.auth.bootstrapState)
   const query = useQuery({
     queryKey,
     queryFn: async ({ signal }) => {
       const response = await api.get<SettingsResponse>(settingsPath, { signal })
       return requireServerSuccess(response.data).data
     },
+    enabled: authBootstrapState !== 'checking',
     refetchOnWindowFocus: false,
+    retry: (failureCount, error) => {
+      if (failureCount >= 2) return false
+      const status = getServerErrorStatus(error)
+      return status === undefined || status === 401 || status >= 500
+    },
+    retryDelay: (attempt) => Math.min(250 * 2 ** attempt, 1000),
   })
 
   return (
@@ -81,10 +96,22 @@ export function QQBotSettingsSection() {
   )
 }
 
+function QQBotHeading(props: { icon: typeof Link01Icon; title: string }) {
+  return (
+    <h3 className='flex items-center gap-2 text-base font-semibold'>
+      <HugeiconsIcon
+        icon={props.icon}
+        className='text-primary size-5'
+        aria-hidden='true'
+      />
+      {props.title}
+    </h3>
+  )
+}
+
 function QQBotSettingsForm(props: { settings: QQBotSettings }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const verification = useSecureVerification()
   const { status } = useStatus()
   const serverAddress = status?.server_address
   const origin =
@@ -98,9 +125,11 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
       enabled: props.settings.enabled,
       app_id: props.settings.app_id,
       app_secret: '',
+      managed_groups: managedQQGroups(props.settings),
       groups: props.settings.groups,
       notify_groups: props.settings.notify_groups ?? '',
-      site_url: props.settings.site_url,
+      admission_groups: props.settings.admission_groups ?? '',
+      group_remarks: props.settings.group_remarks ?? {},
       chat_model: props.settings.chat_model,
       chat_key: '',
       chat_source: props.settings.chat_source ?? 'disabled',
@@ -114,26 +143,36 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
     gcTime: 0,
     retry: false,
     meta: { errorToast: false },
-    mutationFn: async (input: { values: QQBotFormValues; proof: string }) => {
-      const response = await api.put<SettingsResponse>(
-        settingsPath,
-        { ...input.values, revision: props.settings.revision },
-        { headers: { 'X-Security-Proof': input.proof } }
+    mutationFn: async (values: QQBotFormValues) => {
+      const sameApp =
+        !props.settings.app_id || values.app_id === props.settings.app_id
+      const managed = new Set(sameApp ? values.managed_groups : [])
+      const allowed = new Set(
+        qqGroupIDs(values.groups).filter((id) => managed.has(id))
       )
+      const selected = (ids: string) =>
+        qqGroupIDs(ids)
+          .filter((id) => allowed.has(id))
+          .join(',')
+      const response = await api.put<SettingsResponse>(settingsPath, {
+        ...values,
+        managed_groups: [...managed],
+        groups: [...allowed].join(','),
+        notify_groups: selected(values.notify_groups),
+        admission_groups: selected(values.admission_groups),
+        group_remarks: Object.fromEntries(
+          Object.entries(values.group_remarks).filter(
+            ([id, remark]) => managed.has(id) && remark
+          )
+        ),
+        revision: props.settings.revision,
+      })
       return requireServerSuccess(response.data).data
     },
   })
   const submit = form.handleSubmit(async (values) => {
     try {
-      const proof = await verification.requestVerification({
-        scope: 'qq_bot.settings.update',
-        title: t('Verify to save QQ bot settings'),
-      })
-      if (!proof) return
-      const updated = await save.mutateAsync({
-        values,
-        proof: proof.proof_token,
-      })
+      const updated = await save.mutateAsync(values)
       queryClient.setQueryData(queryKey, updated)
       toast.success(t('Settings updated successfully'))
     } catch (error) {
@@ -145,10 +184,17 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
 
   return (
     <Form {...form}>
-      <SettingsForm onSubmit={submit} className='max-w-5xl'>
-        <div className='grid items-start gap-4 xl:grid-cols-2'>
-          <SettingsControlGroup className='min-w-0 space-y-4 p-4 sm:p-5'>
-            <h3 className='text-sm font-semibold'>{t('QQ connection')}</h3>
+      <SettingsForm onSubmit={submit} className='@container'>
+        <div
+          role='group'
+          aria-label={t('QQ Bot')}
+          className='grid grid-cols-1 gap-y-6 @min-[52rem]:grid-cols-2'
+        >
+          <section
+            aria-label={t('QQ connection')}
+            className='flex min-w-0 flex-col gap-4 @min-[52rem]:pr-6'
+          >
+            <QQBotHeading icon={Link01Icon} title={t('QQ connection')} />
             <FormField
               control={form.control}
               name='enabled'
@@ -159,25 +205,12 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
                   onCheckedChange={field.onChange}
                   label={t('Enable QQ Bot')}
                   disabled={form.formState.isSubmitting}
-                  className='border-b pb-3'
+                  className='py-0'
                 />
               )}
             />
-            <div className='flex min-w-0 flex-col gap-1.5'>
-              <span className='text-sm font-medium'>{t('Webhook URL')}</span>
-              <div className='bg-background flex min-w-0 items-center gap-2 rounded-lg border py-1 pr-1 pl-2.5'>
-                <code className='min-w-0 flex-1 text-xs break-all'>
-                  {callbackUrl}
-                </code>
-                <CopyButton value={callbackUrl} />
-              </div>
-              <p className='text-muted-foreground text-xs'>
-                {t(
-                  'Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.'
-                )}
-              </p>
-            </div>
-            <div className='grid items-start gap-3 sm:grid-cols-2'>
+
+            <div className='grid items-start gap-4 @md:grid-cols-2'>
               <QQBotTextField
                 name='app_id'
                 label={t('QQ Bot App ID')}
@@ -191,24 +224,39 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
                 configured={props.settings.app_secret_configured}
               />
             </div>
-            <QQBotGroupFields settings={props.settings} />
-            <QQBotTextField
-              name='notify_groups'
-              label={t('Channel notification QQ groups')}
-              maxLength={2048}
-              description={t(
-                'Enter allowed group OpenIDs to receive channel fault and recovery notices. Leave blank to disable.'
-              )}
-            />
-            <QQBotTextField
-              name='site_url'
-              label={t('Official website URL')}
-              maxLength={2048}
-              description={t('Link returned by the /site command.')}
-              url
-            />
-          </SettingsControlGroup>
-          <QQBotChatFields settings={props.settings} />
+            <div className='flex min-w-0 flex-col gap-2'>
+              <span className='text-sm font-medium'>{t('Webhook URL')}</span>
+              <div className='bg-muted/60 flex min-w-0 items-center gap-2 rounded-lg py-1 pr-1 pl-3'>
+                <code className='min-w-0 flex-1 text-xs break-all'>
+                  {callbackUrl}
+                </code>
+                <CopyButton value={callbackUrl} />
+              </div>
+              <p className='text-muted-foreground text-xs leading-5 wrap-anywhere'>
+                {t(
+                  'Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.'
+                )}
+              </p>
+            </div>
+          </section>
+          <section
+            aria-label={t('QQ group management')}
+            className='flex min-w-0 flex-col gap-4 border-t pt-5 @min-[52rem]:border-t-0 @min-[52rem]:border-l @min-[52rem]:pt-0 @min-[52rem]:pl-6'
+          >
+            <QQBotGroupFields settings={props.settings}>
+              <QQBotHeading
+                icon={UserGroupIcon}
+                title={t('QQ group management')}
+              />
+            </QQBotGroupFields>
+          </section>
+          <section
+            aria-label={t('AI Chat')}
+            className='col-span-full grid min-w-0 gap-4 border-t pt-5 @min-[52rem]:grid-cols-2 @min-[52rem]:gap-x-12'
+          >
+            <QQBotHeading icon={AiChat02Icon} title={t('AI Chat')} />
+            <QQBotChatFields settings={props.settings} />
+          </section>
         </div>
         <SettingsPageFormActions
           onSave={() => void submit()}
@@ -218,7 +266,6 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
           isResetDisabled={!form.formState.isDirty}
         />
       </SettingsForm>
-      <SecureVerificationDialog {...verification.dialogProps} />
     </Form>
   )
 }

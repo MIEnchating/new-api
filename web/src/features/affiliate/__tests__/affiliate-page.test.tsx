@@ -59,7 +59,8 @@ afterEach(() => {
 function renderAffiliate(
   getRewards: (url: URL) => unknown,
   rebateRatio = 0.2,
-  walletUsageEnabled = true
+  walletUsageEnabled = true,
+  affiliateCode = 'invite-code'
 ) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -80,7 +81,7 @@ function renderAffiliate(
     } else if (url.pathname === '/api/user/self') {
       data = { aff_quota: 750000, aff_history_quota: 1250000, aff_count: 2 }
     } else if (url.pathname === '/api/user/aff') {
-      data = 'invite-code'
+      data = affiliateCode
     } else if (url.pathname === '/api/user/topup/info') {
       data = { payment_compliance_confirmed: true }
     } else if (url.pathname.startsWith(rewardsPath)) {
@@ -121,17 +122,17 @@ test('shows the renamed program, its rules and the referral summary', async () =
   const summary = screen.getByRole('group', {
     name: i18n.t('Referral Program'),
   })
-  expect(summary).toHaveClass('grid-cols-2', 'md:grid-cols-3')
+  expect(summary).toHaveClass('grid-cols-2', '@2xl:grid-cols-[1.5fr_1fr_1fr]')
   expect(within(summary).getByText('可转余额')).toBeVisible()
   expect(within(summary).getByText('累计收入')).toBeVisible()
   expect(within(summary).getByText('邀请人数')).toBeVisible()
+  expect(within(summary).getByText('2')).toHaveClass('text-lg', '@2xl:text-3xl')
   const transfer = within(summary).getByRole('button', {
     name: i18n.t('Transfer to Balance'),
   })
-  expect(transfer.closest('[data-slot="card"]')).toHaveClass(
-    'col-span-2',
-    'md:row-span-2'
-  )
+  const balance = within(summary).getByText('可转余额').closest('section')
+  expect(balance).toHaveClass('col-span-2', '@2xl:col-span-1', 'flex-wrap')
+  expect(balance).toContainElement(transfer)
   await waitFor(() => expect(transfer).toBeEnabled())
   const referralLink = await within(summary).findByRole('textbox', {
     name: i18n.t('Referral link'),
@@ -142,15 +143,60 @@ test('shows the renamed program, its rules and the referral summary', async () =
       expect.stringContaining('?aff=invite-code')
     )
   )
+  const linkRow = referralLink.closest('section')
+  expect(linkRow).toHaveClass('flex', 'items-center')
+  const qr = within(summary).getByRole('img', { name: i18n.t('Referral link') })
+  expect(qr).toHaveClass('hidden', '@3xl:block')
+  expect(linkRow).toContainElement(qr)
+  const copy = within(summary).getByRole('button', {
+    name: i18n.t('Copy referral link'),
+  })
+  expect(copy).toHaveClass('w-full', '@lg:w-auto', 'whitespace-normal')
+  expect(linkRow).toContainElement(copy)
+  expect(screen.getByText('首充返利').closest('dl')).toHaveClass(
+    '@2xl:grid-cols-2'
+  )
+})
+
+test('keeps long links copyable when the QR code would be too dense', async () => {
+  const code = 'a'.repeat(256)
+  const user = userEvent.setup()
+  renderAffiliate(() => ({ items: [], total: 0 }), 0, true, code)
+  const copy = screen.getByRole('button', {
+    name: i18n.t('Copy referral link'),
+  })
+  await waitFor(() => expect(copy).toBeEnabled())
   expect(
-    within(summary).getByRole('button', { name: i18n.t('Copy referral link') })
-  ).toHaveClass('sm:w-auto', 'whitespace-normal')
+    screen.queryByRole('img', { name: i18n.t('Referral link') })
+  ).not.toBeInTheDocument()
+  await user.click(copy)
+  await waitFor(async () =>
+    expect(await navigator.clipboard.readText()).toBe(
+      `${window.location.origin}/sign-up?aff=${code}`
+    )
+  )
+})
+
+test('keeps copy disabled when the referral link is unavailable', async () => {
+  renderAffiliate(() => ({ items: [], total: 0 }), 0, true, '')
+  expect(
+    await screen.findByRole('textbox', { name: i18n.t('Referral link') })
+  ).toHaveValue('')
+  expect(
+    screen.getByRole('button', { name: i18n.t('Copy referral link') })
+  ).toBeDisabled()
+  expect(
+    screen.queryByRole('img', { name: i18n.t('Referral link') })
+  ).not.toBeInTheDocument()
 })
 
 test('hides acquisition rules when all acquisition rewards are off', async () => {
   renderAffiliate(() => ({ items: [], total: 0 }), 0)
 
   expect(await screen.findByText('余额消费分成')).toBeVisible()
+  expect(screen.getByText('余额消费分成').closest('dl')).not.toHaveClass(
+    '@2xl:grid-cols-2'
+  )
   expect(screen.queryByText('拉新奖励')).not.toBeInTheDocument()
   expect(
     screen.queryByText('好友通过链接注册，注册奖励按站点配置发放。')

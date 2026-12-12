@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  BookmarkPlus,
   CircleAlert,
   FileText,
   ListChecks,
@@ -34,6 +35,7 @@ import { Dialog } from '@/components/dialog'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -165,9 +167,9 @@ export function InvoiceApplicationForm(props: {
       <Dialog
         title={
           <span className='flex items-center gap-2.5'>
-            <span className='bg-primary/10 text-primary flex size-9 items-center justify-center rounded-lg'>
-              <ReceiptText aria-hidden='true' className='size-5' />
-            </span>
+            <IconBadge tone='primary' size='title'>
+              <ReceiptText />
+            </IconBadge>
             {t('Request invoice')}
           </span>
         }
@@ -181,9 +183,10 @@ export function InvoiceApplicationForm(props: {
           props.onOpenChange?.(open)
         }}
         contentClassName='sm:max-w-[min(1120px,calc(100vw-3rem))] overflow-hidden'
-        headerClassName='border-b pb-4 pr-8'
+        headerClassName='border-b pb-3 pe-7'
+        titleClassName='font-semibold leading-snug'
         showCloseButton={!mutation.isPending}
-        footerClassName='flex-col gap-4 sm:items-center sm:justify-between sm:py-4'
+        footerClassName='flex-col gap-2 py-3 sm:items-center sm:justify-between sm:gap-4 sm:py-4'
         footer={
           <>
             <div
@@ -196,7 +199,7 @@ export function InvoiceApplicationForm(props: {
                 </span>
                 <output
                   aria-label={t('Invoice amount')}
-                  className='text-2xl leading-none font-semibold tracking-tight tabular-nums'
+                  className='text-primary text-xl leading-none font-semibold tracking-tight tabular-nums sm:text-2xl'
                 >
                   {formatNumber(invoiceAmount, locale)}
                 </output>
@@ -242,7 +245,7 @@ export function InvoiceApplicationForm(props: {
                 type='submit'
                 form={formId}
                 disabled={!canSubmit}
-                className='min-w-0 flex-1 whitespace-normal sm:flex-none'
+                className='h-auto min-h-9 min-w-0 flex-1 whitespace-normal sm:flex-none'
               >
                 <Send className='size-4' aria-hidden='true' />
                 {t('Submit invoice application')}
@@ -254,19 +257,19 @@ export function InvoiceApplicationForm(props: {
         <FormProvider {...form}>
           <form
             id={formId}
-            className='grid min-w-0 items-stretch gap-5 lg:grid-cols-[minmax(0,1fr)_360px]'
+            className='grid min-w-0 items-stretch gap-3 sm:gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(21rem,36%)]'
             onSubmit={form.handleSubmit((input) => {
               if (canSubmit) mutation.mutate(input)
             })}
           >
             <section
               aria-label={t('Select orders')}
-              className='flex min-h-0 min-w-0 flex-col gap-3 rounded-xl border p-4 sm:p-5'
+              className='flex min-h-0 min-w-0 flex-col gap-3 rounded-xl border p-3 sm:p-4'
             >
               <div className='flex flex-wrap items-center justify-between gap-2'>
                 <h3 className='flex items-center gap-2 text-sm font-semibold'>
                   <ListChecks
-                    className='text-muted-foreground size-4'
+                    className='text-primary size-4'
                     aria-hidden='true'
                   />
                   {t('Select orders')}
@@ -283,7 +286,7 @@ export function InvoiceApplicationForm(props: {
                 )}
               </div>
               {settings.data && (
-                <p className='text-muted-foreground text-xs leading-relaxed'>
+                <p className='bg-muted/50 text-muted-foreground rounded-lg px-3 py-2 text-xs leading-relaxed'>
                   {settings.data.application_days > 0
                     ? t(
                         'Apply within {{days}} days after payment. Orders currently invoiced or awaiting processing cannot be selected again.',
@@ -317,19 +320,46 @@ export function InvoiceApplicationForm(props: {
             </section>
             <section
               aria-label={t('Invoice details')}
-              className='bg-muted/20 min-w-0 space-y-4 rounded-xl border p-4 sm:p-5'
+              className='bg-muted/25 flex min-w-0 flex-col gap-3 rounded-xl border p-3 sm:p-4'
             >
               <h3 className='flex items-center gap-2 text-sm font-semibold'>
-                <FileText
-                  className='text-muted-foreground size-4'
-                  aria-hidden='true'
-                />
+                <FileText className='text-primary size-4' aria-hidden='true' />
                 {t('Invoice details')}
               </h3>
-              <div className='space-y-2'>
-                <Label htmlFor={`${formId}-template`}>
-                  {t('Invoice template')}
-                </Label>
+              <div className='grid min-w-0 gap-1.5'>
+                <div className='flex flex-wrap items-center justify-between gap-1'>
+                  <Label htmlFor={`${formId}-template`}>
+                    {t('Invoice template')}
+                  </Label>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    className='text-primary h-auto min-h-7 max-w-full whitespace-normal'
+                    disabled={
+                      mutation.isPending || (templates.data?.length ?? 0) >= 20
+                    }
+                    onClick={async () => {
+                      const valid = await form.trigger([
+                        'title',
+                        'tax_id',
+                        'email',
+                        'invoice_address',
+                        'invoice_phone',
+                        'bank_name',
+                        'bank_account',
+                      ])
+                      if (valid) {
+                        setSavingDetails(
+                          invoiceDetailsSchema.parse(form.getValues())
+                        )
+                      }
+                    }}
+                  >
+                    <BookmarkPlus aria-hidden='true' />
+                    {t('Save as invoice template')}
+                  </Button>
+                </div>
                 <Select
                   items={templateOptions}
                   value={selectedTemplate ? String(selectedTemplate.id) : ''}
@@ -346,7 +376,10 @@ export function InvoiceApplicationForm(props: {
                     form.reset({ ...form.getValues(), ...details })
                   }}
                 >
-                  <SelectTrigger id={`${formId}-template`}>
+                  <SelectTrigger
+                    className='bg-background w-full min-w-0'
+                    id={`${formId}-template`}
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent alignItemWithTrigger={false}>
@@ -374,31 +407,6 @@ export function InvoiceApplicationForm(props: {
                   onRetry={() => void templates.refetch()}
                 />
               )}
-              <Button
-                type='button'
-                variant='outline'
-                disabled={
-                  mutation.isPending || (templates.data?.length ?? 0) >= 20
-                }
-                onClick={async () => {
-                  const valid = await form.trigger([
-                    'title',
-                    'tax_id',
-                    'email',
-                    'invoice_address',
-                    'invoice_phone',
-                    'bank_name',
-                    'bank_account',
-                  ])
-                  if (valid) {
-                    setSavingDetails(
-                      invoiceDetailsSchema.parse(form.getValues())
-                    )
-                  }
-                }}
-              >
-                {t('Save as invoice template')}
-              </Button>
               <InvoiceDetailsFields disabled={mutation.isPending} />
               <div className='grid gap-2'>
                 <Label htmlFor='invoice-remark'>{t('Remarks')}</Label>

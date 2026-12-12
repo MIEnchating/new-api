@@ -28,7 +28,6 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@/components/ui/popover'
-import { Separator } from '@/components/ui/separator'
 import { getAffiliateCode } from '@/features/wallet/api'
 import { generateAffiliateLink } from '@/features/wallet/lib/affiliate'
 import { useStatus } from '@/hooks/use-status'
@@ -61,26 +60,31 @@ export function ReferralProgramAction() {
           <Button
             variant='outline'
             aria-label={label}
-            className='bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary rounded-full'
+            className='border-primary/20 bg-primary/5 hover:bg-primary/10 aria-expanded:border-primary/40 aria-expanded:bg-primary/10 size-8 rounded-full px-0 xl:w-auto xl:px-3'
           />
         }
       >
-        <Gift aria-hidden='true' />
+        <Gift className='text-primary' aria-hidden='true' />
         <span className='hidden xl:inline'>{label}</span>
       </PopoverTrigger>
       <PopoverContent
         align='end'
         sideOffset={8}
-        className='max-h-(--available-height) w-80 max-w-[calc(100vw-2rem)] gap-3 overflow-y-auto overscroll-contain p-4'
+        collisionPadding={16}
+        className='max-h-(--available-height) w-96 max-w-[calc(100vw-2rem)] gap-4 overflow-y-auto overscroll-contain p-4 shadow-lg sm:p-5'
       >
-        <PopoverHeader>
-          <PopoverTitle>{t('Referral Program')}</PopoverTitle>
+        <PopoverHeader className='border-b pb-3'>
+          <PopoverTitle className='flex items-center gap-2 text-base font-semibold'>
+            <Gift className='text-primary size-5' aria-hidden='true' />
+            {t('Referral Program')}
+          </PopoverTitle>
         </PopoverHeader>
         <ReferralProgramRules rewards={rewards} />
-        <Separator />
         <CopyButton
-          size='sm'
-          className='text-primary hover:text-primary h-auto self-start px-0 text-start whitespace-normal hover:bg-transparent'
+          size='default'
+          variant='default'
+          className='text-background h-auto min-h-10 w-full bg-[color-mix(in_oklab,var(--primary)_65%,var(--foreground))] py-2 whitespace-normal hover:opacity-90'
+          iconClassName='text-current'
           aria-label={t('Copy referral link')}
           getValue={async () => {
             const response = requireServerSuccess(await getAffiliateCode())

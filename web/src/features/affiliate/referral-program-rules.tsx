@@ -16,10 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { BadgePercent, UserPlus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { IconBadge } from '@/components/ui/icon-badge'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import type { ReferralProgramRewards } from './referral-program'
 
@@ -33,18 +36,33 @@ export function ReferralProgramRules(props: {
     maximumSignificantDigits: 15,
   })
   const rewards = props.rewards
+  const hasAcquisition =
+    rewards.registrationRewards || rewards.firstTopupRate > 0
+  const hasCommission = rewards.walletRatePercent > 0
 
   return (
     <div className='@container text-sm'>
-      <dl className='grid gap-3 @lg:grid-cols-2 @lg:gap-6'>
-        {rewards.registrationRewards || rewards.firstTopupRate > 0 ? (
-          <div className='space-y-1'>
-            <dt className='font-medium'>
+      <dl
+        className={cn(
+          'grid gap-4 [overflow-wrap:anywhere]',
+          hasAcquisition && hasCommission && '@2xl:grid-cols-2 @2xl:gap-8'
+        )}
+      >
+        {hasAcquisition ? (
+          <div className='relative space-y-1 ps-10'>
+            <dt className='font-semibold'>
+              <IconBadge
+                tone='primary'
+                size='sm'
+                className='absolute start-0 top-0'
+              >
+                <UserPlus />
+              </IconBadge>
               {rewards.registrationRewards
                 ? t('New user rewards')
                 : t('First top-up rebate')}
             </dt>
-            <dd className='text-muted-foreground space-y-0.5'>
+            <dd className='text-muted-foreground space-y-1 leading-relaxed text-pretty'>
               {rewards.registrationRewards ? (
                 <p>
                   {t(
@@ -65,10 +83,19 @@ export function ReferralProgramRules(props: {
             </dd>
           </div>
         ) : null}
-        {rewards.walletRatePercent > 0 ? (
-          <div className='space-y-1'>
-            <dt className='font-medium'>{t('Wallet usage commission')}</dt>
-            <dd className='text-muted-foreground'>
+        {hasCommission ? (
+          <div className='relative space-y-1 ps-10'>
+            <dt className='font-semibold'>
+              <IconBadge
+                tone='success'
+                size='sm'
+                className='absolute start-0 top-0'
+              >
+                <BadgePercent />
+              </IconBadge>
+              {t('Wallet usage commission')}
+            </dt>
+            <dd className='text-muted-foreground leading-relaxed text-pretty'>
               {t(
                 'Earn {{rate}} on settled wallet charges for {{days}} days after signup via your link.',
                 {

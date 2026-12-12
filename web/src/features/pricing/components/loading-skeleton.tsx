@@ -34,21 +34,11 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
         <Skeleton className='mt-2 h-5 w-full max-w-xl' />
         <Skeleton className='mt-4 h-10 w-full max-w-2xl sm:mt-6' />
       </div>
-      <div className='grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]'>
-        <div className='hidden self-start rounded-xl border p-3 xl:block'>
-          <Skeleton className='mb-4 h-5 w-24' />
-          {Array.from({ length: 5 }, (_, index) => (
-            <div
-              key={index}
-              className='flex flex-col gap-3 border-b py-4 last:border-0'
-            >
-              <Skeleton className='h-4 w-28' />
-              <div className='flex flex-wrap gap-2'>
-                <Skeleton className='h-7 w-24' />
-                <Skeleton className='h-7 w-20' />
-                <Skeleton className='h-7 w-28' />
-              </div>
-            </div>
+      <div className='grid gap-4 xl:grid-cols-[248px_minmax(0,1fr)]'>
+        <div className='hidden space-y-2 self-start rounded-xl border p-3 xl:block'>
+          <Skeleton className='mb-4 h-8 w-24' />
+          {Array.from({ length: 10 }, (_, index) => (
+            <Skeleton key={index} className='h-7 w-full' />
           ))}
         </div>
         <div className='flex min-w-0 flex-col gap-4'>

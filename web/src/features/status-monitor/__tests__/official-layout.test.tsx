@@ -152,6 +152,12 @@ describe('official status card layout', () => {
     renderProviders([provider])
     const card = screen.getByRole('article')
     const heading = within(card).getByRole('heading', { name: 'OpenAI' })
+    expect(
+      screen.getByRole('region', { name: 'Official provider status' })
+    ).toHaveClass('grid-cols-2', 'md:grid-cols-4')
+    expect(heading.closest('header')).toContainElement(
+      within(card).getByText('Operational')
+    )
     const link = within(card).getByRole('link', {
       name: 'Open official status page',
     })

@@ -154,6 +154,9 @@ export function InvoiceOrderManagement() {
         header: ({ table }) => (
           <Checkbox
             aria-label={t('Select all')}
+            disabled={
+              !table.getRowModel().rows.some((row) => row.getCanSelect())
+            }
             checked={table.getIsAllPageRowsSelected()}
             indeterminate={table.getIsSomePageRowsSelected()}
             onCheckedChange={(checked) =>
@@ -165,6 +168,7 @@ export function InvoiceOrderManagement() {
           <Checkbox
             aria-label={t('Select row')}
             checked={row.getIsSelected()}
+            disabled={!row.getCanSelect()}
             onCheckedChange={(checked) => row.toggleSelected(checked === true)}
           />
         ),
@@ -176,7 +180,10 @@ export function InvoiceOrderManagement() {
         meta: { mobileTitle: true },
         cell: ({ row }) => (
           <div className='flex min-w-0 items-center gap-1.5'>
-            <code className='max-w-64 truncate font-mono text-xs'>
+            <code
+              title={row.original.reference}
+              className='bg-muted/60 max-w-60 min-w-0 truncate rounded-md px-2 py-1 font-mono text-xs'
+            >
               {row.original.reference}
             </code>
             <CopyButton
@@ -192,8 +199,8 @@ export function InvoiceOrderManagement() {
         accessorKey: 'username',
         header: t('User'),
         cell: ({ row }) => (
-          <div className='min-w-32'>
-            <div className='font-medium'>
+          <div className='max-w-48 min-w-0'>
+            <div className='truncate font-medium'>
               {row.original.username ||
                 row.original.display_name ||
                 `#${row.original.user_id}`}
@@ -209,7 +216,7 @@ export function InvoiceOrderManagement() {
         header: t('Payment'),
         cell: ({ row }) => (
           <div className='min-w-24 space-y-1'>
-            <div className='font-medium tabular-nums'>
+            <div className='text-sm font-semibold tabular-nums'>
               {formatNumber(row.original.money)}
             </div>
             <StatusBadge
@@ -223,6 +230,7 @@ export function InvoiceOrderManagement() {
       },
       {
         accessorKey: 'invoice_status',
+        meta: { mobileBadge: true },
         header: t('Invoice status'),
         cell: ({ row }) => {
           const config = getInvoiceStatusConfig(row.original.invoice_status, t)
@@ -240,22 +248,23 @@ export function InvoiceOrderManagement() {
         accessorKey: 'created_at',
         header: t('Transaction time'),
         cell: ({ row }) => (
-          <span className='text-muted-foreground whitespace-nowrap tabular-nums'>
+          <span className='text-muted-foreground text-xs tabular-nums sm:whitespace-nowrap'>
             {formatTimestamp(row.original.created_at)}
           </span>
         ),
       },
       {
-        id: 'action',
+        id: 'actions',
         header: t('Actions'),
         cell: ({ row }) => {
           const issued = row.original.invoice_status === 1
           return (
             <Button
               type='button'
-              variant={issued ? 'outline' : 'default'}
+              className='max-sm:mt-1.5'
+              variant={issued ? 'outline' : 'secondary'}
               size='sm'
-              disabled={mutation.isPending}
+              disabled={mutation.isPending || !row.getCanSelect()}
               onClick={() =>
                 setTarget({
                   items: [row.original],
@@ -340,8 +349,14 @@ export function InvoiceOrderManagement() {
         }
         skeletonKeyPrefix='invoice-order-markers'
         applyHeaderSize
-        bulkActions={
-          <DataTableBulkActions table={table} entityName={t('order')}>
+        pinnedColumns={[{ columnId: 'actions', side: 'right' }]}
+        mobileProps={{ enableRowSelection: true }}
+        afterTable={
+          <DataTableBulkActions
+            placement='inline'
+            table={table}
+            entityName={t('order')}
+          >
             <Button
               type='button'
               size='sm'
@@ -364,19 +379,23 @@ export function InvoiceOrderManagement() {
           </DataTableBulkActions>
         }
         toolbarProps={{
+          mobileCollapsibleFilters: true,
+          className: 'sm:rounded-xl sm:border sm:bg-muted/20 sm:p-3',
           customSearch: (
-            <div className='contents'>
+            <div className='grid w-full grid-cols-2 gap-2 sm:contents'>
               <Input
                 value={userDraft}
                 onChange={(event) => setUserDraft(event.target.value)}
+                aria-label={t('Search users by ID or name...')}
                 placeholder={t('Search users by ID or name...')}
-                className='min-w-48 flex-1'
+                className='w-full sm:min-w-48 sm:flex-1'
               />
               <Input
                 value={keywordDraft}
                 onChange={(event) => setKeywordDraft(event.target.value)}
+                aria-label={t('Search by order number...')}
                 placeholder={t('Search by order number...')}
-                className='min-w-48 flex-1'
+                className='w-full sm:min-w-48 sm:flex-1'
               />
             </div>
           ),
@@ -413,6 +432,7 @@ export function InvoiceOrderManagement() {
             : t('Mark as invoiced')
         }
         desc={description}
+        className='[overflow-wrap:anywhere] data-[size=default]:sm:max-w-md'
         confirmText={
           target?.action === 'return'
             ? t('Confirm return')

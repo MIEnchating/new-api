@@ -3,6 +3,7 @@ package qqbot
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 )
 
@@ -100,49 +102,55 @@ func (b *Bot) sendQQText(ctx context.Context, path, text, incomingID string) err
 	return err
 }
 
-func (b *Bot) replyGroupHelp(ctx context.Context, event groupMessage, text string) {
-	rows := [][]string{{"/状态"}, {"/签到", "/抽奖"}}
-	if b.siteURL != "" {
-		rows[0] = append(rows[0], "/官网")
+type commandButton struct {
+	label         string
+	needsArgument bool
+}
+
+func (b *Bot) replyGroupHelp(ctx context.Context, event groupMessage) {
+	title := botText(i18n.MsgQQBotHelp)
+	hint := botText(i18n.MsgQQBotMenuBinding)
+	if b.chatModel != "" {
+		hint += " " + botText(i18n.MsgQQBotHelpChat)
 	}
+	var rows [][]commandButton
+	lines := []string{title}
 	if b.gateway != nil {
-		rows = append(rows, []string{"/模型", "/价格", "/渠道状态"})
+		rows = append(rows, []commandButton{{label: "状态"}, {label: "模型"}, {label: "价格", needsArgument: true}})
+		lines = append(lines, botText(i18n.MsgQQBotHelpSiteQueries))
 	}
+	rows = append(rows, []commandButton{{label: "余额"}, {label: "签到"}, {label: "抽奖"}})
+	lines = append(lines, botText(i18n.MsgQQBotGroupAccountHelp), hint)
+	b.replyWithCommands(ctx, event, strings.Join(lines, "\n"), "**"+title+"**\n\n"+hint, rows)
+}
+
+func (b *Bot) replyWithCommands(ctx context.Context, event groupMessage, text, markdown string, rows [][]commandButton) {
 	keyboard := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
 		buttons := make([]map[string]any, 0, len(row))
 		for _, command := range row {
-			data := command
-			if command == "/价格" {
+			data := command.label
+			if command.needsArgument {
 				data += " "
 			}
 			buttons = append(buttons, map[string]any{
 				"id":          fmt.Sprintf("help-%d-%d", len(keyboard), len(buttons)),
-				"render_data": map[string]any{"label": command, "style": 1},
+				"render_data": map[string]any{"label": command.label, "style": 1},
 				"action": map[string]any{
-					"type": 2, "permission": map[string]int{"type": 2}, "data": data, "enter": false,
+					"type": 2, "permission": map[string]int{"type": 2}, "data": data, "enter": !command.needsArgument,
 				},
 			})
 		}
 		keyboard = append(keyboard, map[string]any{"buttons": buttons})
 	}
 
-	// The same text can serve as a plain reply when QQ rejects the keyboard.
-	var markdown strings.Builder
-	for line := range strings.SplitSeq(text, "\n") {
-		command, description, hasDescription := strings.Cut(line, " · ")
-		switch {
-		case strings.HasPrefix(command, "/") && hasDescription:
-			fmt.Fprintf(&markdown, "- **`%s`** · %s\n", command, description)
-		case line != "" && !hasDescription && !strings.Contains(line, "@"):
-			fmt.Fprintf(&markdown, "**%s**\n\n", line)
-		default:
-			markdown.WriteString(line + "\n")
-		}
+	path := "/v2/groups/" + event.GroupID + "/messages"
+	if event.Private {
+		path = "/v2/users/" + event.Author.UserOpenID + "/messages"
 	}
-	status, err := b.sendQQMessage(ctx, "/v2/groups/"+event.GroupID+"/messages", map[string]any{
+	status, err := b.sendQQMessage(ctx, path, map[string]any{
 		"msg_type": 2,
-		"markdown": map[string]string{"content": strings.TrimSpace(markdown.String())},
+		"markdown": map[string]string{"content": markdown},
 		"keyboard": map[string]any{"content": map[string]any{"rows": keyboard}},
 	}, event.ID)
 	if status == http.StatusBadRequest || status == http.StatusForbidden {
@@ -154,21 +162,35 @@ func (b *Bot) replyGroupHelp(ctx context.Context, event groupMessage, text strin
 	}
 }
 
-func (b *Bot) sendQQMessage(ctx context.Context, path string, payload map[string]any, incomingID string) (int, error) {
+func (b *Bot) sendStatusImage(ctx context.Context, event groupMessage, png []byte, caption string) error {
+	path := "/v2/groups/" + event.GroupID
+	var file struct {
+		Info    string `json:"file_info"`
+		Code    int    `json:"code"`
+		ErrCode int    `json:"err_code"`
+	}
+	_, err := b.postQQ(ctx, path+"/files", map[string]any{
+		"file_type": 1, "file_name": "status.png", "srv_send_msg": false,
+		"file_data": base64.StdEncoding.EncodeToString(png),
+	}, &file)
+	if err != nil {
+		return err
+	}
+	if file.Info == "" || file.Code != 0 || file.ErrCode != 0 {
+		return errors.New("QQ did not accept the status image")
+	}
+	_, err = b.sendQQMessage(ctx, path+"/messages", map[string]any{
+		"msg_type": 7, "media": map[string]string{"file_info": file.Info}, "content": caption,
+	}, event.ID)
+	return err
+}
+
+func (b *Bot) postQQ(ctx context.Context, path string, payload map[string]any, result any) (int, error) {
 	token, err := b.token(ctx)
 	if err != nil {
 		return 0, err
 	}
-	var result struct {
-		ID      string `json:"id"`
-		ErrCode int    `json:"err_code"`
-		Code    int    `json:"code"`
-	}
-	if incomingID != "" {
-		payload["msg_id"] = incomingID
-		payload["msg_seq"] = 1
-	}
-	status, err := postJSON(ctx, b.qqClient, b.qqAPI+path, map[string]string{"Authorization": "QQBot " + token}, payload, &result)
+	status, err := postJSON(ctx, b.qqClient, b.qqAPI+path, map[string]string{"Authorization": "QQBot " + token}, payload, result)
 	if status == http.StatusUnauthorized {
 		select {
 		case b.tokenGate <- struct{}{}:
@@ -179,6 +201,20 @@ func (b *Bot) sendQQMessage(ctx context.Context, path string, payload map[string
 		case <-ctx.Done():
 		}
 	}
+	return status, err
+}
+
+func (b *Bot) sendQQMessage(ctx context.Context, path string, payload map[string]any, incomingID string) (int, error) {
+	var result struct {
+		ID      string `json:"id"`
+		ErrCode int    `json:"err_code"`
+		Code    int    `json:"code"`
+	}
+	if incomingID != "" {
+		payload["msg_id"] = incomingID
+		payload["msg_seq"] = 1
+	}
+	status, err := b.postQQ(ctx, path, payload, &result)
 	if err != nil {
 		return status, err
 	}

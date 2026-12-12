@@ -204,6 +204,11 @@ interface RequestWindowStats {
   failure_count?: number
   success_rate: number
   avg_latency_ms?: number
+  avg_ttft_ms?: number
+  ttft_count?: number
+  ttft_p50_ms?: number
+  ttft_p90_ms?: number
+  ttft_p95_ms?: number
   last_request_at?: number
   has_data: boolean
 }
@@ -300,7 +305,11 @@ export interface ProcessedUserChartData {
 // ============================================================================
 
 export interface AnnouncementItem {
-  id?: number
+  id?: number | string
+  title?: string
+  category?: string
+  autoPopup?: boolean
+  pinned?: boolean
   content: string
   publishDate?: string
   type?: 'default' | 'ongoing' | 'success' | 'warning' | 'error'

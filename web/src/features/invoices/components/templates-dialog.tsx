@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Files } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -27,6 +28,7 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { deleteInvoiceTemplate, saveInvoiceTemplate } from '../api'
@@ -74,11 +76,32 @@ export function InvoiceTemplatesDialog() {
         onOpenChange={(next) => {
           if (!change.isPending) setOpen(next)
         }}
-        title={t('Invoice templates')}
+        headerClassName='border-b pb-3 pe-7'
+        titleClassName='flex items-center gap-2.5 font-semibold leading-snug'
+        footerClassName='flex-row justify-end sm:py-4'
+        title={
+          <>
+            <IconBadge tone='primary' size='title'>
+              <Files />
+            </IconBadge>
+            {t('Invoice templates')}
+          </>
+        }
         description={t(
           'Save company details as templates. The default template is filled in automatically for new applications.'
         )}
-        trigger={<Button variant='outline'>{t('Invoice templates')}</Button>}
+        trigger={
+          <Button
+            variant='outline'
+            title={t('Invoice templates')}
+            className='max-[380px]:size-9 max-[380px]:p-0'
+          >
+            <Files aria-hidden='true' />
+            <span className='max-[380px]:sr-only'>
+              {t('Invoice templates')}
+            </span>
+          </Button>
+        }
         footer={
           <Button
             disabled={
@@ -109,22 +132,22 @@ export function InvoiceTemplatesDialog() {
               <li
                 key={template.id}
                 aria-label={template.name}
-                className='space-y-3 rounded-lg border p-4'
+                className='grid min-w-0 items-center gap-x-3 gap-y-1.5 rounded-xl border p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:p-4'
               >
                 <div className='flex min-w-0 flex-wrap items-center gap-2'>
                   <h3 className='min-w-0 font-medium [overflow-wrap:anywhere]'>
                     {template.name}
                   </h3>
                   {template.is_default && (
-                    <span className='text-muted-foreground text-xs'>
+                    <span className='bg-primary/10 text-primary rounded-md px-2 py-0.5 text-xs font-medium'>
                       {t('Default')}
                     </span>
                   )}
                 </div>
-                <p className='text-muted-foreground text-sm [overflow-wrap:anywhere]'>
+                <p className='text-muted-foreground text-sm [overflow-wrap:anywhere] sm:col-start-1'>
                   {template.title}
                 </p>
-                <div className='flex flex-wrap gap-2'>
+                <div className='flex flex-wrap gap-2 max-sm:mt-1 sm:col-start-2 sm:row-span-2 sm:row-start-1'>
                   <Button
                     variant='outline'
                     size='sm'
@@ -144,7 +167,8 @@ export function InvoiceTemplatesDialog() {
                     </Button>
                   )}
                   <Button
-                    variant='destructive'
+                    variant='ghost'
+                    className='text-destructive hover:text-destructive'
                     size='sm'
                     disabled={change.isPending}
                     onClick={() => setRemoving(template)}
@@ -164,6 +188,7 @@ export function InvoiceTemplatesDialog() {
         />
       )}
       <ConfirmDialog
+        className='[overflow-wrap:anywhere]'
         open={removing !== null}
         onOpenChange={(next) => {
           if (!next && !change.isPending) setRemoving(null)
@@ -178,7 +203,11 @@ export function InvoiceTemplatesDialog() {
         handleConfirm={() => {
           if (removing) change.mutate({ template: removing, remove: true })
         }}
-      />
+      >
+        <p className='bg-muted/50 rounded-lg px-3 py-2 text-sm font-medium'>
+          {removing?.name}
+        </p>
+      </ConfirmDialog>
     </>
   )
 }

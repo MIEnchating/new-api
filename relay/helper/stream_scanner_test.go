@@ -36,6 +36,31 @@ func (w *headerCommitWriter) WriteHeader(code int) {
 	w.ResponseRecorder.WriteHeader(code)
 }
 
+func TestStreamFirstOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		output func(string) bool
+		data   string
+		want   bool
+	}{
+		{"claude metadata", HasClaudeOutput, `{"type":"message_start","message":{"role":"assistant"}}`, false},
+		{"claude empty block", HasClaudeOutput, `{"type":"content_block_start","content_block":{"type":"text","text":""}}`, false},
+		{"claude thinking", HasClaudeOutput, `{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"a"}}`, true},
+		{"claude tool", HasClaudeOutput, `{"type":"content_block_start","content_block":{"type":"tool_use","name":"lookup"}}`, true},
+		{"claude whitespace token", HasClaudeOutput, `{"type":"content_block_delta","delta":{"type":"text_delta","text":" "}}`, true},
+		{"gemini metadata", HasGeminiOutput, `{"candidates":[{"content":{"role":"model","parts":[{"text":""}]}}]}`, false},
+		{"gemini text", HasGeminiOutput, `{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`, true},
+		{"responses metadata", HasResponsesOutput, `{"type":"response.created","response":{"id":"r"}}`, false},
+		{"responses empty item", HasResponsesOutput, `{"type":"response.output_item.added","item":{"type":"message","content":[]}}`, false},
+		{"responses reasoning", HasResponsesOutput, `{"type":"response.reasoning_summary_text.delta","delta":"a"}`, true},
+		{"responses tool", HasResponsesOutput, `{"type":"response.output_item.added","item":{"type":"function_call","name":"lookup"}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, tc.output(tc.data))
+		})
+	}
+}
+
 func TestStreamScannerHandler_RequestKeepAliveHandoff(t *testing.T) {
 	settings := operation_setting.GetGeneralSetting()
 	previousEnabled, previousInterval := settings.PingIntervalEnabled, settings.PingIntervalSeconds

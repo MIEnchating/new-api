@@ -308,7 +308,12 @@ it('saves edited questions and scheduling settings before allowing a manual run'
   )
   const endpoint = screen.getByRole('combobox', { name: 'API Endpoint' })
   const modelRow = endpoint.closest('[data-slot="field"]')?.parentElement
-  expect(modelRow).toHaveClass('grid-cols-1', '@min-[28rem]:grid-cols-2')
+  expect(modelRow).toHaveClass(
+    'grid-cols-1',
+    '@min-[28rem]:grid-cols-2',
+    '@min-[54rem]:grid-cols-3'
+  )
+  expect(modelRow).toContainElement(effort)
   expect(modelRow).toContainElement(
     within(group).getByRole('combobox', { name: 'Select models' })
   )
@@ -1093,6 +1098,12 @@ it('saves independent question selections and preserves their identity when an e
       )
     )
     await user.click(screen.getByRole('tab', { name: 'Question bank' }))
+    const third = screen.getByRole('group', { name: 'Question 3' })
+    expect(third.parentElement).toHaveClass(
+      'grid-cols-1',
+      '@min-[54rem]:grid-cols-2'
+    )
+    expect(within(third).getByLabelText('Question name')).toHaveValue('Third')
     await user.click(
       screen.getAllByRole('button', { name: 'Remove question' })[0]
     )
@@ -1113,6 +1124,7 @@ it('saves independent question selections and preserves their identity when an e
         name: 'Remove',
       })
     )
+    expect(third).toHaveAccessibleName('Question 2')
     await user.click(screen.getByRole('tab', { name: 'Settings' }))
     await user.click(
       within(screen.getByRole('group', { name: 'default' })).getByRole(
@@ -1212,12 +1224,26 @@ it('keeps daily times compact and keyboard editable with the question bank in a 
     await user.click(screen.getByRole('tab', { name: 'Question bank' }))
     expect(screen.getByRole('region', { name: 'Question bank' })).toBeVisible()
     expect(screen.getByLabelText('Prompt')).toBeVisible()
+    const prompt = screen.getByLabelText('Prompt')
+    await user.clear(prompt)
+    await user.type(prompt, '画图')
+    expect(prompt).toHaveAccessibleDescription(/6 \/ 8,000 bytes/)
     expect(groupRegion).not.toBeVisible()
     await user.click(screen.getByRole('tab', { name: 'Settings' }))
     const firstGroup = within(groupRegion).getByRole('group', {
       name: 'default',
     })
     const secondTime = within(firstGroup).getByLabelText('Execution time 2')
+    expect(within(firstGroup).getByText('Pelican')).toBeVisible()
+    expect(
+      within(firstGroup).queryByRole('button', { name: 'Move default up' })
+    ).not.toBeInTheDocument()
+    const header = firstGroup.querySelector<HTMLElement>(
+      '[data-slot=card-header]'
+    )
+    expect(header).toContainElement(
+      within(firstGroup).getByRole('button', { name: 'Run this group' })
+    )
     expect(secondTime.parentElement?.parentElement).toHaveClass('flex-wrap')
     const removeTime = within(firstGroup).getAllByRole('button', {
       name: 'Remove time',
@@ -1227,6 +1253,11 @@ it('keeps daily times compact and keyboard editable with the question bank in a 
     expect(within(firstGroup).getByLabelText('Execution time 2')).toHaveValue(
       '21:00'
     )
+    await user.click(
+      within(firstGroup).getByRole('button', { name: 'Collapse' })
+    )
+    expect(within(firstGroup).getByText('09:00, 21:00')).toBeVisible()
+    await user.click(within(firstGroup).getByRole('button', { name: 'Expand' }))
     expect(
       within(firstGroup).queryByDisplayValue('15:00')
     ).not.toBeInTheDocument()
@@ -1350,14 +1381,12 @@ it('shows only compact result metadata and previews without channel IDs, record 
       expect(label).toHaveClass('font-mono')
       const card = label.closest('[data-slot=card]') as HTMLElement
       expect(within(card).getByLabelText('Group: default')).toBeVisible()
-    }
-
-    for (const [index, frame] of frames.entries()) {
+      const frame = within(card).getByTitle('Generated animation preview')
       expect(frame).toBeVisible()
       expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
       expect(frame).toHaveAttribute('referrerpolicy', 'no-referrer')
       expect(frame.getAttribute('srcdoc')).toContain(
-        `<h1>${channels[index].model}</h1>`
+        `<h1>${channel.model}</h1>`
       )
       expect(frame.getAttribute('srcdoc')).toContain("connect-src 'none'")
     }
@@ -1391,7 +1420,7 @@ it('shows only compact result metadata and previews without channel IDs, record 
     expect(timestamps[0]).toHaveAttribute('title')
     const cards = frames.map((frame) => frame.closest('[data-slot=card]'))
     expect(timestamps[0].closest('[data-slot=card-header]')).toHaveTextContent(
-      'test-model'
+      'second-model'
     )
     expect(
       cards[0]?.querySelector('[data-slot=intelligence-card-content]')
@@ -1418,7 +1447,9 @@ it('shows only compact result metadata and previews without channel IDs, record 
     })[0]
     await userEvent.click(enlargeButton)
     const dialog = await screen.findByRole('dialog')
-    expect(dialog).toHaveAccessibleDescription('default · test-model · Pelican')
+    expect(dialog).toHaveAccessibleDescription(
+      'default · second-model · Pelican'
+    )
     await waitFor(() =>
       expect(
         within(dialog).getByText('Generated animation preview')
@@ -1505,6 +1536,20 @@ it('shows admin request IDs and confirms deletion while protecting active runs',
     expect(screen.getByText('request-123')).toBeVisible()
     expect(screen.getByText('upstream-456')).toBeVisible()
     expect(screen.getByText('Not recorded')).toBeVisible()
+    const collapse = screen.getAllByRole('button', { name: 'Collapse' })[0]
+    collapse.focus()
+    await user.keyboard('{Enter}')
+    expect(collapse).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getAllByRole('list', { name: 'Test requests' })).toHaveLength(
+      1
+    )
+    expect(screen.getByText('run-1')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Collapse all' }))
+    expect(
+      screen.queryByRole('list', { name: 'Test requests' })
+    ).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(screen.getByText('request-123')).toBeVisible()
     for (const requests of screen.getAllByRole('list', {
       name: 'Test requests',
     })) {

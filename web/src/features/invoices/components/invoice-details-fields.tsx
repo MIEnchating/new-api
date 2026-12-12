@@ -29,10 +29,14 @@ import {
 } from '@/components/ui/collapsible'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { cn } from '@/lib/utils'
 
 import type { InvoiceDetails } from '../lib/schema'
 
-export function InvoiceDetailsFields(props: { disabled?: boolean }) {
+export function InvoiceDetailsFields(props: {
+  disabled?: boolean
+  wide?: boolean
+}) {
   const { t } = useTranslation()
   const form = useFormContext<InvoiceDetails>()
   const prefix = useId()
@@ -70,7 +74,7 @@ export function InvoiceDetailsFields(props: { disabled?: boolean }) {
   return (
     <>
       {fields.map((field) => (
-        <div key={field.name} className='space-y-2'>
+        <div key={field.name} className='grid min-w-0 gap-1.5'>
           <div className='flex items-center gap-1'>
             <Label htmlFor={`${prefix}-${field.name}`}>{field.label}</Label>
             <span className='text-destructive' aria-hidden='true'>
@@ -107,7 +111,7 @@ export function InvoiceDetailsFields(props: { disabled?: boolean }) {
           )}
         </div>
       ))}
-      <Collapsible className='rounded-xl border'>
+      <Collapsible className='bg-background rounded-xl border'>
         <CollapsibleTrigger
           aria-label={t('Optional invoice details')}
           render={
@@ -128,7 +132,12 @@ export function InvoiceDetailsFields(props: { disabled?: boolean }) {
           />
         </CollapsibleTrigger>
         <CollapsibleContent keepMounted>
-          <div className='bg-muted/20 grid gap-4 rounded-b-xl border-t p-3'>
+          <div
+            className={cn(
+              'bg-muted/20 grid gap-3 rounded-b-xl border-t p-3',
+              props.wide && 'sm:grid-cols-2'
+            )}
+          >
             {optionalFields.map((field) => (
               <div key={field.name} className='grid min-w-0 gap-2'>
                 <Label htmlFor={`${prefix}-${field.name}`}>{field.label}</Label>

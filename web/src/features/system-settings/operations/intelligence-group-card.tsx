@@ -23,6 +23,7 @@ import {
   PlayIcon,
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
+import { Clock3, Layers3 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -40,6 +41,7 @@ export function IntelligenceGroupCard(props: {
   id: string
   title: string
   label: string
+  schedule: string[]
   index: number
   count: number
   open: boolean
@@ -57,19 +59,26 @@ export function IntelligenceGroupCard(props: {
       <Button
         type='button'
         variant='outline'
-        size={props.open ? 'sm' : 'icon-sm'}
+        size='sm'
+        className='gap-1 px-2 text-xs'
         aria-label={t('Run this group')}
         title={t('Run this group')}
         disabled={props.runDisabled}
         onClick={props.onRun}
       >
         <HugeiconsIcon icon={PlayIcon} aria-hidden='true' />
-        {props.open && t('Run this group')}
+        <span
+          className={
+            props.count === 1 ? 'hidden @min-[30rem]:inline' : undefined
+          }
+        >
+          {t('Run this group')}
+        </span>
       </Button>
       <Button
         type='button'
         variant='ghost'
-        size={props.open ? 'sm' : 'icon-sm'}
+        size='icon-sm'
         className='text-muted-foreground hover:text-destructive'
         aria-label={t('Remove group')}
         title={t('Remove group')}
@@ -77,7 +86,6 @@ export function IntelligenceGroupCard(props: {
         onClick={props.onRemove}
       >
         <HugeiconsIcon icon={Delete02Icon} aria-hidden='true' />
-        {props.open && t('Remove group')}
       </Button>
     </>
   )
@@ -99,56 +107,78 @@ export function IntelligenceGroupCard(props: {
           <TitledCard
             title={
               <span className='flex min-w-0 items-center gap-2'>
-                {handle}
+                {props.count > 1 ? (
+                  handle
+                ) : (
+                  <Layers3
+                    className='text-primary size-4 shrink-0'
+                    aria-hidden='true'
+                  />
+                )}
                 <span className='truncate' title={props.title}>
                   {props.title}
                 </span>
+                {!props.open && props.schedule.length > 0 && (
+                  <span className='text-muted-foreground flex min-w-0 items-center gap-1 text-xs font-normal tabular-nums'>
+                    <Clock3 className='size-3.5 shrink-0' aria-hidden='true' />
+                    <span
+                      className='truncate'
+                      title={props.schedule.join(', ')}
+                    >
+                      {props.schedule.join(', ')}
+                    </span>
+                  </span>
+                )}
               </span>
             }
             action={
               <div className='flex flex-wrap items-center justify-end gap-1'>
-                {!props.open && actions}
-                <div className='flex shrink-0 gap-1'>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='icon-sm'
-                    disabled={props.pending || props.index === 0}
-                    aria-label={t('Move {{group}} up', { group: props.title })}
-                    onClick={() => props.onMove('up')}
-                  >
-                    <HugeiconsIcon
-                      icon={ArrowUp01Icon}
-                      strokeWidth={2}
-                      aria-hidden='true'
-                    />
-                  </Button>
-                  <Button
-                    type='button'
-                    variant='ghost'
-                    size='icon-sm'
-                    disabled={props.pending || props.index === props.count - 1}
-                    aria-label={t('Move {{group}} down', {
-                      group: props.title,
-                    })}
-                    onClick={() => props.onMove('down')}
-                  >
-                    <HugeiconsIcon
-                      icon={ArrowDown01Icon}
-                      strokeWidth={2}
-                      aria-hidden='true'
-                    />
-                  </Button>
-                </div>
-                <CollapsibleTrigger
-                  aria-label={props.open ? t('Collapse') : t('Expand')}
-                  render={
+                {actions}
+                {props.count > 1 && (
+                  <div className='flex shrink-0 gap-0.5 border-l pl-1'>
                     <Button
                       type='button'
                       variant='ghost'
-                      size='sm'
-                      className='gap-1'
-                    />
+                      size='icon-sm'
+                      disabled={props.pending || props.index === 0}
+                      aria-label={t('Move {{group}} up', {
+                        group: props.title,
+                      })}
+                      title={t('Move {{group}} up', { group: props.title })}
+                      onClick={() => props.onMove('up')}
+                    >
+                      <HugeiconsIcon
+                        icon={ArrowUp01Icon}
+                        strokeWidth={2}
+                        aria-hidden='true'
+                      />
+                    </Button>
+                    <Button
+                      type='button'
+                      variant='ghost'
+                      size='icon-sm'
+                      disabled={
+                        props.pending || props.index === props.count - 1
+                      }
+                      aria-label={t('Move {{group}} down', {
+                        group: props.title,
+                      })}
+                      title={t('Move {{group}} down', { group: props.title })}
+                      onClick={() => props.onMove('down')}
+                    >
+                      <HugeiconsIcon
+                        icon={ArrowDown01Icon}
+                        strokeWidth={2}
+                        aria-hidden='true'
+                      />
+                    </Button>
+                  </div>
+                )}
+                <CollapsibleTrigger
+                  aria-label={props.open ? t('Collapse') : t('Expand')}
+                  title={props.open ? t('Collapse') : t('Expand')}
+                  render={
+                    <Button type='button' variant='ghost' size='icon-sm' />
                   }
                 >
                   <HugeiconsIcon
@@ -159,13 +189,14 @@ export function IntelligenceGroupCard(props: {
                       props.open && 'rotate-180'
                     )}
                   />
-                  {props.open ? t('Collapse') : t('Expand')}
                 </CollapsibleTrigger>
               </div>
             }
             className='min-w-0 rounded-lg border shadow-none ring-0'
             headerClassName={cn(
-              'bg-muted/30 rounded-t-lg px-4 py-2! sm:px-4 sm:py-2! [&>div]:flex-row [&>div]:items-center [&>div]:justify-between [&>div]:gap-2 [&>div>div:last-child]:w-auto',
+              'bg-muted/40 rounded-t-lg px-3 py-2! sm:px-4 sm:py-2! [&>div]:flex-row [&>div]:items-center [&>div]:justify-between [&>div]:gap-2 [&>div>div:last-child]:w-auto',
+              props.count > 1 &&
+                '@max-[28rem]:[&>div]:flex-col @max-[28rem]:[&>div]:items-stretch @max-[28rem]:[&>div>div:last-child]:w-full',
               !props.open && 'border-b-0'
             )}
             titleClassName='truncate text-sm font-semibold tracking-normal sm:text-sm'
@@ -173,13 +204,8 @@ export function IntelligenceGroupCard(props: {
             disableHoverEffect
           >
             <CollapsibleContent keepMounted>
-              <div className='flex min-w-0 flex-col gap-3 px-4 py-3'>
+              <div className='flex min-w-0 flex-col gap-4 p-3 @min-[28rem]:p-4'>
                 {props.children}
-                {props.open && (
-                  <div className='flex flex-wrap items-center justify-between gap-2 border-t pt-2.5'>
-                    {actions}
-                  </div>
-                )}
               </div>
             </CollapsibleContent>
           </TitledCard>

@@ -312,6 +312,18 @@ describe('API keys mutate dialog Auto group integration', () => {
     const settings = dialog.querySelector('[data-slot="key-settings-panel"]')
     expect(routing).toHaveClass('min-h-0', 'lg:overflow-y-auto')
     expect(settings).toHaveClass('min-h-0', 'lg:overflow-y-auto')
+    expect(settings).toHaveClass('lg:border-s', 'divide-y')
+    expect(
+      screen.getByRole('radiogroup', { name: 'Routing mode' })
+    ).toHaveClass('grid-cols-2', 'sm:w-auto')
+    expect(screen.getByText('Routing mode')).toHaveClass('sr-only')
+    expect(screen.getByText('Group', { selector: 'label' })).toHaveClass(
+      'sr-only'
+    )
+    expect(dialog.querySelector('[data-slot="dialog-footer"]')).toHaveClass(
+      'grid-cols-2',
+      'sm:flex'
+    )
     const name = screen.getByRole('textbox', { name: 'Name' })
     const quantity = screen.getByRole('spinbutton', { name: 'Quantity' })
     const nameRow = name.closest('[data-slot="form-item"]')?.parentElement
@@ -339,7 +351,7 @@ describe('API keys mutate dialog Auto group integration', () => {
       within(ordinary).getByRole('img', {
         name: 'No performance data available',
       })
-    ).toHaveTextContent('—')
+    ).toHaveTextContent('No data')
     apiClient.get = async (url, data) => {
       if (url === '/api/token/group-metrics') {
         throw new Error('Metrics unavailable')
@@ -442,13 +454,30 @@ describe('API keys mutate dialog routing mode', () => {
     })
     await waitFor(() => expect(templateTrigger).toHaveTextContent('Claude'))
     expect(screen.getByRole('radio', { name: 'Use template' })).toBeChecked()
+    expect(
+      screen.getByRole('radiogroup', { name: 'Routing mode' })
+    ).toHaveClass('grid-cols-3')
     expect(screen.queryByText('Group routing rules')).not.toBeInTheDocument()
+    const preview = screen.getByRole('region', {
+      name: 'Template configuration',
+    })
+    const routes = within(preview).getByRole('table', {
+      name: 'Group routing rules',
+    })
+    expect(routes).toHaveClass('table-fixed')
+    const rows = within(routes).getAllByRole('row')
+    expect(rows).toHaveLength(3)
     expect(
-      screen.getByRole('region', { name: 'Template configuration' })
-    ).toHaveTextContent('vip')
+      within(rows[1])
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent)
+    ).toEqual(['vip2x', '2', '60'])
     expect(
-      screen.getByRole('region', { name: 'Template configuration' })
-    ).toHaveTextContent('default')
+      within(rows[2])
+        .getAllByRole('cell')
+        .map((cell) => cell.textContent)
+    ).toEqual(['default1x', '1', '120'])
+    expect(within(preview).getByText('All models')).toBeVisible()
 
     await user.click(templateTrigger)
     expect(
@@ -970,6 +999,23 @@ describe('API key batch editing', () => {
     expect(
       screen.queryByRole('button', { name: 'Add group routing rule' })
     ).not.toBeInTheDocument()
+  })
+
+  test('batch routing uses a single pane until a settings field is selected', async () => {
+    await renderBatchDrawer()
+    const user = userEvent.setup()
+    const dialog = screen.getByRole('dialog')
+    await user.click(screen.getByRole('checkbox', { name: 'Group Routing' }))
+    expect(dialog).toHaveClass('sm:max-w-3xl')
+    const settings = dialog.querySelector('[data-slot="key-settings-panel"]')
+    expect(settings).toHaveClass('hidden')
+
+    await user.click(screen.getByRole('checkbox', { name: 'Name' }))
+    expect(dialog).not.toHaveClass('sm:max-w-3xl')
+    expect(settings).not.toHaveClass('hidden')
+    expect(settings).toHaveClass('lg:border-s')
+    expect(screen.getByRole('textbox', { name: 'Name' })).toBeVisible()
+    expect(screen.getByRole('group', { name: 'Group' })).toBeVisible()
   })
 
   test('pending batch update disables saving and closing until the result arrives', async () => {

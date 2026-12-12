@@ -198,6 +198,26 @@ func validateAnnouncements(announcementsStr string) error {
 				}
 			}
 		}
+		if value, exists := ann["title"]; exists {
+			if title, ok := value.(string); !ok || exceedsMaxCharacters(title, 100) {
+				return common.NewMessage("Announcement #{{index}} has an invalid title", map[string]any{"index": i + 1})
+			}
+		}
+		if value, exists := ann["category"]; exists {
+			if category, ok := value.(string); !ok || exceedsMaxCharacters(category, 50) {
+				return common.NewMessage("Announcement #{{index}} has an invalid category", map[string]any{"index": i + 1})
+			}
+		}
+		if value, exists := ann["autoPopup"]; exists {
+			if _, ok := value.(bool); !ok {
+				return common.NewMessage("Announcement #{{index}} has an invalid popup setting", map[string]any{"index": i + 1})
+			}
+		}
+		if value, exists := ann["pinned"]; exists {
+			if _, ok := value.(bool); !ok {
+				return common.NewMessage("Announcement #{{index}} has an invalid pin setting", map[string]any{"index": i + 1})
+			}
+		}
 		if exceedsMaxCharacters(content, 500) {
 			return common.NewMessage("Announcement #{{index}} content cannot exceed 500 characters", map[string]any{"index": i + 1})
 		}

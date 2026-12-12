@@ -143,21 +143,30 @@ export function ComboboxInput({
     }
     const input = inputRef.current
     if (!input) return
-    const container =
-      input.closest<HTMLElement>('[role="dialog"]') ?? document.body
+    const dialog = input.closest<HTMLElement>('[role="dialog"]')
     const measure = () => {
       const rect = input.getBoundingClientRect()
+      // A translated dialog establishes its own containing block.
+      let top = rect.bottom + 4
+      let left = rect.left
+      if (dialog) {
+        const bounds = dialog.getBoundingClientRect()
+        top += dialog.scrollTop - bounds.top - dialog.clientTop
+        left += dialog.scrollLeft - bounds.left - dialog.clientLeft
+      }
       setDropdown({
-        container,
-        top: rect.bottom + 4,
-        left: rect.left,
+        container: dialog ?? document.body,
+        top,
+        left,
         width: rect.width,
       })
     }
     measure()
+    dialog?.addEventListener('transitionend', measure)
     window.addEventListener('scroll', measure, true)
     window.addEventListener('resize', measure)
     return () => {
+      dialog?.removeEventListener('transitionend', measure)
       window.removeEventListener('scroll', measure, true)
       window.removeEventListener('resize', measure)
     }
@@ -312,7 +321,8 @@ export function ComboboxInput({
           <div
             ref={dropdownRef}
             style={{
-              position: 'fixed',
+              position:
+                dropdown.container === document.body ? 'fixed' : 'absolute',
               top: dropdown.top,
               left: dropdown.left,
               width: dropdown.width,

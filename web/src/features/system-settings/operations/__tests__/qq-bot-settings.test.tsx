@@ -18,34 +18,34 @@ For commercial licensing, please contact support@quantumnous.com
 */
 /* @vitest-environment jsdom */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { SettingsPageProvider } from '../../components/settings-page-context'
 import { QQBotSettingsSection } from '../qq-bot-settings-section'
 
-const { get, post, put, requestVerification } = vi.hoisted(() => ({
+const { get, post, put } = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   put: vi.fn(),
-  requestVerification: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({ api: { get, post, put } }))
 vi.mock('@/hooks/use-status', () => ({
   useStatus: () => ({ status: { server_address: 'https://gateway.example' } }),
 }))
-vi.mock('@/features/auth/secure-verification', () => ({
-  SecureVerificationDialog: () => null,
-  useSecureVerification: () => ({ requestVerification, dialogProps: {} }),
-}))
-
 const settings = {
   enabled: false,
   app_id: '12345',
   groups: 'example-group',
-  site_url: '',
+  site_url: 'https://obsolete.example',
   chat_source: 'disabled',
   chat_protocol: 'chat_completions',
   chat_base_url: '',
@@ -81,7 +81,53 @@ function renderSettings() {
   }
 }
 
-it('shows the webhook and saves new credentials only after verification', async () => {
+it('stacks connection and group settings on narrow screens and keeps chat full width', async () => {
+  const callback_path = `/api/${'a'.repeat(90)}/webhook`
+  get.mockResolvedValue({
+    data: { success: true, data: { ...settings, callback_path } },
+  })
+  const cleanup = renderSettings()
+  try {
+    const layout = await screen.findByRole('group', { name: 'QQ Bot' })
+    expect(layout).toHaveClass('grid-cols-1', '@min-[52rem]:grid-cols-2')
+    const connection = within(layout).getByRole('region', {
+      name: 'QQ connection',
+    })
+    expect(
+      within(connection).queryByLabelText('Official website URL')
+    ).toBeNull()
+    const groups = within(layout).getByRole('region', {
+      name: 'QQ group management',
+    })
+    expect(
+      within(connection).getByText(`https://gateway.example${callback_path}`)
+    ).toHaveClass('break-all')
+    for (const label of [
+      'Allowed QQ groups',
+      'Channel notification QQ groups',
+      'QQ groups with automatic admission',
+    ]) {
+      expect(
+        within(groups).getByRole('combobox', { name: label })
+      ).toBeVisible()
+    }
+    expect(
+      within(groups).getByText(/GROUP_JOIN_REQUEST.*网站用户名/)
+    ).toBeVisible()
+    expect(within(groups).queryByText(/网站入群验证码/)).toBeNull()
+    expect(within(groups).getByRole('button', { name: 'Manage' })).toBeVisible()
+    expect(screen.queryByPlaceholderText('Group remark')).toBeNull()
+    const chat = within(layout).getByRole('region', { name: 'AI Chat' })
+    expect(chat).toHaveClass('col-span-full')
+    expect(
+      within(chat).getByRole('button', { name: 'Disabled', pressed: true })
+    ).toBeVisible()
+  } finally {
+    cleanup()
+  }
+})
+
+it('saves QQ bot settings and credentials without requesting password verification', async () => {
   get.mockResolvedValue({ data: { success: true, data: settings } })
   put.mockResolvedValue({
     data: {
@@ -89,13 +135,20 @@ it('shows the webhook and saves new credentials only after verification', async 
       data: { ...settings, enabled: true, revision: 'updated' },
     },
   })
-  requestVerification.mockResolvedValueOnce(null)
-  requestVerification.mockResolvedValueOnce({ proof_token: 'proof' })
   const cleanup = renderSettings()
   try {
     expect(
       await screen.findByText('https://gateway.example/api/qqbot/webhook')
     ).toBeTruthy()
+    const admissionGroups = screen.getByLabelText(
+      'QQ groups with automatic admission'
+    )
+    const user = userEvent.setup()
+    await user.click(admissionGroups)
+    await user.click(
+      await screen.findByRole('option', { name: 'example-group' })
+    )
+    await user.keyboard('{Escape}')
     expect(
       screen.getByText(/C2C_MESSAGE_CREATE for private account linking/)
     ).toBeVisible()
@@ -109,13 +162,6 @@ it('shows the webhook and saves new credentials only after verification', async 
 
     const save = screen.getByRole('button', { name: /save changes/i })
     fireEvent.click(save)
-    await waitFor(() => {
-      expect(requestVerification).toHaveBeenCalledTimes(1)
-      expect((save as HTMLButtonElement).disabled).toBe(false)
-    })
-    expect(put).not.toHaveBeenCalled()
-
-    fireEvent.click(save)
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(
         '/api/option/qqbot',
@@ -123,14 +169,13 @@ it('shows the webhook and saves new credentials only after verification', async 
           enabled: true,
           app_secret: 'replacement',
           chat_key: '',
+          admission_groups: 'example-group',
           revision: 'original',
-        }),
-        { headers: { 'X-Security-Proof': 'proof' } }
+        })
       )
     )
-    expect(requestVerification).toHaveBeenLastCalledWith(
-      expect.objectContaining({ scope: 'qq_bot.settings.update' })
-    )
+    expect(put.mock.calls[0][1]).not.toHaveProperty('site_url')
+    expect((save as HTMLButtonElement).disabled).toBe(false)
     await waitFor(() => {
       const field = screen.getByLabelText(
         'QQ Bot App Secret'
@@ -142,48 +187,70 @@ it('shows the webhook and saves new credentials only after verification', async 
   }
 })
 
-it('adds a discovered group to the current list and saves it with verification', async () => {
-  get.mockImplementation(async (url: string) => ({
+it('retries a temporary settings request before showing the error state', async () => {
+  get.mockRejectedValueOnce(new Error('temporary gateway failure'))
+  get.mockResolvedValueOnce({ data: { success: true, data: settings } })
+  const cleanup = renderSettings()
+  try {
+    expect(
+      await screen.findByText('https://gateway.example/api/qqbot/webhook')
+    ).toBeTruthy()
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('Failed to load settings')).toBeNull()
+  } finally {
+    cleanup()
+  }
+})
+
+it('manages a discovered group and selects it by name without reauthentication', async () => {
+  get.mockImplementation(async (url: string, config) => ({
     data: {
       success: true,
       data: url.endsWith('/discovered-groups')
         ? ['test-group', 'example-group']
-        : { ...settings, enabled: true },
+        : url.endsWith('/group-info')
+          ? {
+              status: 'available',
+              name:
+                config.params.group_openid === 'test-group'
+                  ? 'Support'
+                  : 'Team',
+              member_count: 256,
+            }
+          : { ...settings, enabled: true },
     },
   }))
-  put.mockResolvedValue({
-    data: {
-      success: true,
-      data: {
-        ...settings,
-        groups: 'example-group, test-group',
-        revision: 'updated',
-      },
-    },
-  })
-  requestVerification.mockResolvedValue({ proof_token: 'proof' })
+  put.mockImplementation(async (_url, values) => ({
+    data: { success: true, data: { ...settings, ...values, revision: 'new' } },
+  }))
   const user = userEvent.setup()
   const cleanup = renderSettings()
   try {
-    await user.click(
-      await screen.findByRole('button', { name: 'Discover QQ groups' })
-    )
-    const picker = await screen.findByRole('combobox', {
+    await user.click(await screen.findByRole('button', { name: 'Manage' }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const picker = await dialog.findByRole('combobox', {
       name: 'Select a discovered QQ group',
     })
-    await user.type(picker, 'group')
-    expect(screen.queryByRole('option', { name: 'example-group' })).toBeNull()
-    await user.click(await screen.findByRole('option', { name: 'test-group' }))
-    expect(
-      screen.getByLabelText<HTMLInputElement>('Allowed QQ group OpenIDs').value
-    ).toBe('example-group, test-group')
+    await user.type(picker, 'Support')
+    expect(screen.queryByRole('option', { name: /Team/ })).toBeNull()
+    await user.click(
+      await screen.findByRole('option', { name: /Support.*256.*test-group/ })
+    )
+    await user.click(dialog.getByRole('button', { name: 'Add' }))
+    expect(dialog.getByLabelText('Group remark · test-group')).toBeVisible()
+    await user.click(dialog.getByRole('button', { name: 'Apply' }))
     expect(put).not.toHaveBeenCalled()
+    const allowed = screen.getByRole('combobox', { name: 'Allowed QQ groups' })
+    await user.type(allowed, 'Support')
+    await user.click(await screen.findByRole('option', { name: /Support/ }))
     await user.click(screen.getByRole('button', { name: /save changes/i }))
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(
         '/api/option/qqbot',
-        expect.objectContaining({ groups: 'example-group, test-group' }),
-        { headers: { 'X-Security-Proof': 'proof' } }
+        expect.objectContaining({
+          managed_groups: ['example-group', 'test-group'],
+          groups: 'example-group,test-group',
+        })
       )
     )
   } finally {
@@ -191,24 +258,30 @@ it('adds a discovered group to the current list and saves it with verification',
   }
 })
 
-it('shows how to discover a QQ group when the list is empty', async () => {
-  get.mockResolvedValueOnce({
-    data: { success: true, data: { ...settings, enabled: true } },
-  })
-  get.mockResolvedValueOnce({ data: { success: true, data: [] } })
+it('shows discovery instructions and discards unsaved changes on cancel', async () => {
+  get.mockImplementation(async (url: string) => ({
+    data: {
+      success: true,
+      data: url.endsWith('/discovered-groups')
+        ? []
+        : url.endsWith('/group-info')
+          ? { status: 'unavailable' }
+          : { ...settings, enabled: true },
+    },
+  }))
   const user = userEvent.setup()
   const cleanup = renderSettings()
   try {
-    await user.click(
-      await screen.findByRole('button', { name: 'Discover QQ groups' })
-    )
+    await user.click(await screen.findByRole('button', { name: 'Manage' }))
     expect(
       await screen.findByText('Mention the bot in a QQ group to discover it.')
-    ).toBeTruthy()
-    expect(
-      screen.getByRole<HTMLButtonElement>('button', { name: 'Refresh' })
-        .disabled
-    ).toBe(false)
+    ).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled()
+    await user.type(screen.getByPlaceholderText('Group remark'), 'Draft')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: /save changes/i })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Manage' }))
+    expect(screen.getByPlaceholderText('Group remark')).toHaveValue('')
   } finally {
     cleanup()
   }
@@ -247,7 +320,6 @@ it('loads groups and models for the selected key and clears them when switching 
       },
     })
   )
-  requestVerification.mockResolvedValue({ proof_token: 'proof' })
   const user = userEvent.setup()
   const cleanup = renderSettings()
   try {
@@ -284,8 +356,7 @@ it('loads groups and models for the selected key and clears them when switching 
           chat_group: 'vip',
           chat_model: 'bot-model',
           chat_key: '',
-        }),
-        { headers: { 'X-Security-Proof': 'proof' } }
+        })
       )
     )
     await waitFor(() =>
@@ -390,3 +461,124 @@ it.each([
     }
   }
 )
+
+it('searches by remark without QQ permission and saves notifications using the OpenID', async () => {
+  get.mockImplementation(async (url: string) => ({
+    data: {
+      success: true,
+      data: url.endsWith('/discovered-groups')
+        ? []
+        : url.endsWith('/group-info')
+          ? { status: 'permission_required' }
+          : { ...settings, enabled: true },
+    },
+  }))
+  put.mockImplementation(async (_url, values) => ({
+    data: {
+      success: true,
+      data: { ...settings, ...values, revision: 'saved' },
+    },
+  }))
+  const user = userEvent.setup()
+  const cleanup = renderSettings()
+  try {
+    await user.click(await screen.findByRole('button', { name: 'Manage' }))
+    expect(await screen.findByText(/QQ has not granted/)).toBeVisible()
+    await user.type(
+      await screen.findByPlaceholderText('Group remark'),
+      'Support'
+    )
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    await user.type(
+      screen.getByLabelText('Channel notification QQ groups'),
+      'Supp'
+    )
+    await user.click(await screen.findByRole('option', { name: /Support/ }))
+    expect(screen.getAllByText('Support').length).toBeGreaterThanOrEqual(2)
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/option/qqbot',
+        expect.objectContaining({
+          group_remarks: { 'example-group': 'Support' },
+          notify_groups: 'example-group',
+        })
+      )
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /save changes/i })
+      ).toBeDisabled()
+    )
+    await user.click(screen.getByRole('button', { name: 'Manage' }))
+    expect(screen.getByPlaceholderText('Group remark')).toHaveValue('Support')
+  } finally {
+    cleanup()
+  }
+})
+
+it('hides saved group names and remarks when switching App IDs', async () => {
+  get.mockImplementation(async (url: string) => ({
+    data: {
+      success: true,
+      data: url.endsWith('/group-info')
+        ? { status: 'available', name: 'Team' }
+        : {
+            ...settings,
+            enabled: true,
+            group_remarks: { 'example-group': 'VIP' },
+          },
+    },
+  }))
+  const cleanup = renderSettings()
+  try {
+    expect(await screen.findByText('VIP')).toBeVisible()
+    fireEvent.change(screen.getByLabelText('QQ Bot App ID'), {
+      target: { value: '999' },
+    })
+    expect(screen.queryByText('VIP')).toBeNull()
+    expect(screen.queryByText('Team')).toBeNull()
+  } finally {
+    cleanup()
+  }
+})
+
+it('removes group-specific settings when an allowed group is removed', async () => {
+  get.mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...settings,
+        groups: 'alpha,beta',
+        group_remarks: { alpha: 'First', beta: 'Second' },
+        notify_groups: 'alpha,beta',
+        admission_groups: 'alpha',
+      },
+    },
+  })
+  put.mockResolvedValue({
+    data: { success: true, data: { ...settings, revision: 'removed' } },
+  })
+  const cleanup = renderSettings()
+  try {
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Manage' }))
+    await user.click(screen.getByRole('button', { name: 'Remove · alpha' }))
+    await user.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(screen.queryByDisplayValue('First')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/option/qqbot',
+        expect.objectContaining({
+          groups: 'beta',
+          group_remarks: { beta: 'Second' },
+          notify_groups: 'beta',
+          admission_groups: '',
+        })
+      )
+    )
+  } finally {
+    cleanup()
+  }
+})

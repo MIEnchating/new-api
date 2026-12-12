@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef, ColumnFiltersState } from '@tanstack/react-table'
-import { RefreshCw } from 'lucide-react'
+import { Building2, Eye, ReceiptText, RefreshCw, UserRound } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -29,6 +29,7 @@ import { ErrorState } from '@/components/error-state'
 import { LongText } from '@/components/long-text'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { formatTimestamp } from '@/features/wallet/lib/billing'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
@@ -114,15 +115,24 @@ export function InvoiceRequestList(props: {
         header: t('Invoice title'),
         meta: { mobileTitle: true },
         cell: ({ row }) => (
-          <div className='min-w-0 space-y-1 py-1'>
-            <LongText className='max-w-80 font-medium whitespace-nowrap'>
-              {row.original.title}
-            </LongText>
-            <span className='text-muted-foreground text-xs'>
-              {row.original.title_type === 'company'
-                ? t('Company')
-                : t('Personal')}
-            </span>
+          <div className='flex min-w-0 items-center gap-2.5'>
+            <IconBadge tone='primary' className='max-sm:hidden'>
+              {row.original.title_type === 'company' ? (
+                <Building2 />
+              ) : (
+                <UserRound />
+              )}
+            </IconBadge>
+            <div className='min-w-0'>
+              <LongText className='max-w-60 font-medium whitespace-nowrap'>
+                {row.original.title}
+              </LongText>
+              <span className='text-muted-foreground text-xs'>
+                {row.original.title_type === 'company'
+                  ? t('Company')
+                  : t('Personal')}
+              </span>
+            </div>
           </div>
         ),
       },
@@ -140,15 +150,20 @@ export function InvoiceRequestList(props: {
         id: 'orders',
         header: t('Invoice amount'),
         cell: ({ row }) => (
-          <span className='whitespace-nowrap tabular-nums'>
-            {formatNumber(
-              row.original.orders.reduce(
-                (total, order) => total + order.money,
-                0
-              ),
-              locale
-            )}
-          </span>
+          <div>
+            <span className='block text-sm font-semibold [overflow-wrap:anywhere] tabular-nums sm:whitespace-nowrap'>
+              {formatNumber(
+                row.original.orders.reduce(
+                  (total, order) => total + order.money,
+                  0
+                ),
+                locale
+              )}
+            </span>
+            <span className='text-muted-foreground text-xs'>
+              {t('Orders')} · {formatNumber(row.original.orders.length, locale)}
+            </span>
+          </div>
         ),
       },
       {
@@ -169,7 +184,7 @@ export function InvoiceRequestList(props: {
         accessorKey: 'created_at',
         header: t('Created At'),
         cell: ({ row }) => (
-          <span className='text-muted-foreground whitespace-nowrap'>
+          <span className='text-muted-foreground text-xs tabular-nums sm:whitespace-nowrap'>
             {formatTimestamp(row.original.created_at)}
           </span>
         ),
@@ -178,7 +193,7 @@ export function InvoiceRequestList(props: {
         id: 'actions',
         header: t('Actions'),
         cell: ({ row }) => (
-          <div className='flex items-center gap-1 whitespace-nowrap'>
+          <div className='flex items-center gap-1.5 max-sm:mt-1 max-sm:w-full max-sm:flex-wrap max-sm:justify-end max-sm:border-t max-sm:pt-2'>
             <Button
               size='sm'
               variant='outline'
@@ -187,6 +202,7 @@ export function InvoiceRequestList(props: {
                 setDetails(row.original)
               }}
             >
+              <Eye aria-hidden='true' />
               {t('View details')}
             </Button>
             <InvoiceCopyButton request={row.original} />
@@ -216,7 +232,7 @@ export function InvoiceRequestList(props: {
                 row.original.username ||
                 `#${row.original.user_id}`}
             </LongText>
-            <p className='text-muted-foreground text-xs'>
+            <p className='text-muted-foreground max-w-48 truncate text-xs'>
               {row.original.username} · #{row.original.user_id}
             </p>
           </div>
@@ -251,11 +267,16 @@ export function InvoiceRequestList(props: {
           columns={columns}
           isLoading={query.isPending}
           isFetching={query.isFetching}
+          pinnedColumns={[{ columnId: 'actions', side: 'right' }]}
+          emptyIcon={<ReceiptText aria-hidden='true' />}
           emptyTitle={t('No invoice applications')}
           emptyDescription={t(
             'Submitted invoice applications will appear here.'
           )}
           toolbarProps={{
+            className: 'sm:rounded-xl sm:border sm:bg-muted/20 sm:p-3',
+            mobileCollapsibleFilters: props.admin,
+            searchLoading: query.isFetching,
             customSearch: (
               <InvoiceSearchFields
                 admin={props.admin}
@@ -350,7 +371,11 @@ export function InvoiceRequestList(props: {
         handleConfirm={() => {
           if (withdrawing) withdraw.mutate(withdrawing.id)
         }}
-      />
+      >
+        <p className='bg-muted/50 rounded-lg px-3 py-2 text-sm font-medium [overflow-wrap:anywhere]'>
+          {withdrawing?.title}
+        </p>
+      </ConfirmDialog>
     </div>
   )
 }

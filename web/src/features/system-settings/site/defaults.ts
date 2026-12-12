@@ -32,6 +32,8 @@ export const defaultSiteSettings: SiteSettings = {
   'legal.privacy_policy': '',
   HeaderNavModules: '',
   'general_setting.docs_link': '',
+  'general_setting.color_preset': 'default',
+  'general_setting.partnership_link': '',
   SidebarModulesAdmin: '',
   CustomMenuPages: '[]',
 }

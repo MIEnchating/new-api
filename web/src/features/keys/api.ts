@@ -88,8 +88,19 @@ export function clearApiKeyRouteCooldown(
     .then((res) => res.data)
 }
 
-export function getApiKeyModels(id: number): Promise<ApiResponse<string[]>> {
-  return api.get(`/api/token/${id}/models`).then((res) => res.data)
+export type ImportModel = {
+  id: string
+  kind: 'image' | 'chat' | 'other'
+  supported_endpoint_types: string[]
+}
+
+// Old gateways return just the model IDs and ignore the format parameter.
+export function getApiKeyModels(
+  id: number
+): Promise<ApiResponse<(ImportModel | string)[]>> {
+  return api
+    .get(`/api/token/${id}/models?format=import`)
+    .then((res) => res.data)
 }
 
 // Get the current user's global Auto order and the per-token selection limit.

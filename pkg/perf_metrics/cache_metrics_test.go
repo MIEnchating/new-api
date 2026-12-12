@@ -149,7 +149,9 @@ func TestMonitorHealthThresholdsAndSampleGating(t *testing.T) {
 		{"all signals healthy", counters{requestCount: 50, successCount: 50, ttftCount: 50, ttftSumMs: 150000, cacheRequests: 50, cacheTokenRequests: 50, cacheHits: 50, cacheTokenReadTokens: 50, cacheTokenDenominator: 50}, "healthy", "healthy", "healthy", "healthy", 100},
 		{"threshold boundaries", counters{requestCount: 100, successCount: 95, ttftCount: 100, ttftSumMs: 800000, cacheRequests: 100, cacheTokenRequests: 100, cacheHits: 60, cacheTokenReadTokens: 60, cacheTokenDenominator: 100}, "warning", "warning", "warning", "warning", 71.12},
 		{"critical errors without cache or latency", counters{requestCount: 100, successCount: 80}, "critical", "critical", "unknown", "unknown", 0},
-		{"cache below critical", counters{cacheRequests: 100, cacheTokenRequests: 100, cacheHits: 59, cacheTokenReadTokens: 59, cacheTokenDenominator: 100}, "warning", "unknown", "unknown", "critical", 59},
+		{"cache below critical", counters{cacheRequests: 100, cacheTokenRequests: 100, cacheHits: 59, cacheTokenReadTokens: 59, cacheTokenDenominator: 100}, "critical", "unknown", "unknown", "critical", 49},
+		{"critical latency despite perfect success and cache", counters{requestCount: 50, successCount: 50, ttftCount: 50, ttftSumMs: 1500000, cacheTokenRequests: 50, cacheTokenReadTokens: 50, cacheTokenDenominator: 50}, "critical", "healthy", "critical", "healthy", 49},
+		{"warning errors despite fast responses", counters{requestCount: 100, successCount: 95, ttftCount: 100, ttftSumMs: 100000, cacheTokenRequests: 100, cacheTokenReadTokens: 100, cacheTokenDenominator: 100}, "warning", "warning", "healthy", "healthy", 79},
 		{"large prompt is still one sample", counters{cacheRequests: 1, cacheTokenRequests: 1, cacheTokenReadTokens: 900000, cacheTokenDenominator: 1000000}, "unknown", "unknown", "unknown", "unknown", -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

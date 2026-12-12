@@ -16,9 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import type { ApiKeyGroupOption } from '../api-key-group-combobox'
 
@@ -117,6 +123,23 @@ function getCommandItem(label: string): HTMLElement {
 }
 
 describe('API key group combobox', () => {
+  test('highlights the saved group when opening and reopening the picker', async () => {
+    const user = userEvent.setup()
+    render(<Harness initialValue='vip' />)
+
+    await user.click(getTrigger())
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent(
+      'Priority group'
+    )
+    await user.keyboard('{Escape}')
+    await user.click(getTrigger())
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent(
+      'Priority group'
+    )
+    await user.keyboard('{Enter}')
+    expect(screen.getByTestId('selected-group')).toHaveTextContent('vip')
+  })
+
   test('filters the results by platform without committing a group and resets on reopen', async () => {
     const user = userEvent.setup()
     render(
@@ -361,6 +384,91 @@ describe('API key group combobox', () => {
 })
 
 describe('API key inline group picker', () => {
+  test.each(['', 'vip'])(
+    'clicking a group keeps the list in place with initial selection "%s"',
+    async (initialValue) => {
+      const user = userEvent.setup()
+      render(<Harness inline initialValue={initialValue} />)
+      const list = screen.getByRole('listbox')
+      const next = screen.getByRole('option', { name: /User group/ })
+      const afterLayout = () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        )
+      await afterLayout()
+      list.scrollTop = 120
+      await user.click(next)
+      await afterLayout()
+
+      expect(
+        screen.getByRole('status', { name: 'Selected group' })
+      ).toHaveTextContent('default')
+      expect(list.scrollTop).toBe(120)
+    }
+  )
+
+  test('keeps a white check on hover and leaves space between inline options', async () => {
+    const user = userEvent.setup()
+    render(<Harness inline initialValue='vip' />)
+    const selected = screen.getByRole('option', { name: /Priority group/ })
+    const other = screen.getByRole('option', { name: /User group/ })
+    await user.hover(other)
+    await user.hover(selected)
+    expect(selected).toHaveAttribute('aria-selected', 'true')
+    expect(selected.querySelector('svg.lucide-check')).toHaveClass(
+      'stroke-white'
+    )
+    expect(other).toHaveClass('mb-1', 'last:mb-0')
+  })
+
+  test('highlights and centers the saved group inside the list on opening', async () => {
+    render(<Harness inline initialValue='vip' />)
+    const list = screen.getByRole('listbox')
+    const selectedGroup = screen.getByRole('option', { name: /Priority group/ })
+    const scrollTo = vi.fn()
+    list.scrollTo = scrollTo
+    Object.defineProperty(list, 'clientHeight', { value: 300 })
+    Object.defineProperty(selectedGroup, 'offsetTop', { value: 900 })
+    Object.defineProperty(selectedGroup, 'offsetHeight', { value: 60 })
+
+    expect(selectedGroup).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => {
+      expect(scrollTo).toHaveBeenCalledWith({ top: 780, behavior: 'auto' })
+    })
+    expect(screen.getByTestId('selected-group')).toHaveTextContent('vip')
+  })
+
+  test('locates the saved group when the form value and options arrive after opening', async () => {
+    const onValueChange = vi.fn()
+    const { rerender } = render(
+      <I18nextProvider i18n={i18n}>
+        <ApiKeyGroupCombobox
+          inline
+          options={[]}
+          value=''
+          onValueChange={onValueChange}
+        />
+      </I18nextProvider>
+    )
+    rerender(
+      <I18nextProvider i18n={i18n}>
+        <ApiKeyGroupCombobox
+          inline
+          options={options}
+          value='vip'
+          onValueChange={onValueChange}
+        />
+      </I18nextProvider>
+    )
+
+    await waitFor(() => {
+      expect(screen.getByRole('option', { selected: true })).toHaveTextContent(
+        'Priority group'
+      )
+    })
+    expect(onValueChange).not.toHaveBeenCalled()
+  })
+
   test('filters by vendor and searches without losing the selected group, then commits with the keyboard', async () => {
     const user = userEvent.setup()
     render(
@@ -394,7 +502,7 @@ describe('API key inline group picker', () => {
     expect(screen.getByRole('option')).toBeVisible()
   })
 
-  test('keeps long descriptions available and aligns status beside the description on desktop', () => {
+  test('keeps descriptions available and separates status and ratio in wide lists', () => {
     const description =
       'A group description long enough to need truncation in a narrow list'
     render(
@@ -418,7 +526,10 @@ describe('API key inline group picker', () => {
     )
     const option = screen.getByRole('option', { name: /Long group name/ })
     const details = within(option).getByTitle(description)
-    expect(details).toHaveClass('truncate', 'col-span-2', 'lg:col-span-1')
+    expect(details).toHaveClass('truncate', 'col-span-2', '@sm:col-span-1')
+    expect(
+      within(option).getByLabelText('Performance metrics for the last 24 hours')
+    ).toHaveClass('col-span-2', '@sm:col-start-2', '@md:row-span-2')
     expect(within(option).getByText('1.5x')).toBeVisible()
     expect(within(option).getByText('0.00%')).toBeVisible()
     expect(
@@ -427,8 +538,14 @@ describe('API key inline group picker', () => {
     expect(within(option).getByText('Status')).toHaveClass('sr-only')
     expect(screen.getByRole('listbox')).toHaveClass(
       'overflow-y-auto',
+      '@container',
+      'max-h-[min(18rem,34dvh)]',
       'lg:max-h-none'
     )
+    const summary = screen.getByRole('status', { name: 'Selected group' })
+    expect(summary).toHaveTextContent('Long group name')
+    expect(summary).toHaveTextContent('1.5x')
+    expect(screen.getByRole('listbox')).not.toContainElement(summary)
   })
 
   test('shows empty results and prevents interaction while disabled', () => {

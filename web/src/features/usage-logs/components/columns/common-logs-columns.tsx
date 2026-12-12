@@ -57,6 +57,7 @@ import {
   decodeBillingExprB64,
   getTieredBillingSummary,
   getCacheUsage,
+  getThroughputMetrics,
   hasAnyCacheTokens,
   parseLogOther,
   isViolationFeeLog,
@@ -74,9 +75,9 @@ import type { LogOtherData } from '../../types'
 import { CacheUsageCell } from '../cache-usage-cell'
 import { DetailsDialog } from '../dialogs/details-dialog'
 import { LogCostDisplay } from '../log-cost-display'
-import { ModelBadge } from '../model-badge'
+import { ModelBadge, ReasoningEffortBadge } from '../model-badge'
 import { RequestPluginLogMarker } from '../request-plugin-record'
-import { TimingMetricsCell, StreamTpsCell } from '../timing-metrics-cell'
+import { StreamTpsCell, TimingMetricsCell } from '../timing-metrics-cell'
 import { useUsageLogsContext } from '../usage-logs-provider'
 
 interface DetailSegment {
@@ -813,7 +814,9 @@ export function useCommonLogsColumns(
                   returned_model: legacyResponseModel,
                 }
               : undefined)
-          const requestPlugins = parseLogOther(log.other)?.request_plugins
+          const modelOther = parseLogOther(log.other)
+          const requestPlugins = modelOther?.request_plugins
+          const reasoningEffort = modelOther?.reasoning_effort
 
           return (
             <div className='flex w-fit flex-col gap-0.5'>
@@ -822,6 +825,9 @@ export function useCommonLogsColumns(
                 actualModel={modelInfo.actualModel}
                 responseModel={responseModel}
               />
+              {reasoningEffort && (
+                <ReasoningEffortBadge effort={reasoningEffort} />
+              )}
               {requestPlugins?.length ? (
                 <RequestPluginLogMarker items={requestPlugins} />
               ) : null}
@@ -839,18 +845,21 @@ export function useCommonLogsColumns(
 
           const useTime = row.getValue('use_time') as number
           const other = parseLogOther(log.other)
-          const tokensPerSecond =
-            useTime > 0 && log.completion_tokens > 0
-              ? log.completion_tokens / useTime
-              : null
-
+          const throughput = getThroughputMetrics(
+            log.completion_tokens,
+            useTime,
+            other?.frt
+          )
           return (
             <StreamTpsCell
               isStream={log.is_stream}
               isTask={other?.is_task === true}
               isSyncTask={other?.task_sync === true}
-              tokensPerSecond={tokensPerSecond}
               streamStatus={other?.stream_status}
+              tokensPerSecond={throughput.endToEnd}
+              modelGenerationTokensPerSecond={
+                log.is_stream ? throughput.modelGeneration : null
+              }
             />
           )
         },

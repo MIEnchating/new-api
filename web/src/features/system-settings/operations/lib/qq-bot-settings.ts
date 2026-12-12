@@ -22,9 +22,11 @@ export const qqBotSettingsSchema = z.object({
   enabled: z.boolean(),
   app_id: z.string().trim().max(128),
   app_secret: z.string().trim().max(1024),
+  managed_groups: z.array(z.string()),
   groups: z.string().trim().max(8192),
   notify_groups: z.string().trim().max(2048),
-  site_url: z.string().trim().max(2048),
+  admission_groups: z.string().trim().max(2048),
+  group_remarks: z.record(z.string(), z.string().trim().max(64)),
   chat_model: z.string().trim().max(256),
   chat_key: z.string().trim().max(1024),
   chat_source: z.enum(['disabled', 'builtin', 'external']),
@@ -36,10 +38,35 @@ export const qqBotSettingsSchema = z.object({
 
 export type QQBotFormValues = z.infer<typeof qqBotSettingsSchema>
 
-export type QQBotSettings = Omit<QQBotFormValues, 'app_secret' | 'chat_key'> & {
+export type QQBotSettings = Omit<
+  QQBotFormValues,
+  'app_secret' | 'chat_key' | 'managed_groups' | 'group_remarks'
+> & {
+  managed_groups?: string[]
+  group_remarks?: Record<string, string>
   revision: string
   app_secret_configured: boolean
   chat_key_configured: boolean
   legacy_chat_key: boolean
   callback_path: string
+}
+
+export function qqGroupIDs(value: string) {
+  return [
+    ...new Set(
+      value
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean)
+    ),
+  ]
+}
+
+export function managedQQGroups(settings: QQBotSettings) {
+  return [
+    ...new Set([
+      ...(settings.managed_groups ?? []),
+      ...qqGroupIDs(settings.groups),
+    ]),
+  ]
 }

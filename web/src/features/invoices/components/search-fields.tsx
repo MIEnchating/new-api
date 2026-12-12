@@ -31,9 +31,9 @@ export function InvoiceSearchFields(props: {
 }) {
   const { t } = useTranslation()
   return (
-    <div className='flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full max-sm:flex-none'>
+    <div className='contents'>
       {!props.orders && props.admin && (
-        <>
+        <div className='grid w-full grid-cols-2 gap-2 sm:contents'>
           <Input
             aria-label={t('Search invoice applications')}
             placeholder={t('Search invoice applications')}
@@ -41,7 +41,7 @@ export function InvoiceSearchFields(props: {
             onChange={(event) =>
               props.onChange({ ...props.value, keyword: event.target.value })
             }
-            className='w-full sm:w-52 lg:w-60'
+            className='w-full sm:min-w-44 sm:flex-1'
           />
           <Input
             aria-label={t('Search users by ID or name...')}
@@ -50,9 +50,9 @@ export function InvoiceSearchFields(props: {
             onChange={(event) =>
               props.onChange({ ...props.value, user: event.target.value })
             }
-            className='w-full sm:w-44'
+            className='w-full sm:min-w-40 sm:flex-1'
           />
-        </>
+        </div>
       )}
       <CompactDateTimeRangePicker
         start={
@@ -76,7 +76,7 @@ export function InvoiceSearchFields(props: {
               : undefined,
           })
         }
-        className='w-full min-w-0 sm:w-auto sm:max-w-96 sm:min-w-56'
+        className='h-auto min-h-8 w-full min-w-0 py-1 text-xs sm:min-w-52 sm:flex-[1.4] [&>span]:text-balance [&>span]:whitespace-normal'
       />
     </div>
   )

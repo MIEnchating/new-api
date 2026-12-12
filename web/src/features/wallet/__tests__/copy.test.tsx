@@ -70,6 +70,12 @@ it('translates billing history statuses and updates them when the language chang
     expect(screen.getByText(label)).toBeVisible()
   }
   await act(() => i18n.changeLanguage('en'))
+  expect(
+    screen.getAllByRole('button', { name: 'Copy reference' })
+  ).toHaveLength(3)
+  const next = screen.getByRole('button', { name: 'Go to next page' })
+  expect(next).toBeDisabled()
+  expect(next.closest('[data-slot="dialog-footer"]')).toBeInTheDocument()
   for (const label of ['Success', 'Pending', 'Expired']) {
     expect(screen.getByText(label)).toBeVisible()
   }

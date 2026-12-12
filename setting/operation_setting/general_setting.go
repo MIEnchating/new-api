@@ -11,6 +11,9 @@ const (
 )
 
 type GeneralSetting struct {
+	ColorPreset         string `json:"color_preset"`
+	HomepageTemplate    string `json:"homepage_template"`
+	PartnershipLink     string `json:"partnership_link"`
 	DocsLink            string `json:"docs_link"`
 	PingIntervalEnabled bool   `json:"ping_interval_enabled"`
 	PingIntervalSeconds int    `json:"ping_interval_seconds"`
@@ -24,6 +27,8 @@ type GeneralSetting struct {
 
 // 默认配置
 var generalSetting = GeneralSetting{
+	ColorPreset:                "default",
+	HomepageTemplate:           "original",
 	DocsLink:                   "https://docs.newapi.pro",
 	PingIntervalEnabled:        false,
 	PingIntervalSeconds:        60,

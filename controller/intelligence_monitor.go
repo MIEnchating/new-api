@@ -180,11 +180,15 @@ func (group intelligenceGroup) SelectedModels() []string {
 	return nil
 }
 
-func (config intelligenceConfig) ForGroup(group intelligenceGroup, modelName string) intelligenceConfig {
-	single := intelligenceConfig{Questions: config.Questions, QuestionIndexes: group.QuestionIndexes, Group: group.Group, Model: modelName, Mode: group.Mode, Benchmark: group.Benchmark, LocalFallback: group.LocalFallback, Endpoint: group.Endpoint, ReasoningEffort: group.ReasoningEffort, IntervalMinutes: 60}
-	if single.ReasoningEffort == "" {
-		single.ReasoningEffort = string(reasoning.EffortLow)
+func intelligenceReasoningEffort(effort string) string {
+	if effort == "" {
+		return string(reasoning.EffortLow)
 	}
+	return effort
+}
+
+func (config intelligenceConfig) ForGroup(group intelligenceGroup, modelName string) intelligenceConfig {
+	single := intelligenceConfig{Questions: config.Questions, QuestionIndexes: group.QuestionIndexes, Group: group.Group, Model: modelName, Mode: group.Mode, Benchmark: group.Benchmark, LocalFallback: group.LocalFallback, Endpoint: group.Endpoint, ReasoningEffort: intelligenceReasoningEffort(group.ReasoningEffort), IntervalMinutes: 60}
 	if single.Mode == "external" && single.Benchmark == "" {
 		single.Benchmark = "candy"
 	}
@@ -468,7 +472,10 @@ func publishedIntelligenceTask(task *model.SystemTask, includeHTML bool, admin b
 	publicGroups := make([]gin.H, 0, len(config.Groups))
 	for _, group := range config.Groups {
 		for _, modelName := range group.SelectedModels() {
-			publicGroups = append(publicGroups, gin.H{"group": group.Group, "model": modelName, "endpoint": group.Endpoint})
+			publicGroups = append(publicGroups, gin.H{
+				"group": group.Group, "model": modelName, "endpoint": group.Endpoint,
+				"reasoning_effort": intelligenceReasoningEffort(group.ReasoningEffort),
+			})
 		}
 	}
 	errorMessage := ""
@@ -489,10 +496,14 @@ func publishedIntelligenceTask(task *model.SystemTask, includeHTML bool, admin b
 			}
 		}
 	}
-	return gin.H{"task_id": task.TaskID, "status": task.Status, "created_at": task.CreatedAt,
+	response := gin.H{"task_id": task.TaskID, "status": task.Status, "created_at": task.CreatedAt,
 		"updated_at": task.UpdatedAt, "group": config.Group, "model": config.Model,
 		"endpoint": config.Endpoint, "groups": publicGroups, "state": progress, "error": errorMessage, "retry": retry, "retries": queuedRetries,
-		"result": gin.H{"channels": channels}}, nil
+		"result": gin.H{"channels": channels}}
+	if len(config.Groups) == 0 {
+		response["reasoning_effort"] = intelligenceReasoningEffort(config.ReasoningEffort)
+	}
+	return response, nil
 }
 
 func intelligenceHistory(admin bool) ([]gin.H, error) {

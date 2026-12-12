@@ -16,12 +16,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ChevronDown, Download, Globe, Plus } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, Download, Globe, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   Item,
   ItemActions,
@@ -39,7 +45,7 @@ import {
 import { useApiInfo } from '@/features/dashboard/hooks/use-status-data'
 import { useStatus } from '@/hooks/use-status'
 
-import { CC_SWITCH_LATEST_RELEASE_URL } from '../lib/cc-switch'
+import { IMPORT_TOOLS } from '../lib/import-tools'
 import { ApiKeyTemplatesDialog } from './api-key-templates-dialog'
 import { useApiKeys } from './api-keys-provider'
 
@@ -119,20 +125,32 @@ export function ApiKeysPrimaryButtons() {
         <Plus data-icon='inline-start' />
         {t('Create API Key')}
       </Button>
-      <Button
-        variant='outline'
-        size='sm'
-        render={
-          <a
-            href={CC_SWITCH_LATEST_RELEASE_URL}
-            target='_blank'
-            rel='noopener noreferrer'
-          />
-        }
-      >
-        <Download data-icon='inline-start' />
-        {t('Download')} CC Switch
-      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant='outline' size='sm' />}>
+          <Download aria-hidden='true' />
+          {t('Download tools')}
+          <ChevronDown aria-hidden='true' />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='end' className='w-44'>
+          {IMPORT_TOOLS.map((tool) => (
+            <DropdownMenuItem
+              key={tool.id}
+              className='gap-2.5 py-2'
+              render={
+                <a
+                  href={tool.download}
+                  target='_blank'
+                  rel='noopener noreferrer'
+                />
+              }
+            >
+              <img src={tool.icon} alt='' className='size-5' />
+              {tool.name}
+              <ArrowUpRight className='text-muted-foreground ml-auto size-3.5' />
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   )
 }

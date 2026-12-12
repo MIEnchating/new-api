@@ -84,10 +84,10 @@ function ThemeControls() {
   )
 }
 
-function ThemeFixture() {
+function ThemeFixture(props: { sitePreset?: string }) {
   return (
     <ThemeProvider>
-      <ThemeCustomizationProvider>
+      <ThemeCustomizationProvider sitePreset={props.sitePreset}>
         <ThemeControls />
       </ThemeCustomizationProvider>
     </ThemeProvider>
@@ -113,6 +113,21 @@ afterEach(() => {
 })
 
 describe('theme preference persistence', () => {
+  it('applies a site preset until a visitor chooses another palette, and follows the site again on reset', async () => {
+    const user = userEvent.setup()
+    const view = render(<ThemeFixture />)
+    view.rerender(<ThemeFixture sitePreset='cloud-peaks' />)
+    expect(document.body).toHaveAttribute('data-theme-preset', 'cloud-peaks')
+    await user.click(screen.getByRole('button', { name: 'Default preset' }))
+    view.unmount()
+    const restored = render(<ThemeFixture sitePreset='cloud-peaks' />)
+    expect(document.body).not.toHaveAttribute('data-theme-preset')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(document.body).toHaveAttribute('data-theme-preset', 'cloud-peaks')
+    restored.rerender(<ThemeFixture sitePreset='unknown' />)
+    expect(document.body).not.toHaveAttribute('data-theme-preset')
+  })
+
   it('starts with defaults when only shared legacy theme cookies exist', () => {
     document.cookie = 'theme_preset=ocean-breeze; path=/'
     document.cookie = 'vite-ui-theme=dark; path=/'

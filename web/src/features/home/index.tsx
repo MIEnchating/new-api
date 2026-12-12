@@ -17,7 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import '@/styles/home.css'
-import { useCallback, useEffect, useRef } from 'react'
+import '@/styles/home-themes.css'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { PublicLayout } from '@/components/layout'
@@ -25,23 +26,47 @@ import { Footer } from '@/components/layout/components/footer'
 import { LoadingState } from '@/components/loading-state'
 import { RichContent } from '@/components/rich-content'
 import { useTheme } from '@/context/theme-provider'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useStatus } from '@/hooks/use-status'
+import { toIntlLocale } from '@/i18n/languages'
 import { isLikelyHtml } from '@/lib/content-format'
 import { resolveCustomMenuPageUrl } from '@/lib/custom-menu-pages'
+import { ROLE } from '@/lib/roles'
+import { isPartnershipLink } from '@/lib/system-branding'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { CTA, Features, Hero, HowItWorks, Stats } from './components'
-import { MEDIA_WORKSPACE_URL } from './constants'
+import { attachHomeMotion } from './components/home-motion'
+import { TemplatePicker } from './components/template-picker'
+import {
+  MEDIA_WORKSPACE_URL,
+  isHomeTemplate,
+  isSiteTheme,
+  type HomeTemplate,
+} from './constants'
 import { useHomePageContent } from './hooks'
+import { OriginalHome } from './original'
 
 export function Home() {
   const { i18n, t } = useTranslation()
+  const reduceMotion = useMediaQuery('(prefers-reduced-motion: reduce)')
+  const [preview, setPreview] = useState<HomeTemplate | null>(null)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const { resolvedTheme } = useTheme()
   const { status } = useStatus()
+  const { auth } = useAuthStore()
+  const isRoot = auth.user?.role === ROLE.SUPER_ADMIN
+  const saved = isHomeTemplate(status?.homepage_template)
+    ? status.homepage_template
+    : 'original'
+  const template = isRoot && preview ? preview : saved
+  const teamsFirst = template === 'atlas' || template === 'cobalt'
+  const inquiryLink = isPartnershipLink(status?.partnership_link)
+    ? status.partnership_link
+    : undefined
+  const teams = <Stats inquiryLink={inquiryLink} />
   const docsUrl =
     (status?.docs_link as string | undefined) || 'https://docs.newapi.pro'
-  const { auth } = useAuthStore()
   const isAuthenticated = !!auth.user
   const { content, isLoaded, isUrl } = useHomePageContent()
 
@@ -69,8 +94,8 @@ export function Home() {
   if (!isLoaded) {
     return (
       <PublicLayout showMainContainer={false}>
-        <main className='flex min-h-svh items-center justify-center'>
-          <LoadingState />
+        <main aria-busy='true'>
+          <LoadingState variant='page' />
         </main>
       </PublicLayout>
     )
@@ -129,37 +154,72 @@ export function Home() {
   }
 
   return (
-    <PublicLayout showMainContainer={false}>
-      <main className='home-page'>
-        <Hero isAuthenticated={isAuthenticated} />
-        <Stats />
-        <Features />
-        <HowItWorks />
-        <CTA isAuthenticated={isAuthenticated} />
+    <PublicLayout
+      showMainContainer={false}
+      headerProps={{
+        className: template === 'orbit' ? 'home-header-orbit' : undefined,
+        templateControl: isRoot && (
+          <TemplatePicker
+            value={template}
+            saved={saved}
+            onPreview={setPreview}
+          />
+        ),
+      }}
+    >
+      <main
+        key={template}
+        ref={reduceMotion ? undefined : attachHomeMotion}
+        data-template={template}
+        data-site-theme={isSiteTheme(template) || undefined}
+        className={template === 'original' ? 'home-original' : 'home-page'}
+        lang={toIntlLocale(i18n.resolvedLanguage || i18n.language)}
+      >
+        {template === 'original' ? (
+          <OriginalHome isAuthenticated={isAuthenticated} />
+        ) : (
+          <>
+            <Hero
+              template={template}
+              isAuthenticated={isAuthenticated}
+              docsUrl={docsUrl}
+            />
+            {teamsFirst && teams}
+            <Features />
+            {!teamsFirst && teams}
+            <HowItWorks docsUrl={docsUrl} />
+            <CTA isAuthenticated={isAuthenticated} />
+          </>
+        )}
       </main>
-      <Footer
-        columns={[
-          {
-            title: t('Products'),
-            links: [
-              { text: t('Console'), href: '/dashboard' },
-              { text: t('Model Square'), href: '/pricing' },
-              {
-                text: t('Media workspace'),
-                href: resolveCustomMenuPageUrl(MEDIA_WORKSPACE_URL),
-              },
-            ],
-          },
-          {
-            title: t('Resources'),
-            links: [
-              { text: t('Read the documentation'), href: docsUrl },
-              { text: t('Site status'), href: '/site-status' },
-              { text: t('About'), href: '/about' },
-            ],
-          },
-        ]}
-      />
+      {template === 'original' ? (
+        <Footer />
+      ) : (
+        <Footer
+          className='home-footer'
+          columns={[
+            {
+              title: t('Products'),
+              links: [
+                { text: t('Console'), href: '/dashboard' },
+                { text: t('Model Square'), href: '/pricing' },
+                {
+                  text: t('Media workspace'),
+                  href: resolveCustomMenuPageUrl(MEDIA_WORKSPACE_URL),
+                },
+              ],
+            },
+            {
+              title: t('Resources'),
+              links: [
+                { text: t('Read the documentation'), href: docsUrl },
+                { text: t('Site status'), href: '/site-status' },
+                { text: t('About'), href: '/about' },
+              ],
+            },
+          ]}
+        />
+      )}
     </PublicLayout>
   )
 }

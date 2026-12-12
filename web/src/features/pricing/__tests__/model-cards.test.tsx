@@ -171,7 +171,11 @@ describe('model cards', () => {
     })
     expect(statusStrip).toHaveTextContent('—')
     expect(statusStrip.querySelectorAll('[aria-hidden]')).toHaveLength(0)
-    expect(screen.getByText('No description available.')).toBeVisible()
+    const description = screen.getByText('No description available.')
+    expect(description).toBeVisible()
+    expect(description).toAppearBefore(
+      screen.getByRole('group', { name: 'Pricing' })
+    )
     expect(screen.getByRole('button', { name: 'Details' })).toBeEnabled()
   })
 
@@ -385,7 +389,7 @@ describe('model cards', () => {
     )
     expect(
       screen.getByRole('img', { name: 'No performance data available' })
-    ).toHaveTextContent('—')
+    ).toHaveTextContent('No data')
     expect(screen.queryByText('0.00%')).not.toBeInTheDocument()
   })
 

@@ -64,13 +64,6 @@ export function IntelligenceExternalResult(props: {
         </span>
         <StatusBadge label={label} variant={variant} copyable={false} />
       </div>
-      {props.result.reason && (
-        <RichContent
-          content={props.result.reason}
-          breaks
-          className='text-muted-foreground text-xs'
-        />
-      )}
       {props.result.answer && (
         <RichContent content={props.result.answer} breaks />
       )}
