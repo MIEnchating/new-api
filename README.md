@@ -2,6 +2,7 @@
 
 本项目基于 [QuantumNous/new-api](https://github.com/QuantumNous/new-api) 进行二次开发，保留上游的网关、用户、计费、渠道和模型管理能力，并独立维护本项目的功能、部署配置和生产镜像。
 
+- 项目官网 [https://yunmian.tech](https://yunmian.tech)
 - 项目仓库：[MIEnchating/new-api](https://github.com/MIEnchating/new-api)
 - 生产镜像：`mienvirtuoso/new-api:latest`
 - 技术栈：Go、React、Bun、Rsbuild
