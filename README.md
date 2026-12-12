@@ -1,30 +1,397 @@
+[![云棉 New API · 多模型 API 网关](assets/yunmian-banner.jpg)](https://yunmian.tech)
+
+<p align="center">
+  <a href="https://yunmian.tech"><strong>项目官网</strong></a> ·
+  <a href="https://yunmian.tech/pricing">模型广场</a> ·
+  <a href="https://yunmian.tech/site-status">站点状态</a> ·
+  <a href="https://github.com/MIEnchating/new-api">项目仓库</a>
+</p>
+
 # MIEnchating New API
+
+云棉将 OpenAI、Claude、Gemini 等模型接入同一个网关。团队可以为不同应用分配密钥和额度，在一处查看调用记录。只要模型名和协议保持一致，管理员切换上游时，开发者就不用逐个修改客户端。
 
 本项目基于 [QuantumNous/new-api](https://github.com/QuantumNous/new-api) 进行二次开发，保留上游的网关、用户、计费、渠道和模型管理能力，并独立维护本项目的功能、部署配置和生产镜像。
 
-- 项目官网 [https://yunmian.tech](https://yunmian.tech)
-- 项目仓库：[MIEnchating/new-api](https://github.com/MIEnchating/new-api)
-- 生产镜像：`mienvirtuoso/new-api:latest`
-- 技术栈：Go、React、Bun、Rsbuild
-- 默认后端端口：`3000`
-- 生产基础服务：PostgreSQL、Redis、Nginx Proxy Manager
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 调用模型 | [接入指南](#connect) · [接口速查](#protocols) |
+| 了解项目 | [功能](#features) · [界面预览](#gallery) |
+| 自建服务 | [部署](#production) · [初始化](#setup) · [排错](#troubleshooting) |
+| 管理 QQ 群 | [QQ 机器人](#qq-bot) |
+| 参与开发 | [本地开发](#local-dev) · [代码导航](#source-map) |
 
-本项目的生产环境只运行当前仓库构建的二开版本，不使用上游 `calciumion/new-api` 镜像。
+<a id="gallery"></a>
 
-**An AI gateway for models, applications, and agents**
+## 界面预览
+
+点击图片查看原图。价格、用量和插件安装状态均为模拟数据。
+
+| 数据看板 | 模型广场 |
+| --- | --- |
+| [![数据看板，按模型查看调用趋势和用量](assets/screenshots/dashboard.zh-CN.jpg)](assets/screenshots/dashboard.zh-CN.jpg) | [![模型广场，筛选模型并对比价格](assets/screenshots/models.zh-CN.jpg)](assets/screenshots/models.zh-CN.jpg) |
+| **使用日志** | **插件市场** |
+| [![使用日志，查看单次请求的用量和时延](assets/screenshots/usage-logs.zh-CN.jpg)](assets/screenshots/usage-logs.zh-CN.jpg) | [![插件市场，浏览与管理任务插件](assets/screenshots/plugin-marketplace.zh-CN.jpg)](assets/screenshots/plugin-marketplace.zh-CN.jpg) |
+
+<details>
+<summary><strong>展开查看 8 款首页模板</strong></summary>
+
+| New API 原版 | 钴蓝 |
+| --- | --- |
+| ![New API 原版](web/public/images/home/templates/original.webp) | ![钴蓝](web/public/images/home/templates/cobalt.webp) |
+| **蜜橙** | **星轨** |
+| ![蜜橙](web/public/images/home/templates/papaya.webp) | ![星轨](web/public/images/home/templates/orbit.webp) |
+| **极光** | **模型中枢** |
+| ![极光](web/public/images/home/templates/aurora.webp) | ![模型中枢](web/public/images/home/templates/atlas.webp) |
+| **创作空间** | **棱镜** |
+| ![创作空间](web/public/images/home/templates/studio.webp) | ![棱镜](web/public/images/home/templates/prism.webp) |
+
+</details>
+
+<a id="features"></a>
 
 ## 本项目功能
 
-除上游能力外，本项目重点维护以下功能：
+| 场景 | 可以做什么 | 控制台入口 |
+| --- | --- | --- |
+| 接入多个供应商 | 设置模型映射、渠道优先级与权重，配置同渠道重试、冷却和渠道亲和性 | 渠道管理、模型管理 |
+| 为团队分配访问权限 | 给一把密钥配置多个分组，分别控制启用状态、冷却和亲和性 | API 密钥 |
+| 定位失败请求 | 按请求 ID 查日志，管理员可沿上游请求 ID 链路排查重试，用户只看到授权范围内的字段 | 使用日志、审计日志 |
+| 观察服务质量 | 对比分组请求成功率和缓存命中率，查看官方服务状态，定时运行模型测试并单独重试异常结果 | 状态监控、模型检测 |
+| 管理账单和发票 | 用户查看计费历史、申请开票，管理员核对订单、充值统计与开票状态 | 钱包、充值统计、发票管理 |
+| 运营站点 | 切换首页模板，发布公告，配置签到、抽奖和兑换码 | 系统设置、个人设置 |
+| 接入 QQ 群 | 发送状态图、查询公开模型和价格、推送渠道故障与恢复通知、审核入群申请 | 系统设置 → 运维 → QQ 机器人 |
 
-- 渠道路由、同渠道重试、渠道冷却和渠道亲和性。
-- API Key 多分组路由、分组冷却、分组亲和性和按分组启停。
-- 普通用户与管理员日志字段隔离，上游请求 ID 链路记录。
-- 分组缓存监控、缓存显示顺序和官方服务状态监控。
-- 用户账单历史、管理员订单历史、充值统计和开票标记。
-- CC Switch 模型与用量查询配置导入。
-- 多域名 OAuth、共享会话 Cookie 和固定 `SESSION_SECRET`。
-- 自定义错误返回、渠道管理权限和操作审计。
+<a id="connect"></a>
+
+## 发出第一条请求
+
+1. 打开[模型广场](https://yunmian.tech/pricing)，选一个支持聊天的模型，记下完整模型 ID 和可用分组。
+2. 打开 [API 密钥](https://yunmian.tech/keys)，创建密钥并选择能使用该模型的分组。确认账户有可用额度或有效订阅。
+3. 在兼容 OpenAI 的客户端填写下表。自建用户将域名换成自己的网关地址。
+
+| 客户端字段 | 填写内容 |
+| --- | --- |
+| Base URL | `https://yunmian.tech/v1` |
+| API Key | 在本站创建的 API 密钥。上游密钥只保存在管理员配置的渠道中 |
+| Model | 当前密钥有权访问的完整模型 ID，保留原有大小写和前缀 |
+
+### 用命令行验证
+
+以下示例使用 Bash 和 curl。在同一个终端中执行，输入密钥时不会回显。先查当前密钥能访问的模型，再从返回的 `data` 数组中选择一个支持 Chat Completions 的 `id`。
+
+```bash
+BASE_URL="https://yunmian.tech/v1"
+read -rsp 'API Key > ' NEW_API_KEY
+echo
+
+curl --fail-with-body -sS "$BASE_URL/models" \
+  -H "Authorization: Bearer $NEW_API_KEY"
+```
+
+将下面的 `your-model-id` 换成选好的 ID。**这一步会实际调用模型，可能产生费用。**
+
+```bash
+curl --fail-with-body -sS "$BASE_URL/chat/completions" \
+  -H "Authorization: Bearer $NEW_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"your-model-id","messages":[{"role":"user","content":"请用一句话介绍自己。"}]}'
+```
+
+收到回复后，在 `choices[0].message.content` 查看文本。在控制台的「使用日志」中可以核对这次调用的模型、分组、耗时和用量。测试完执行 `unset NEW_API_KEY`。
+
+<details>
+<summary><strong>使用 Python 和 OpenAI SDK</strong></summary>
+
+用 `python -m pip install openai` 安装 SDK。保存以下代码为 `hello.py`，运行 `python hello.py`。如果没有导出环境变量 `NEW_API_KEY`，程序会提示输入密钥。运行示例会调用模型，可能产生费用。
+
+```python
+import os
+from getpass import getpass
+
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://yunmian.tech/v1",
+    api_key=os.getenv("NEW_API_KEY") or getpass("API Key > "),
+)
+
+stream = client.chat.completions.create(
+    model=input("Model ID > ").strip(),
+    messages=[{"role": "user", "content": "用一句话解释流式输出。"}],
+    stream=True,
+)
+for chunk in stream:
+    if chunk.choices:
+        print(chunk.choices[0].delta.content or "", end="", flush=True)
+print()
+```
+
+</details>
+
+<a id="protocols"></a>
+
+## 接口速查
+
+下表的路径从站点根域名开始。SDK 已设置 `/v1` 时，避免拼出 `/v1/v1/...`。具体能力取决于模型和渠道，尤其是工具调用、多模态输入、推理参数和 WebSocket。
+
+| 用途 | 请求路径 |
+| --- | --- |
+| 模型列表 | `GET /v1/models` · `GET /v1/codex/models` |
+| OpenAI 对话 | `POST /v1/chat/completions` · `POST /v1/responses` |
+| Anthropic Messages | `POST /v1/messages` |
+| Gemini 原生接口 | `POST /v1beta/models/{model}:generateContent` · `POST /v1beta/models/{model}:streamGenerateContent` |
+| 实时对话 | WebSocket 连接 `/v1/realtime` 或 `/v1/responses` |
+| 生成与编辑图片 | `POST /v1/images/generations` · `POST /v1/images/edits` |
+| 语音与转写 | `POST /v1/audio/speech` · `POST /v1/audio/transcriptions` |
+| 向量与重排 | `POST /v1/embeddings` · `POST /v1/rerank` |
+
+接口定义可查阅 [模型调用 OpenAPI](docs/openapi/relay.json) 和 [管理接口 OpenAPI](docs/openapi/api.json)。使用 CC Switch 或 Magpie 时，也可以从「API 密钥」页导入客户端配置。导入内容可能包含密钥，请勿分享链接或截图。
+
+<a id="qq-bot"></a>
+
+## QQ 机器人
+
+群内 @ 机器人发送 `菜单` 即可查看按钮。查询公开信息无需绑定，账号操作需要先完成对应的私聊或群聊绑定。
+
+| 发送内容 | 机器人响应 |
+| --- | --- |
+| `状态` 或 `状态 分组名` | 近一小时的分组成功率、请求量和最近请求色条。无样本的分组单独列出 |
+| `模型 关键词` 或 `价格 完整模型名` | 查询站点对访客公开的模型或价格 |
+| 私聊发送 `绑定` | 选择私聊或群聊，补上用户名后发送，按提示到网站「个人设置」确认 |
+| `余额`、`签到`、`抽奖 3` | 对已绑定账号执行相应操作，具体取决于站点开关和可用次数 |
+
+<details>
+<summary><strong>查看群状态图示例</strong></summary>
+
+![QQ 群状态卡片，展示成功、慢请求、失败和无样本四种情况](assets/screenshots/qq-status.zh-CN.png)
+
+图中为模拟请求。绿色表示成功，黄色表示耗时至少 10 秒的成功请求，红色表示失败。图片发送失败时，机器人会改发文字摘要。
+
+</details>
+
+<details>
+<summary><strong>管理员配置回调、通知群与入群审核</strong></summary>
+
+1. 在「系统设置 → 运维 → QQ 机器人」填写 AppID 和 AppSecret，启用并保存。配置持久化依赖固定的 `CRYPTO_SECRET` 或 `SESSION_SECRET`。
+2. 在 [QQ 开放平台](https://q.qq.com/) 将回调设为自己站点的 `https://你的域名/api/qqbot/webhook`。订阅 `GROUP_AT_MESSAGE_CREATE` 接收群内提及，订阅 `C2C_MESSAGE_CREATE` 接收私聊。
+3. 邀请机器人入群并 @ 一次。在「管理」里给识别到的群设置备注，选中「允许的 QQ 群」并保存。需要故障提醒时，再选择通知群。
+4. 如需自动审批，将机器人设为群管理员，订阅 `GROUP_JOIN_REQUEST`，在后台选择自动审批的群。将 QQ 群设置为回答问题后由管理员审核，只设置一个问题 `网站用户名`。
+
+**请注意**，申请人填写有效的网站用户名即可通过，填错会收到拒绝理由。用户名无法证明账号归属，入群也不会自动绑定账号。对成员身份有严格要求的群应保留人工审核。
+
+</details>
+
+<a id="production"></a>
+
+## 本项目生产部署
+
+本项目的生产环境只运行当前仓库构建的二开版本，不使用上游 `calciumion/new-api` 镜像。
+
+[生产 Compose](docker-compose.yml) 只启动 `new-api` 应用。它依赖已运行的 PostgreSQL、Redis 和反向代理。[docker-compose.current.yml](docker-compose.current.yml) 兼容旧部署。新部署使用 `docker-compose.yml`，其中还包含单点登录、默认语言和节点名等配置。
+
+```text
+浏览器 / SDK ── HTTPS ──▶ Nginx Proxy Manager
+                               │
+                         new-api:3000
+                          ├── postgres:5432
+                          ├── redis:6379
+                          └── 上游模型服务
+```
+
+### 1. 准备网络和目录
+
+在有 Docker Compose v2 的服务器上执行。以下命令假设是首次部署，宿主机上的 `3000` 端口未被占用。
+
+```bash
+git clone https://github.com/MIEnchating/new-api.git
+cd new-api
+docker network inspect nginx --format '{{.Name}}' || docker network create nginx
+mkdir -p /root/newapi/data /root/newapi/logs
+cp -n .env.example .env
+chmod 600 .env
+```
+
+将外部数据库、Redis 和代理接入同一个 `nginx` 网络。确认应用能通过别名 `postgres` 和 `redis` 访问相应服务。无需将数据库和 Redis 端口开放到公网。
+
+### 2. 填写环境变量
+
+编辑根目录的 `.env`。前五项是当前 Compose 的必填项，下面只展示格式。将占位值替换为自己的配置，用 `openssl rand -hex 32` 生成一次会话密钥并妥善保存。
+
+```dotenv
+POSTGRES_USER=your_postgres_user
+POSTGRES_PASSWORD=replace_with_database_password
+POSTGRES_DB=new-api
+REDIS_CONN_STRING=redis://:replace_with_redis_password@redis:6379/0
+SESSION_SECRET=replace_with_generated_secret
+
+TZ=Asia/Shanghai
+DEFAULT_LANGUAGE=zh-CN
+SESSION_COOKIE_SECURE=true
+SESSION_COOKIE_TRUSTED_URL=https://console.example.com
+```
+
+- 将 `https://console.example.com` 换成浏览器实际访问的 HTTPS 来源。仅用一个域名时可以不填 `SESSION_COOKIE_DOMAIN`。
+- Compose 根据 `POSTGRES_*` 拼接容器内的 `SQL_DSN`。连接串中的用户名或密码如含 `@`、`#`、`/` 等保留字符，需要按 URL 规则编码。
+- 持久化 `SESSION_SECRET`，多节点保持一致。更换它会影响现有登录，默认使用它加密的机器人设置也可能无法读取。不要提交 `.env`。
+
+<details>
+<summary><strong>多子域共享登录</strong></summary>
+
+仅在这些子域全部由你管理、且确实需要共享登录时设置根域 Cookie。下面是本站的配置示例。
+
+```dotenv
+SESSION_COOKIE_SECURE=true
+SESSION_COOKIE_TRUSTED_URL=https://yunmian.tech,https://www.yunmian.tech
+SESSION_COOKIE_DOMAIN=yunmian.tech
+USER_AUTH_CACHE_TTL_SECONDS=3
+```
+
+`SESSION_COOKIE_DOMAIN` 填写根域名，不填写通配符，例如使用 `yunmian.tech`，不要使用 `*.yunmian.tech`。
+
+可信来源按协议、域名和端口精确匹配，多个来源用英文逗号隔开，不加路径。切换共享域后如果浏览器仍发送旧的同名 Cookie，清除相关域名的旧 Cookie 后重新登录。OAuth 和支付回调还需要单独核对系统设置中的服务器地址及可信站点。详见[认证与会话指南](docs/authentication.md)。
+
+</details>
+
+### 3. 启动并检查
+
+默认使用发布镜像 `mienvirtuoso/new-api:latest`。需要包含尚未发布的源码变更时，将 `docker compose pull new-api` 换成 `docker compose build --pull new-api`。
+
+```bash
+docker compose config --quiet
+docker compose pull new-api
+docker compose up -d --no-build new-api
+docker compose ps
+curl --fail-with-body -sS http://127.0.0.1:3000/api/status
+```
+
+待容器健康检查通过，确认 `/api/status` 返回 HTTP 200 且 `success` 为 `true`。若未就绪，执行 `docker compose logs --tail=100 new-api` 查看启动日志。
+
+### 4. 配置反向代理
+
+在 Nginx Proxy Manager 中将公网域名转发到 `http://new-api:3000`，配置 HTTPS 证书、WebSocket 升级和适合长连接的读取超时。流式接口需关闭代理缓冲，避免等到整段回答生成后才返回。
+
+应用端口仅绑定到宿主机回环地址，公网访问应通过 Nginx Proxy Manager 转发到 `new-api:3000`，不要直接暴露服务器的 `3000` 端口。
+
+<a id="setup"></a>
+
+### 5. 初始化并接通第一个模型
+
+1. 首次启动时限制管理入口的访问范围，在浏览器打开自己的站点，按初始化向导创建管理员。
+2. 在「渠道管理」添加已获授权的上游服务，填写接口地址、上游密钥和模型列表，分配分组并运行渠道测试。
+3. 在控制台检查目标模型的定价。在「用户管理」确认测试用户能使用目标分组，并有可用额度或订阅。
+4. 为测试用户创建 API 密钥，按[接入指南](#connect)查询模型并发出一条请求。最后在「使用日志」确认请求落到了预期分组。
+
+> [!IMPORTANT]
+> 仅接入获得授权的模型服务。对外提供服务前，请确认上游协议、隐私保护、日志留存和所在地的合规要求。
+
+<details>
+<summary><strong>升级、备份与回滚准备</strong></summary>
+
+- 升级前备份外部 PostgreSQL、`.env`、`/root/newapi/data` 和 `/root/newapi/logs`，记录当前镜像摘要与 Git 提交。确认有可恢复的备份后再升级。
+- PostgreSQL 数据由外部 PostgreSQL 容器自己的 volume 管理，重建 New API 应用容器不会删除数据库。
+- 先阅读目标版本的升级说明，关注数据库迁移。若表结构已改变，仅切回旧镜像可能无法恢复服务。
+
+```bash
+git pull --ff-only
+docker compose config --quiet
+docker compose pull new-api
+docker compose up -d --force-recreate --no-build new-api
+docker compose ps
+curl --fail-with-body -sS http://127.0.0.1:3000/api/status
+```
+
+只改了 `.env` 时，检查配置后重建应用容器即可。单独执行 `docker compose restart new-api` 不会重新加载 Compose 的环境变量。
+
+</details>
+
+<a id="local-dev"></a>
+
+## 本地开发
+
+调试阶段使用宿主机 Go 后端和 Bun/Rsbuild 前端，不启动 New API 应用容器。根模块要求 [Go 1.26.10](go.mod)，前端使用 React 19、TypeScript、Rsbuild 和 Tailwind CSS 4。首次运行要先生成 `web/dist`，因为 Go 编译时会嵌入其中的静态文件。
+
+**终端一 · 获取源码并启动后端**
+
+```bash
+git clone https://github.com/MIEnchating/new-api.git
+cd new-api
+(cd web && bun install --frozen-lockfile && bun run build)
+if [ ! -f .env ]; then
+  (umask 077 && printf 'SESSION_SECRET=%s\n' "$(openssl rand -hex 32)" > .env)
+fi
+HOST=127.0.0.1 PORT=3000 go run .
+```
+
+未设置 `SQL_DSN` 时默认使用 SQLite。后端启动会执行数据库迁移，已有 `.env` 时请先确认它指向开发数据库。通过本地 HTTP 调试时，关闭 `SESSION_COOKIE_SECURE` 并留空可信来源和共享域。
+
+**终端二 · 从仓库根目录启动热更新**
+
+```bash
+cd web
+VITE_REACT_APP_SERVER_URL=http://127.0.0.1:3000 bun run dev --port 3002
+```
+
+打开 [http://localhost:3002](http://localhost:3002)，首次使用按[初始化步骤](#setup)配置。开发服务器将 `/api`、`/v1`、`/v1beta`、`/mj` 和 `/pg` 转给后端。修改前端通常会自动刷新，修改 Go 代码后需要重启后端。
+
+<details>
+<summary><strong>已有 PostgreSQL 开发环境和本机启动脚本</strong></summary>
+
+[scripts/dev-local.sh](scripts/dev-local.sh) 从根目录读取 `.env`。它默认使用 `/root/workspace/.tools` 下的 `go/bin/go` 和 `bun/bin/bun`，可通过 `TOOLS_DIR` 改变工具目录。请先安装前端依赖并构建一次。
+
+脚本未读到 `SQL_DSN` 时会用 `POSTGRES_*` 拼接本机 PostgreSQL 地址。Redis 按需配置。脚本和上面的双终端方式二选一，已有进程时先确认端口和启动方式。
+
+```bash
+scripts/dev-local.sh start
+scripts/dev-local.sh status
+scripts/dev-local.sh restart-backend
+scripts/dev-local.sh stop
+```
+
+脚本日志位于 `dev-logs/backend-console.log` 和 `dev-logs/frontend-console.log`。
+
+</details>
+
+<a id="source-map"></a>
+
+## 代码导航
+
+| 任务 | 从哪里读起 |
+| --- | --- |
+| 追踪一次请求 | [路由](router/) → [中间件](middleware/) → [控制器](controller/) → [上游适配](relay/) |
+| 修改业务规则或数据访问 | [service](service/) · [model](model/) · [setting](setting/) |
+| 理解协议转换和分词 | [RelayKit](relaykit/README.md) · [TokenKit](tokenkit/README.md) |
+| 扩展图片、视频等异步任务 | [任务插件 API v1](pluginkit/v1.md) · [示例插件](plugins/tasks/) |
+| 排查 QQ 事件与状态统计 | [QQ 回调](pkg/qqbot/webhook.go) · [入群审批](pkg/qqbot/admission.go) · [性能指标](pkg/perf_metrics/) |
+| 调整控制台与首页 | [功能模块](web/src/features/) · [共享组件](web/src/components/) · [首页模板](web/src/features/home/) |
+
+贡献前阅读[项目约定](AGENTS.md)和[前端约定](web/AGENTS.md)。在仓库根目录用 `make test` 检查 Go 模块。前端在 `web/` 下执行 `bun run test`、`bun run lint`、`bun run typecheck` 和 `bun run build`。
+
+<a id="troubleshooting"></a>
+
+## 常见问题
+
+| 现象 | 优先检查 |
+| --- | --- |
+| 官网能打开，调用却返回 401 | 确认当前密钥属于所填网关，且未过期或停用。OpenAI 接口使用 `Authorization: Bearer …` |
+| 能列出模型，调用时提示无可用渠道 | 核对模型 ID、密钥分组、渠道启用状态和该接口的协议支持。模型列表无法保证上游此刻可用 |
+| 收到 429 | 查看响应中的错误信息和请求 ID，区分站点限流、反向代理限流和上游限流。避免立即重复提交 |
+| 刷新页面又跳到登录页 | 核对固定的 `SESSION_SECRET`、浏览器访问域名和 `SESSION_COOKIE_TRUSTED_URL`，确认代理正确传递公开域名 |
+| 流式输出一次性出现 | 对比直连和代理结果，检查代理缓冲、读取超时以及客户端是否按流读取 |
+| QQ 群申请一直待处理 | 核对管理员身份、事件订阅、自动审批群和审核问题。风险提示、未知问题或查询故障会保留人工处理 |
+
+提交问题时请附版本、部署方式、复现步骤及脱敏日志。不要粘贴 API 密钥、Cookie 或完整的 `.env`。
+
+## 上游与许可证
+
+本项目基于 [QuantumNous/new-api](https://github.com/QuantumNous/new-api) 开发。上游文档可在 [New API 官方文档](https://docs.newapi.pro/) 查阅。
+
+本项目遵循 [GNU Affero General Public License v3.0](./LICENSE)，并保留上游项目要求的来源链接和署名。使用、修改和部署本项目时，请同时遵守许可证、上游服务条款及所在地法律法规。
+
+<details>
+<summary><strong>上游 New API 原文、合作伙伴、技术参考和许可</strong></summary>
+
+**An AI gateway for models, applications, and agents**
 
 ## 上游项目
 
@@ -67,49 +434,6 @@
   <a href="#development">Development</a> •
   <a href="#documentation">Documentation</a>
 </p>
-
-## 本地开发
-
-调试阶段使用宿主机 Go 后端和 Bun/Rsbuild 前端，不启动 New API 应用容器：
-
-```text
-Go backend:  http://127.0.0.1:3000
-Bun frontend: http://127.0.0.1:3002
-```
-
-前端开发服务器会把 `/api`、`/mj` 和 `/pg` 代理到 Go 后端。修改 `web/src` 后会自动热更新；只有修改 Go 代码才需要重启后端。
-
-```bash
-scripts/dev-local.sh start
-scripts/dev-local.sh status
-scripts/dev-local.sh restart-backend
-scripts/dev-local.sh restart
-scripts/dev-local.sh stop
-```
-
-日志位于：
-
-```text
-dev-logs/backend-console.log
-dev-logs/frontend-console.log
-```
-
-开发脚本读取项目根目录 `.env`。当前开发数据库和 Redis 通过宿主机端口连接 `/root/newapi` 编排中的服务：
-
-```text
-PostgreSQL: 127.0.0.1:5432
-Redis:      127.0.0.1:6379
-```
-
-## 开发依赖
-
-- Go 1.25 或更高版本
-- Bun
-- 可访问的 PostgreSQL 和 Redis
-
-以下为上游项目功能与通用部署参考；本项目生产环境仍以后文的二开架构、镜像和 Compose 配置为准。
-
----
 
 ## 📝 Project Description
 
@@ -417,186 +741,6 @@ If this project is helpful to you, welcome to give us a ⭐️ Star！
 
 </div>
 
----
+</details>
 
-## 本项目生产部署
-
-以下命令仅适用于本项目二开部署，使用本仓库的 Compose 配置和 `mienvirtuoso/new-api` 镜像。
-
-常用检查命令：
-
-```bash
-go test ./...
-bun test --cwd web
-bun run --cwd web typecheck
-bun run --cwd web build
-```
-
-## 生产架构
-
-仓库中的 `docker-compose.yml` 是生产部署入口，只管理 New API 应用容器。`docker-compose.current.yml` 为服务器现有命令保留，配置与生产入口一致。
-
-PostgreSQL、Redis 和 Nginx Proxy Manager 作为外部基础服务运行，并通过 Docker 网络 `nginx` 互通。
-
-| 服务 | 容器名或网络别名 | 端口 | 说明 |
-| --- | --- | --- | --- |
-| New API | `new-api` | `3000` | 本项目二开镜像 |
-| PostgreSQL | `postgres` | `5432` | 主数据库 |
-| Redis | `redis` | `6379` | 缓存与同步 |
-| Nginx Proxy Manager | `nginx-proxy-manager` | `80/81/443` | HTTPS 与反向代理 |
-
-部署前确认：
-
-```bash
-docker network inspect nginx
-docker ps --filter name=postgres --filter name=redis
-```
-
-网络尚未创建时执行：
-
-```bash
-docker network create nginx
-```
-
-PostgreSQL 和 Redis 容器必须加入 `nginx` 网络，并分别提供 `postgres`、`redis` 网络别名。
-
-## 环境变量
-
-从 `.env.example` 创建本地 `.env`，并填写真实配置。不要提交 `.env`：
-
-生产 Compose 要求 `POSTGRES_USER`、`POSTGRES_PASSWORD`、`POSTGRES_DB`、`REDIS_CONN_STRING` 和 `SESSION_SECRET` 均已设置；缺少任意一项时，Compose 会在启动前直接失败，不会回退到 SQLite 或无 Redis 模式。
-
-```dotenv
-POSTGRES_USER=your_postgres_user
-POSTGRES_PASSWORD=replace_with_a_strong_password
-POSTGRES_DB=new-api
-REDIS_CONN_STRING=redis://:replace_with_a_strong_password@redis:6379/0
-
-TZ=Asia/Shanghai
-ERROR_LOG_ENABLED=true
-BATCH_UPDATE_ENABLED=true
-
-# 必须使用固定的高强度随机值，容器重建时不能变化
-SESSION_SECRET=replace_with_a_long_random_secret
-
-# 多域名 HTTPS 登录
-SESSION_COOKIE_SECURE=true
-SESSION_COOKIE_TRUSTED_URL=https://yunmian.tech,https://www.yunmian.tech
-SESSION_COOKIE_DOMAIN=yunmian.tech
-USER_AUTH_CACHE_TTL_SECONDS=3
-```
-
-`SESSION_COOKIE_DOMAIN` 填写根域名，不填写通配符，例如使用 `yunmian.tech`，不要使用 `*.yunmian.tech`。
-
-系统设置中的服务器地址、可信站点地址负责 OAuth 和支付返回来源；`SESSION_COOKIE_*` 控制浏览器 Cookie。多域名登录时两部分都要正确配置。
-
-`USER_AUTH_CACHE_TTL_SECONDS` 默认是 3 秒。项目内的禁用、角色和分组变更会主动刷新或失效缓存，并通过 Redis Pub/Sub 通知其他实例；直接在数据库外部修改用户记录，或 Redis 暂时不可用时，最长会等待该 TTL。设置为 `0` 可恢复为每次请求查询数据库。
-
-修改 Compose 环境变量后，单纯执行 `restart` 不会更新容器环境，必须重建应用容器：
-
-```bash
-docker compose up -d --force-recreate --no-build new-api
-```
-
-首次切换共享域 Cookie 后，应清除根域和子域下旧的同名 `session` Cookie，避免 host-only Cookie 与共享 Cookie 同时发送。
-
-## 数据目录
-
-生产编排沿用服务器上的持久化目录：
-
-```text
-/root/newapi/data
-/root/newapi/logs
-```
-
-首次部署时创建：
-
-```bash
-mkdir -p /root/newapi/data /root/newapi/logs
-```
-
-PostgreSQL 数据由外部 PostgreSQL 容器自己的 volume 管理，重建 New API 应用容器不会删除数据库。
-
-## 部署
-
-使用已发布镜像：
-
-```bash
-docker compose pull new-api
-docker compose up -d --no-build
-```
-
-从当前源码构建：
-
-```bash
-docker compose build --pull new-api
-docker compose up -d --no-build
-```
-
-Dockerfile 使用 Bun 构建 `web/` 前端，再由 Go 编译后端并嵌入静态资源。
-
-## Nginx 反向代理
-
-Nginx Proxy Manager 的代理目标：
-
-```text
-Forward Hostname / IP: new-api
-Forward Port: 3000
-Scheme: http
-```
-
-应用端口仅绑定到宿主机回环地址，公网访问应通过 Nginx Proxy Manager 转发到 `new-api:3000`，不要直接暴露服务器的 `3000` 端口。
-
-公网环境由 Nginx Proxy Manager 终止 HTTPS，不要直接暴露 PostgreSQL 和 Redis 端口。
-
-## 验证与运维
-
-```bash
-docker compose ps
-curl http://127.0.0.1:3000/api/status
-docker compose logs -f new-api
-```
-
-预期结果：
-
-- 应用镜像为 `mienvirtuoso/new-api:latest`。
-- 容器健康状态正常。
-- `/api/status` 返回 HTTP `200` 且 `success` 为 `true`。
-- 启动日志显示 PostgreSQL 和 Redis 已启用。
-
-常用操作：
-
-```bash
-docker compose restart new-api
-docker compose down
-```
-
-`docker compose down` 只移除本项目应用容器和编排资源，不删除外部 PostgreSQL、Redis 及其数据。
-
-## 升级
-
-使用发布镜像升级：
-
-```bash
-git pull
-docker compose pull new-api
-docker compose up -d --force-recreate --no-build
-docker compose ps
-```
-
-从源码升级时，将 `pull new-api` 替换为 `build --pull new-api`。升级前应备份 PostgreSQL 和 `/root/newapi` 持久化目录。
-
-## 安全建议
-
-- 将 `.env` 权限设置为 `600`。
-- 使用强数据库密码、Redis 密码和固定随机 `SESSION_SECRET`。
-- PostgreSQL 和 Redis 只通过内部 Docker 网络访问。
-- 公网入口只使用 HTTPS。
-- 定期备份数据库、`/root/newapi/data` 和 `/root/newapi/logs`。
-- 多域名登录必须同时配置可信来源、Secure Cookie 和共享根域。
-
-## 上游与许可证
-
-本项目基于 [QuantumNous/new-api](https://github.com/QuantumNous/new-api) 开发。上游文档可在 [New API 官方文档](https://docs.newapi.pro/) 查阅。
-
-本项目遵循 [GNU Affero General Public License v3.0](./LICENSE)，并保留上游项目要求的来源链接和署名。使用、修改和部署本项目时，请同时遵守许可证、上游服务条款及所在地法律法规。
+[返回顶部](#mienchating-new-api)
