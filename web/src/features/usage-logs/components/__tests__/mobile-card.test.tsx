@@ -332,6 +332,7 @@ it('shows cache evidence when a keyboard user opens the popup', async () => {
   const user = userEvent.setup()
   renderLogs({ desktop: true })
   const trigger = screen.getByRole('button', { name: 'Cache' })
+  await user.pointer({ target: document.body })
   trigger.focus()
   await user.keyboard('{Enter}')
   const popup = await screen.findByRole('dialog', { name: 'Cache' })

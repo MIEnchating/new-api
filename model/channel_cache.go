@@ -378,11 +378,9 @@ func selectRandomChannelByPriority(channels []*Channel, retry int) (*Channel, er
 	targetPriority := int64(sortedUniquePriorities[retry])
 
 	// get the priority for the given retry number
-	var sumWeight = 0
 	var targetChannels []*Channel
 	for _, channel := range channels {
 		if channel.GetPriority() == targetPriority {
-			sumWeight += channel.GetWeight()
 			targetChannels = append(targetChannels, channel)
 		}
 	}
@@ -391,6 +389,19 @@ func selectRandomChannelByPriority(channels []*Channel, retry int) (*Channel, er
 		return nil, errors.New(fmt.Sprintf("no channel found, priority: %d", targetPriority))
 	}
 
+	return PickWeightedChannel(targetChannels)
+}
+
+// PickWeightedChannel selects among channels at the same priority. A set
+// with only zero weights is distributed uniformly.
+func PickWeightedChannel(targetChannels []*Channel) (*Channel, error) {
+	if len(targetChannels) == 0 {
+		return nil, errors.New("no channel found")
+	}
+	sumWeight := 0
+	for _, channel := range targetChannels {
+		sumWeight += channel.GetWeight()
+	}
 	// smoothing factor and adjustment
 	smoothingFactor := 1
 	smoothingAdjustment := 0
