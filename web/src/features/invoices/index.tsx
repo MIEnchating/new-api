@@ -16,13 +16,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Files, ListChecks, Plus, ReceiptText } from 'lucide-react'
+import { Files, ListChecks, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
-import { IconBadge } from '@/components/ui/icon-badge'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
@@ -45,14 +44,7 @@ export function InvoicesPage(props: { admin?: boolean }) {
   return (
     <SectionPageLayout fixedContent>
       <SectionPageLayout.Title>
-        <span className='flex items-center gap-2.5'>
-          <IconBadge tone='primary' size='title' className='max-sm:hidden'>
-            <ReceiptText />
-          </IconBadge>
-          <span className='truncate'>
-            {props.admin ? t('Invoice management') : t('Invoice applications')}
-          </span>
-        </span>
+        {props.admin ? t('Invoice management') : t('Invoice applications')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Actions>
         {props.admin && (

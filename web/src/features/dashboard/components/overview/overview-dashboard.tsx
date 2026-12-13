@@ -505,30 +505,33 @@ export function OverviewDashboard() {
   )
 
   const startSteps = useMemo<StartStep[]>(
-    () => [
-      {
-        title: t('Create API Key'),
-        description: t('Create a key for your app or service'),
-        to: '/keys',
-        icon: KeyRound,
-        completed: Boolean(preferredKey),
-      },
-      {
-        title: t('Add credits'),
-        description: t('Keep enough balance before production traffic'),
-        to: '/wallet',
-        icon: CreditCard,
-        completed: remainQuota > 0 || usedQuota > 0,
-      },
-      {
-        title: t('Send a request'),
-        description: t('Verify routing with Playground or your client'),
-        to: '/playground',
-        icon: TerminalSquare,
-        completed: requestCount > 0,
-      },
-    ],
-    [preferredKey, remainQuota, requestCount, t, usedQuota]
+    () =>
+      (
+        [
+          {
+            title: t('Create API Key'),
+            description: t('Create a key for your app or service'),
+            to: '/keys',
+            icon: KeyRound,
+            completed: Boolean(preferredKey),
+          },
+          {
+            title: t('Add credits'),
+            description: t('Keep enough balance before production traffic'),
+            to: '/wallet',
+            icon: CreditCard,
+            completed: remainQuota > 0 || usedQuota > 0,
+          },
+          {
+            title: t('Send a request'),
+            description: t('Verify routing with Playground or your client'),
+            to: '/playground',
+            icon: TerminalSquare,
+            completed: requestCount > 0,
+          },
+        ] satisfies StartStep[]
+      ).filter((step) => !user?.is_subaccount || step.to !== '/wallet'),
+    [preferredKey, remainQuota, requestCount, t, usedQuota, user?.is_subaccount]
   )
 
   const quickActions = useMemo<QuickAction[]>(

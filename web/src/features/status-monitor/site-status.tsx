@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
-  Info,
   Brain,
   Radio,
   AlertTriangle,
@@ -237,7 +236,7 @@ const HeartbeatTimeline = memo(function HeartbeatTimeline(props: {
   if (heartbeats.length === 0) {
     return (
       <div className='bg-muted/30 text-muted-foreground flex h-12 items-center justify-center rounded-md border border-dashed text-xs'>
-        {t('No requests recorded in the past hour.')}
+        {t('No requests recorded in the past 30 minutes.')}
       </div>
     )
   }
@@ -371,31 +370,18 @@ const MonitorRow = memo(function MonitorRow(props: {
 }) {
   const { t } = useTranslation()
   const meta = getStatusMeta(props.monitor.status)
-  const hour = props.requestStats?.['1h']
   const metrics = [
     {
       averageLabel: t('5-minute average TTFT'),
       average: props.requestStats?.['5m']?.avg_ttft_ms,
-      percentileLabel: t('User TTFT P50'),
-      percentile: hour?.ttft_p50_ms,
       successLabel: t('5-minute success rate'),
       success: props.monitor.uptime5m,
     },
     {
       averageLabel: t('30-minute average TTFT'),
       average: props.requestStats?.['30m']?.avg_ttft_ms,
-      percentileLabel: t('User TTFT P90'),
-      percentile: hour?.ttft_p90_ms,
       successLabel: t('30-minute success rate'),
       success: props.monitor.uptime30m,
-    },
-    {
-      averageLabel: t('1-hour average TTFT'),
-      average: hour?.avg_ttft_ms,
-      percentileLabel: t('User TTFT P95'),
-      percentile: hour?.ttft_p95_ms,
-      successLabel: t('1-hour success rate'),
-      success: props.monitor.uptime1h,
     },
   ]
 
@@ -442,16 +428,11 @@ const MonitorRow = memo(function MonitorRow(props: {
 
         <div className='border-border/70 mt-3 grid min-w-0 gap-3 border-y py-3 text-center text-sm @min-[20rem]:text-base @min-[24rem]:text-lg'>
           {metrics.map((row) => (
-            <div key={row.percentileLabel} className='grid grid-cols-3 gap-1'>
+            <div key={row.averageLabel} className='grid grid-cols-2 gap-3'>
               <MetricItem
                 label={row.averageLabel}
                 value={formatMonitorLatency(row.average, 3)}
                 valueClassName='text-primary'
-              />
-              <MetricItem
-                label={row.percentileLabel}
-                value={formatMonitorLatency(row.percentile, 3)}
-                valueClassName='text-foreground'
               />
               <MetricItem
                 label={row.successLabel}
@@ -506,15 +487,20 @@ function LoadingState() {
               >
                 <Skeleton className='h-5 w-36 max-w-full' />
                 <Skeleton className='h-4 w-20' />
-                <div className='grid grid-cols-2 gap-5 sm:grid-cols-3'>
-                  {['30m', '1h', '24h', '7d', 'latency', 'checked'].map(
-                    (metric) => (
-                      <div key={metric} className='space-y-2'>
-                        <Skeleton className='h-3 w-full' />
-                        <Skeleton className='h-4 w-16 max-w-full' />
-                      </div>
-                    )
-                  )}
+                <div className='grid grid-cols-2 gap-5'>
+                  {[
+                    'ttft5m',
+                    'success5m',
+                    'ttft30m',
+                    'success30m',
+                    'latency',
+                    'checked',
+                  ].map((metric) => (
+                    <div key={metric} className='space-y-2'>
+                      <Skeleton className='h-3 w-full' />
+                      <Skeleton className='h-4 w-16 max-w-full' />
+                    </div>
+                  ))}
                 </div>
                 <Skeleton className='h-12 w-full' />
               </div>
@@ -687,7 +673,7 @@ export function SiteStatus() {
         bordered
         icon={Activity}
         className='bg-card [&_[data-slot=empty-icon]]:bg-primary/10 [&_[data-slot=empty-icon]]:text-primary'
-        title={t('No requests recorded in the past hour.')}
+        title={t('No requests recorded in the past 30 minutes.')}
       />
     )
   } else {
@@ -834,20 +820,6 @@ export function SiteStatus() {
                   value='site-status'
                   className='flex min-h-0 min-w-0 flex-1 flex-col gap-3 overflow-hidden'
                 >
-                  <p className='text-muted-foreground flex shrink-0 items-start gap-2 text-xs leading-5'>
-                    <Info
-                      aria-hidden
-                      className='text-primary mt-0.5 size-4 shrink-0'
-                    />
-                    <span>
-                      {t(
-                        'Based on up to 5,000 recent request logs from the past hour. Model tests are excluded. Status uses the last 5 minutes; no recent requests means unknown.'
-                      )}{' '}
-                      {t(
-                        'TTFT percentiles use successful streaming requests from the past hour.'
-                      )}
-                    </span>
-                  </p>
                   {!loading && monitors.length > 0 && (failed || degraded) ? (
                     <Alert className='shrink-0' variant='destructive'>
                       <AlertTriangle aria-hidden='true' />

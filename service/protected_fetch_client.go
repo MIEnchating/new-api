@@ -63,11 +63,16 @@ func newProtectedFetchHTTPClient() *http.Client {
 // endpoints. The dialed address is checked after DNS resolution and redirects
 // are returned to the caller without forwarding authorization.
 func NewPublicHTTPSClient() *http.Client {
-	policy := &common.SSRFProtection{ApplyIPFilterForDomain: true}
+	return newPublicHTTPSClient(common.SSRFProtection{})
+}
+
+func newPublicHTTPSClient(policy common.SSRFProtection) *http.Client {
+	policy.AllowPrivateIp = false
+	policy.ApplyIPFilterForDomain = true
 	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	protected := &protectedFetchDialer{
 		resolver: net.DefaultResolver, dialContext: dialer.DialContext,
-		getProtection: func() (*common.SSRFProtection, bool, error) { return policy, true, nil },
+		getProtection: func() (*common.SSRFProtection, bool, error) { return &policy, true, nil },
 	}
 	return &http.Client{
 		Timeout: 30 * time.Second,

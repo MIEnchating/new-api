@@ -18,10 +18,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
-import { ExternalLink, PanelTopOpen } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Main } from '@/components/layout'
+import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
 import { customMenuPagesQueryOptions } from '@/hooks/use-custom-menu-pages'
 import { resolveCustomMenuPageUrl } from '@/lib/custom-menu-pages'
@@ -58,16 +58,9 @@ function CustomMenuPageRoute() {
   const pageUrl = resolveCustomMenuPageUrl(page.url)
 
   return (
-    <Main>
-      <div className='border-border flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4'>
-        <div className='flex min-w-0 items-center gap-2'>
-          {page.icon ? (
-            <img src={page.icon} alt='' className='size-4 shrink-0' />
-          ) : (
-            <PanelTopOpen className='text-muted-foreground size-4 shrink-0' />
-          )}
-          <h1 className='truncate text-sm font-medium'>{page.name}</h1>
-        </div>
+    <SectionPageLayout fixedContent>
+      <SectionPageLayout.Title>{page.name}</SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
         <Button
           variant='ghost'
           size='sm'
@@ -80,14 +73,16 @@ function CustomMenuPageRoute() {
           <ExternalLink data-icon='inline-start' aria-hidden='true' />
           {t('Open in new tab')}
         </Button>
-      </div>
-      <iframe
-        src={pageUrl}
-        title={page.name}
-        className='min-h-0 flex-1 border-0'
-        sandbox='allow-downloads allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-presentation allow-same-origin allow-scripts'
-        referrerPolicy='no-referrer'
-      />
-    </Main>
+      </SectionPageLayout.Actions>
+      <SectionPageLayout.Content>
+        <iframe
+          src={pageUrl}
+          title={page.name}
+          className='block h-full w-full border-0'
+          sandbox='allow-downloads allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-presentation allow-same-origin allow-scripts'
+          referrerPolicy='no-referrer'
+        />
+      </SectionPageLayout.Content>
+    </SectionPageLayout>
   )
 }

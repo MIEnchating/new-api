@@ -9,11 +9,14 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
-const userCacheSchemaVersion = 2
+const userCacheSchemaVersion = 3
 
 type UserBase struct {
+	TeamID         int    `json:"-"`
+	WalletOwnerID  int    `json:"-"` // Resolved at request time, never stored in Redis.
 	Id             int    `json:"id"`
 	Group          string `json:"group"`
 	Email          string `json:"email"`
@@ -32,14 +35,16 @@ func (user UserBase) cacheMAC() (string, error) {
 	user.Quota = 0
 	return authCacheMAC(getUserCacheKey(user.Id), struct {
 		User           UserBase
+		TeamID         int
 		AuthVersion    int64
 		CacheSchema    int
 		CacheExpiresAt int64
-	}{user, user.AuthVersion, user.CacheSchema, user.CacheExpiresAt})
+	}{user, user.TeamID, user.AuthVersion, user.CacheSchema, user.CacheExpiresAt})
 }
 
 func (user *UserBase) WriteContext(c *gin.Context) {
 	common.SetContextKey(c, constant.ContextKeyUserGroup, user.Group)
+	common.SetContextKey(c, constant.ContextKeyWalletOwnerID, user.WalletOwnerID)
 	common.SetContextKey(c, constant.ContextKeyUserQuota, user.Quota)
 	common.SetContextKey(c, constant.ContextKeyUserStatus, user.Status)
 	common.SetContextKey(c, constant.ContextKeyUserEmail, user.Email)
@@ -98,6 +103,24 @@ func updateUserCache(user User) error {
 
 // GetUserCache gets complete user cache from hash
 func GetUserCache(userId int) (*UserBase, error) {
+	user, err := getCachedUser(userId)
+	if err != nil || user.TeamID == 0 {
+		return user, err
+	}
+	ownerID, expires, err := subaccountAccess(DB, user.TeamID, user.Id)
+	if errors.Is(err, gorm.ErrRecordNotFound) || expires != 0 {
+		user.Status = common.UserStatusDisabled
+		return user, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	user.WalletOwnerID = ownerID
+	user.Quota, err = GetUserQuota(ownerID, false)
+	return user, err
+}
+
+func getCachedUser(userId int) (*UserBase, error) {
 	// Try getting from Redis first
 	userCache, err := cacheGetUserBase(userId)
 	if err == nil {
@@ -150,6 +173,8 @@ func cacheGetUserBase(userId int) (*UserBase, error) {
 	if floor > userCache.AuthVersion {
 		return nil, ErrUserAuthCachePending
 	}
+	// This field is request-only. Never trust a payer supplied by a cache hash.
+	userCache.WalletOwnerID = 0
 	return &userCache, nil
 }
 
@@ -190,7 +215,7 @@ func getUserGroupCache(userId int) (string, error) {
 }
 
 func getUserQuotaCache(userId int) (int, error) {
-	cache, err := GetUserCache(userId)
+	cache, err := getCachedUser(userId)
 	if err != nil {
 		return 0, err
 	}

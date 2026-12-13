@@ -69,6 +69,7 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
   chat: {
     enabled: true,
     playground: true,
+    video_studio: true,
     chat: true,
   },
   console: {
@@ -86,6 +87,7 @@ export const SIDEBAR_MODULES_DEFAULT: SidebarModulesAdminConfig = {
     enabled: true,
     topup: true,
     invoices: true,
+    teams: true,
     affiliate: true,
     lottery: true,
     personal: true,

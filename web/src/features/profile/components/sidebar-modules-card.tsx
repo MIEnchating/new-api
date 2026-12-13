@@ -152,6 +152,13 @@ export function SidebarModulesCard() {
           description: t('Manage your security settings and account access'),
         },
         {
+          key: 'teams',
+          title: t('Team management'),
+          description: t(
+            'Create a team to share your balance with subaccounts.'
+          ),
+        },
+        {
           key: 'affiliate',
           title: t('Referral Program'),
           description: t('Referral link and invite income history'),
@@ -174,7 +181,14 @@ export function SidebarModulesCard() {
         if (!adminSection?.enabled) return []
 
         const modules = section.modules.filter(
-          (module) => adminSection[module.key] === true
+          (module) =>
+            adminSection[module.key] === true &&
+            !(
+              currentUser?.is_subaccount &&
+              ['topup', 'invoices', 'teams', 'affiliate', 'lottery'].includes(
+                module.key
+              )
+            )
         )
         return modules.length ? [{ ...section, modules }] : []
       })

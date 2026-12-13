@@ -17,14 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { ChartNoAxesColumn, ScanSearch } from 'lucide-react'
+import { ChartNoAxesColumn } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
+import { SectionPageLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { StatusBadge } from '@/components/status-badge'
-import { IconBadge } from '@/components/ui/icon-badge'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
 import {
@@ -225,115 +225,107 @@ export function ModelDetection(props: { userId: number }) {
   }
 
   return (
-    <div className='relative flex min-h-0 min-w-0 flex-1 flex-col'>
-      {run.status === 'success' && modelMatched && (
-        <DetectionConfetti key={run.historyId} />
-      )}
-      <header className='shrink-0 border-b'>
-        <div className='mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6'>
-          <div className='flex min-w-0 items-center gap-3'>
-            <IconBadge tone='primary' size='title'>
-              <ScanSearch aria-hidden='true' />
-            </IconBadge>
-            <h1 className='text-lg font-semibold sm:text-xl'>
-              {t('Model Detection')}
-            </h1>
-          </div>
-          <DetectionHistory records={history} />
-        </div>
-      </header>
-      <DetectionForm
-        userId={props.userId}
-        onSubmit={submit}
-        onCancel={cancel}
-        onRefreshSamples={() => {
-          setRun({ status: 'idle' })
-          void challenges.refetch()
-        }}
-        samplesLoading={challenges.isFetching}
-        samplesReady={Boolean(
-          challenges.data && !challenges.isFetching && !challenges.isError
+    <SectionPageLayout>
+      <SectionPageLayout.Title>{t('Model Detection')}</SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        <DetectionHistory records={history} />
+      </SectionPageLayout.Actions>
+      <SectionPageLayout.Content>
+        {run.status === 'success' && modelMatched && (
+          <DetectionConfetti key={run.historyId} />
         )}
-        tokenizerRetry={
-          run.status === 'success' && run.result.tokenizer
-            ? { target: run.target, onSubmit: retryTokenizer }
-            : undefined
-        }
-        report={
-          (runMessage || run.status === 'success') && (
-            <section
-              aria-labelledby='model-detection-results'
-              className='space-y-2.5'
-            >
-              <div className='flex flex-wrap items-center gap-2 text-base font-semibold'>
-                <ChartNoAxesColumn
-                  className='text-primary size-4'
-                  aria-hidden='true'
-                />
-                <h2 id='model-detection-results'>{t('Detection results')}</h2>
-                {modelMatched && (
-                  <StatusBadge
-                    label={t('Model matched')}
-                    variant='success'
-                    copyable={false}
+        <DetectionForm
+          onSubmit={submit}
+          onCancel={cancel}
+          onRefreshSamples={() => {
+            setRun({ status: 'idle' })
+            void challenges.refetch()
+          }}
+          samplesLoading={challenges.isFetching}
+          samplesReady={Boolean(
+            challenges.data && !challenges.isFetching && !challenges.isError
+          )}
+          tokenizerRetry={
+            run.status === 'success' && run.result.tokenizer
+              ? { target: run.target, onSubmit: retryTokenizer }
+              : undefined
+          }
+          report={
+            (runMessage || run.status === 'success') && (
+              <section
+                aria-labelledby='model-detection-results'
+                className='space-y-2.5'
+              >
+                <div className='flex flex-wrap items-center gap-2 text-base font-semibold'>
+                  <ChartNoAxesColumn
+                    className='text-primary size-4'
+                    aria-hidden='true'
                   />
-                )}
-              </div>
-              <div aria-live='polite'>
-                {run.status === 'success' ? (
-                  <ModelDetectionResults result={run.result} />
-                ) : (
-                  runMessage
-                )}
-              </div>
-            </section>
-          )
-        }
-        samples={(retryProbe) => (
-          <>
-            {!round && challenges.isError && (
-              <div role='alert'>
-                <ErrorState
-                  title={t('Failed to prepare samples.')}
-                  description={getServerErrorMessage(challenges.error)}
-                  className='min-h-56'
-                  onRetry={() => void challenges.refetch()}
-                />
-              </div>
-            )}
-            {!round && challenges.isPending && (
-              <div role='status' aria-live='polite'>
-                <LoadingState
-                  message={t('Preparing samples…')}
-                  className='min-h-56'
-                />
-              </div>
-            )}
-            {(round || challenges.isSuccess) && (
-              <DetectionSamples
-                challenges={round?.challenges ?? challenges.data?.challenges}
-                samples={round?.samples}
-                sampling={run.status === 'running'}
-                preparing={challenges.isFetching}
-                tokenizer={
-                  run.status === 'success' && run.result.tokenizer ? (
-                    <TokenizerProbeResult
-                      report={run.result.tokenizer}
-                      selectedModel={run.target.model}
-                      onRetry={retryProbe}
-                      pending={probePending}
-                      error={probeError}
+                  <h2 id='model-detection-results'>{t('Detection results')}</h2>
+                  {modelMatched && (
+                    <StatusBadge
+                      label={t('Model matched')}
+                      variant='success'
+                      copyable={false}
                     />
-                  ) : undefined
-                }
-              />
-            )}
-            {run.status === 'running' && run.tokenizer && (
-              <TokenizerProbePending />
-            )}
-          </>
-        )}
-      />
-    </div>
+                  )}
+                </div>
+                <div aria-live='polite'>
+                  {run.status === 'success' ? (
+                    <ModelDetectionResults result={run.result} />
+                  ) : (
+                    runMessage
+                  )}
+                </div>
+              </section>
+            )
+          }
+          samples={(retryProbe) => (
+            <>
+              {!round && challenges.isError && (
+                <div role='alert'>
+                  <ErrorState
+                    title={t('Failed to prepare samples.')}
+                    description={getServerErrorMessage(challenges.error)}
+                    className='min-h-56'
+                    onRetry={() => void challenges.refetch()}
+                  />
+                </div>
+              )}
+              {!round && challenges.isPending && (
+                <div role='status' aria-live='polite'>
+                  <LoadingState
+                    message={t('Preparing samples…')}
+                    className='min-h-56'
+                  />
+                </div>
+              )}
+              {(round || challenges.isSuccess) && (
+                <DetectionSamples
+                  challenges={round?.challenges ?? challenges.data?.challenges}
+                  samples={round?.samples}
+                  sampling={run.status === 'running'}
+                  preparing={challenges.isFetching}
+                  tokenizer={
+                    run.status === 'success' && run.result.tokenizer ? (
+                      <TokenizerProbeResult
+                        report={run.result.tokenizer}
+                        selectedModel={run.target.model}
+                        onRetry={retryProbe}
+                        pending={probePending}
+                        error={probeError}
+                      />
+                    ) : undefined
+                  }
+                />
+              )}
+              {run.status === 'running' && run.tokenizer && (
+                <TokenizerProbePending />
+              )}
+            </>
+          )}
+        />
+      </SectionPageLayout.Content>
+    </SectionPageLayout>
   )
 }

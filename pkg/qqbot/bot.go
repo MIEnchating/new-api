@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,21 +27,22 @@ const (
 var groupOpenID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 type config struct {
-	appID           string
-	appSecret       string
-	groups          map[string]struct{}
-	managedGroups   map[string]struct{}
-	notifyGroups    []string
-	admissionGroups map[string]struct{}
-	chatModel       string
-	chatKey         string
-	chatURL         string
-	chatProtocol    string
-	chatSource      string
-	chatTokenID     int
-	chatOwnerID     int
-	chatGroup       string
-	gateway         http.Handler
+	disabledCommands []string
+	appID            string
+	appSecret        string
+	groups           map[string]struct{}
+	managedGroups    map[string]struct{}
+	notifyGroups     []string
+	admissionGroups  map[string]struct{}
+	chatModel        string
+	chatKey          string
+	chatURL          string
+	chatProtocol     string
+	chatSource       string
+	chatTokenID      int
+	chatOwnerID      int
+	chatGroup        string
+	gateway          http.Handler
 }
 
 // Bot accepts signed QQ callbacks and sends group or private messages.
@@ -151,6 +153,17 @@ func botText(key string, args ...map[string]any) string {
 	return i18n.Translate(i18n.LangZhCN, key, args...)
 }
 
+func (b *Bot) commandEnabled(private bool, command string) bool {
+	// A group binding starts and finishes in private chat. Gate all steps together.
+	if command == "bind" || command == "confirm-bind" {
+		return !slices.Contains(b.disabledCommands, "bind")
+	}
+	if private {
+		return !slices.Contains(b.disabledCommands, "private."+command)
+	}
+	return !slices.Contains(b.disabledCommands, "group."+command)
+}
+
 func (b *Bot) respond(ctx context.Context, event groupMessage) {
 	if event.Admission != nil {
 		b.reviewJoin(ctx, *event.Admission)
@@ -159,6 +172,9 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 	text := strings.TrimSpace(event.Content)
 	if event.Private {
 		command, argument := accountCommand(text)
+		if !b.commandEnabled(true, command) {
+			return
+		}
 		switch command {
 		case "bind", "confirm-bind":
 			if command == "bind" && argument == "" {
@@ -170,14 +186,12 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 				return
 			}
 			b.reply(ctx, event, b.privateBindingReply(ctx, event.Author.UserOpenID, command, argument))
-		case "balance", "checkin", "lottery", "usage", "today", "admission":
+		case "balance", "checkin", "lottery", "usage", "admission":
 			b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
 		default:
-			help := botText(i18n.MsgQQBotPrivateHelp)
-			if len(b.admissionGroups) != 0 {
-				help += "\n" + botText(i18n.MsgQQBotAdmissionHelp)
+			if b.commandEnabled(true, "menu") {
+				b.replyPrivateHelp(ctx, event)
 			}
-			b.reply(ctx, event, help)
 		}
 		return
 	}
@@ -187,20 +201,34 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			text = strings.TrimSpace(following)
 		}
 	}
-	if command, argument := accountCommand(text); command != "" && command != "confirm-bind" && command != "admission" {
-		b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
+	if command, argument := accountCommand(text); command != "" {
+		if command != "confirm-bind" && command != "admission" && b.commandEnabled(false, command) {
+			b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
+		}
 		return
 	}
-	command, _ := strings.CutPrefix(text, "/")
-	switch strings.ToLower(command) {
-	case "", "help", "帮助", "幫助", "菜单", "選單":
+	command, argument := siteCommand(text)
+	if !b.commandEnabled(false, command) {
+		return
+	}
+	switch command {
+	case "menu":
 		b.replyGroupHelp(ctx, event)
-	default:
-		if b.handleSiteCommand(ctx, event, command) {
-			return
+	case "models":
+		b.reply(ctx, event, b.modelList(ctx, argument))
+	case "price":
+		if argument == "" {
+			b.reply(ctx, event, botText(i18n.MsgQQBotPriceUsage))
+		} else {
+			b.reply(ctx, event, b.modelPrice(ctx, argument))
 		}
+	case "status":
+		b.replyChannelStatus(ctx, event, argument)
+	default:
 		if b.chatModel == "" || strings.HasPrefix(text, "/") {
-			b.reply(ctx, event, botText(i18n.MsgQQBotUnknownCommand))
+			if b.commandEnabled(false, "menu") {
+				b.reply(ctx, event, botText(i18n.MsgQQBotUnknownCommand))
+			}
 			return
 		}
 		if len(text) > 8000 {

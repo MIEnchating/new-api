@@ -42,7 +42,7 @@ import {
   getSecondFactorMethodLabel,
   getAuditAuthMethodLabel,
   humanizeAuditIdentifier,
-  getThroughputMetrics,
+  getTokensPerSecond,
 } from '../lib/format'
 import {
   getLogTypeConfig,
@@ -86,11 +86,6 @@ export function CommonLogMobileCard<TData>(props: {
   const displayable = isDisplayableLogType(log.type)
   const timing = isTimingLogType(log.type)
   const model = formatModelName(log)
-  const throughput = getThroughputMetrics(
-    log.completion_tokens,
-    log.use_time,
-    other?.frt
-  )
   const reasoningEffort = other?.reasoning_effort
   const config = getLogTypeConfig(log.type)
   const group = log.group || other?.group || ''
@@ -265,10 +260,10 @@ export function CommonLogMobileCard<TData>(props: {
                   isTask={other?.is_task === true}
                   isSyncTask={other?.task_sync === true}
                   streamStatus={other?.stream_status}
-                  tokensPerSecond={throughput.endToEnd}
-                  modelGenerationTokensPerSecond={
-                    log.is_stream ? throughput.modelGeneration : null
-                  }
+                  tokensPerSecond={getTokensPerSecond(
+                    log.completion_tokens,
+                    log.use_time
+                  )}
                 />
               )}
               {props.cells.has('use_time') && (

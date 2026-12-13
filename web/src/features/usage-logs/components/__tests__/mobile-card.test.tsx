@@ -255,7 +255,7 @@ it('shows the reasoning effort below the model name', () => {
   expect(screen.getByText('medium')).toBeVisible()
 })
 
-it('shows end-to-end and model-generation throughput for streaming logs', () => {
+it('shows one throughput value for streaming logs', () => {
   renderLogs({
     logs: [
       {
@@ -268,7 +268,7 @@ it('shows end-to-end and model-generation throughput for streaming logs', () => 
     ],
   })
   expect(screen.getByText('47 t/s')).toHaveClass('text-success')
-  expect(screen.getByText('52 t/s')).toHaveClass('text-success')
+  expect(screen.getAllByText(/ t\/s$/)).toHaveLength(1)
 })
 
 it('keeps stream mode and throughput together in one desktop column', () => {
@@ -289,7 +289,7 @@ it('keeps stream mode and throughput together in one desktop column', () => {
     screen.queryByRole('columnheader', { name: 'TPS' })
   ).not.toBeInTheDocument()
   expect(screen.getByText('47 t/s')).toHaveClass('text-success')
-  expect(screen.getByText('52 t/s')).toHaveClass('text-success')
+  expect(screen.getAllByText(/ t\/s$/)).toHaveLength(1)
 })
 
 it.each(['desktop', 'mobile'])(

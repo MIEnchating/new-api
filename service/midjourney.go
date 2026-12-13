@@ -70,6 +70,7 @@ func PersistMidjourneyTask(relayInfo *relaycommon.RelayInfo, task *model.Midjour
 	if relayInfo == nil || relayInfo.UserId != task.UserId {
 		return false, errors.New("missing Midjourney billing identity"), nil
 	}
+	task.WalletOwnerID = relayInfo.WalletOwnerID
 	fundingErr, err := task.InsertWithWalletBilling()
 	if fundingErr != nil {
 		task.Quota = 0
@@ -104,7 +105,7 @@ func RefundMidjourneyQuota(ctx context.Context, task *model.Midjourney, reason s
 		return true
 	}
 
-	if err := model.IncreaseUserQuota(task.UserId, quota, false); err != nil {
+	if err := model.IncreaseUserQuota(task.WalletUserID(), quota, false); err != nil {
 		logger.LogWarn(ctx, common.LogText("failed to refund Midjourney user quota, task %s: %s", task.MjId, err.Error()))
 		return false
 	}

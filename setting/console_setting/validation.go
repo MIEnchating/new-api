@@ -94,7 +94,8 @@ func ValidateConsoleSettings(settingsStr string, settingType string) error {
 	case "ApiInfo":
 		return validateApiInfo(settingsStr)
 	case "Announcements":
-		return validateAnnouncements(settingsStr)
+		_, err := parseAnnouncements(settingsStr)
+		return err
 	case "FAQ":
 		return validateFAQ(settingsStr)
 	case "UptimeKumaGroups":
@@ -164,11 +165,41 @@ func GetApiInfo() []map[string]any {
 	return getJSONList(GetConsoleSetting().ApiInfo)
 }
 
-func validateAnnouncements(announcementsStr string) error {
-	list, err := parseJSONArray(announcementsStr, "Invalid announcements format: {{error}}")
+// ValidateAnnouncementUpdate applies the pin limit to new submissions only.
+// Legacy option imports may contain multiple pins and must keep all entries.
+func ValidateAnnouncementUpdate(announcementsStr, notice string) error {
+	list, err := parseAnnouncements(announcementsStr)
 	if err != nil {
 		return err
 	}
+	hasPin := false
+	for _, ann := range list {
+		if ann["pinned"] != true {
+			continue
+		}
+		if strings.TrimSpace(notice) != "" {
+			return common.NewMessage("Clear the system notice before pinning an announcement.")
+		}
+		if hasPin {
+			return common.NewMessage("Only one announcement can be pinned at a time.")
+		}
+		hasPin = true
+	}
+	return nil
+}
+
+func parseAnnouncements(announcementsStr string) ([]map[string]any, error) {
+	if announcementsStr == "" {
+		return nil, nil
+	}
+	list, err := parseJSONArray(announcementsStr, "Invalid announcements format: {{error}}")
+	if err != nil {
+		return nil, err
+	}
+	return list, validateAnnouncements(list)
+}
+
+func validateAnnouncements(list []map[string]any) error {
 	if len(list) > 100 {
 		return common.NewMessage("Announcements cannot exceed 100 entries")
 	}
@@ -268,11 +299,19 @@ func getPublishTime(item map[string]any) time.Time {
 	return time.Time{}
 }
 
-func GetAnnouncements() []map[string]any {
+func GetAnnouncements(notice string) []map[string]any {
 	list := getJSONList(GetConsoleSetting().Announcements)
 	sort.SliceStable(list, func(i, j int) bool {
 		return getPublishTime(list[i]).After(getPublishTime(list[j]))
 	})
+	// A system notice takes priority over even the newest saved pin.
+	hasPin := strings.TrimSpace(notice) != ""
+	for _, item := range list {
+		if item["pinned"] == true {
+			item["pinned"] = !hasPin
+			hasPin = true
+		}
+	}
 	return list
 }
 

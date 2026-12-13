@@ -30,6 +30,7 @@ type Midjourney struct {
 	Buttons     string `json:"buttons"`
 	Properties  string `json:"properties"`
 
+	WalletOwnerID    int `json:"-" gorm:"default:0"`
 	TokenId          int `json:"-" gorm:"default:0"`
 	BillingChannelId int `json:"-" gorm:"default:0"`
 }
@@ -171,14 +172,14 @@ func (m *Midjourney) InsertWithWalletBilling() (fundingErr, err error) {
 		if m.Status == string(TaskStatusSuccess) {
 			key = m.walletChargeKey()
 		}
-		eventKey, fundingErr = settleWalletUsageTx(tx, m.UserId, m.Quota, m.Quota, key)
+		eventKey, fundingErr = settleWalletUsageTx(tx, m.WalletUserID(), m.Quota, m.Quota, key)
 		return fundingErr
 	})
 	if err != nil {
 		m.Id = 0
 		return fundingErr, err
 	}
-	finishCommittedWalletUsage(m.UserId, m.Quota, eventKey)
+	finishCommittedWalletUsage(m.WalletUserID(), m.Quota, eventKey)
 	return nil, nil
 }
 
@@ -218,7 +219,7 @@ func (m *Midjourney) CompleteWalletTask(fromStatus string) (bool, error) {
 	if m.Status != string(TaskStatusSuccess) || fromStatus == m.Status || m.Id == 0 {
 		return false, nil
 	}
-	return CommitWalletUsage(m.UserId, 0, m.Quota, m.walletChargeKey(), func(tx *gorm.DB) (bool, error) {
+	return CommitWalletUsage(m.WalletUserID(), 0, m.Quota, m.walletChargeKey(), func(tx *gorm.DB) (bool, error) {
 		return m.updateWithStatus(tx, fromStatus)
 	})
 }
@@ -278,4 +279,12 @@ func CountAllUserTask(userId int, queryParams TaskQueryParams) int64 {
 	}
 	_ = query.Count(&total).Error
 	return total
+}
+
+// WalletUserID preserves the original payer across disablement or disbanding.
+func (t *Midjourney) WalletUserID() int {
+	if t.WalletOwnerID > 0 {
+		return t.WalletOwnerID
+	}
+	return t.UserId
 }

@@ -164,84 +164,22 @@ it('keeps console navigation visible when model detection opens directly', async
   expect(
     await screen.findByRole('button', { name: 'Detection history' })
   ).toBeVisible()
+  const title = screen.getByRole('heading', {
+    name: 'Model Detection',
+    level: 2,
+  })
+  expect(title.querySelector('svg, img')).toBeNull()
+  expect(title.closest('header')).toHaveClass('px-3', 'sm:px-4')
+  expect(title.closest('header')).toContainElement(
+    screen.getByRole('button', { name: 'Detection history' })
+  )
   expect(screen.getByRole('link', { name: 'Model Detection' })).toBeVisible()
   expect(screen.getByRole('link', { name: 'API Keys' })).toBeVisible()
 })
 
-function openDetector(
-  userId = 7,
-  defaultModel = 'fixture-model',
-  keys = [
-    {
-      id: 11,
-      name: 'Detection key',
-      group: 'default',
-      status: 1,
-      expired_time: -1,
-    },
-    {
-      id: 12,
-      name: 'Disabled key',
-      group: 'default',
-      status: 2,
-      expired_time: -1,
-    },
-    {
-      id: 13,
-      name: 'Other group key',
-      group: 'other',
-      status: 1,
-      expired_time: -1,
-    },
-    {
-      id: 14,
-      name: 'Expired key',
-      group: 'default',
-      status: 1,
-      expired_time: 1,
-    },
-  ]
-) {
+function openDetector(userId = 7, defaultModel = 'fixture-model') {
   let revisions = 0
   vi.spyOn(api, 'get').mockImplementation(async (path, options) => {
-    if (path.startsWith('/api/token/?')) {
-      const page = Number(new URLSearchParams(path.split('?')[1]).get('p'))
-      return {
-        data: {
-          success: true,
-          data: {
-            items: keys.slice((page - 1) * 100, page * 100),
-            total: keys.length,
-            page,
-            page_size: 100,
-          },
-        },
-      }
-    }
-    if (
-      path === '/api/token/auto-groups' ||
-      path === '/api/token/group-metrics'
-    ) {
-      return { data: { success: true, data: { groups: [] } } }
-    }
-    if (path === '/api/token/smart-routing-templates') {
-      return { data: { success: true, data: [] } }
-    }
-    if (path === '/api/status') {
-      return {
-        data: {
-          success: true,
-          data: {
-            server_address: 'https://gateway.example',
-            api_info_enabled: true,
-            api_info: [
-              { url: 'https://primary.example', route: 'Primary route' },
-              { url: 'https://backup.example/v1', route: 'Backup route' },
-            ],
-          },
-        },
-      }
-    }
     if (path === '/api/user/self/groups') {
       return {
         data: {
@@ -371,65 +309,100 @@ it('offers only three reasoning levels and submits the selected level', async ()
   )
 })
 
-it('marks Current site as selected and restores it after choosing another address', async () => {
+it('switches by keyboard and keeps external credentials out of site detection', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: result } })
   const user = userEvent.setup()
   openDetector()
-  const address = await screen.findByRole('combobox', { name: 'API address' })
-  await user.click(address)
+  const site = await screen.findByRole('tab', {
+    name: 'Current site',
+    selected: true,
+  })
+  expect(screen.queryByRole('combobox', { name: 'API address' })).toBeNull()
+  expect(screen.queryByLabelText('API Key')).toBeNull()
+  site.focus()
+  await user.keyboard('{ArrowRight}{Enter}')
   expect(
-    await screen.findByRole('option', { name: 'Current site' })
-  ).toHaveAttribute('aria-selected', 'true')
-  await user.click(
-    screen.getByRole('option', {
-      name: 'Backup route · https://backup.example/v1',
-    })
+    screen.getByRole('tab', { name: 'Custom address', selected: true })
+  ).toBeVisible()
+  expect(screen.queryByRole('combobox', { name: 'Group' })).toBeNull()
+  await user.type(
+    screen.getByRole('textbox', { name: 'API address' }),
+    'https://other.example'
   )
-  expect(screen.getByRole('combobox', { name: 'API Key' })).toBeVisible()
-  await selectOption(user, 'API address', 'Current site')
-  expect(address).toHaveTextContent('Current site')
-  expect(
-    screen.queryByRole('combobox', { name: 'API Key' })
-  ).not.toBeInTheDocument()
+  await user.type(screen.getByLabelText('API Key'), 'external-key')
+  await user.type(
+    screen.getByRole('textbox', { name: 'Model Name' }),
+    'external-model'
+  )
+  await selectOption(user, 'API protocol', 'OpenAI Responses')
+  await user.click(site)
+  await selectModel(user)
+  await user.click(screen.getByRole('button', { name: 'Run detection' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/api/model-detection',
+      expect.objectContaining({
+        api_key: '',
+        api_url: '',
+        group: 'default',
+        model: 'fixture-model',
+        endpoint: '/v1/chat/completions',
+      }),
+      expect.anything()
+    )
+  )
 })
 
-it('runs the selected site endpoint with its prepared prompts and opens the saved report in the history dialog', async () => {
-  const post = vi.spyOn(api, 'post').mockImplementation(async (path) => ({
-    data: {
-      success: true,
-      data: path === '/api/token/11/key' ? { key: 'fixture-key' } : result,
-    },
-  }))
+it('requires a valid HTTPS address, model and key and clears the key on address changes', async () => {
+  const user = userEvent.setup()
+  openDetector()
+  await user.click(await screen.findByRole('tab', { name: 'Custom address' }))
+  const address = screen.getByRole('textbox', { name: 'API address' })
+  const key = screen.getByLabelText('API Key')
+  const run = screen.getByRole('button', { name: 'Run detection' })
+  expect(key).toHaveAttribute('type', 'password')
+  await user.type(address, 'http://other.example')
+  await user.type(key, 'first')
+  await user.type(
+    screen.getByRole('textbox', { name: 'Model Name' }),
+    'external-model'
+  )
+  expect(address).toHaveAttribute('aria-invalid', 'true')
+  expect(run).toBeDisabled()
+  await user.clear(address)
+  await user.type(address, 'https://other.example/v1')
+  expect(key).toHaveValue('')
+  expect(run).toBeDisabled()
+  await user.type(key, 'second')
+  expect(run).toBeEnabled()
+  await user.type(address, '?key=hidden')
+  expect(run).toBeDisabled()
+  expect(key).toHaveValue('')
+})
+
+it('runs a custom endpoint with its prepared prompts and saves the chosen protocol without the key', async () => {
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true, data: result } })
   const user = userEvent.setup()
   openDetector()
   expect(
     await screen.findByText('First detector challenge')
   ).toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'Sample 3' })).toBeInTheDocument()
-  await selectModel(user)
-  await user.click(screen.getByRole('combobox', { name: 'API address' }))
-  const addresses = await screen.findByRole('listbox')
-  expect(addresses.closest('[data-slot=select-content]')).toHaveAttribute(
-    'data-align-trigger',
-    'false'
+  await user.click(screen.getByRole('tab', { name: 'Custom address' }))
+  await user.type(
+    screen.getByRole('textbox', { name: 'API address' }),
+    'https://backup.example/v1'
   )
-  await user.click(
-    within(addresses).getByRole('option', {
-      name: 'Backup route · https://backup.example/v1',
-    })
+  await selectOption(user, 'API protocol', 'Anthropic Messages')
+  await user.type(screen.getByLabelText('API Key'), 'provider-fixture-key')
+  await user.type(
+    screen.getByRole('textbox', { name: 'Model Name' }),
+    'external-model'
   )
-  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
-  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
-  await waitFor(() => expect(keySelector).toBeEnabled())
-  await user.click(keySelector)
-  expect(
-    await screen.findByRole('option', { name: 'Detection key' })
-  ).toBeVisible()
-  for (const name of ['Disabled key', 'Other group key', 'Expired key']) {
-    expect(screen.queryByRole('option', { name })).not.toBeInTheDocument()
-  }
-  await user.keyboard('{ArrowDown}{Enter}')
-  expect(keySelector).toHaveValue('Detection key')
-  expect(post).not.toHaveBeenCalled()
   await user.click(screen.getByRole('switch', { name: 'Parallel requests' }))
   await user.click(screen.getByRole('switch', { name: 'Image mode' }))
   await user.click(screen.getByRole('switch', { name: 'Tokenizer probe' }))
@@ -464,12 +437,12 @@ it('runs the selected site endpoint with its prepared prompts and opens the save
   expect(post).toHaveBeenCalledWith(
     '/api/model-detection',
     {
-      endpoint: '/v1/chat/completions',
+      endpoint: '/v1/messages',
       api_url: 'https://backup.example/v1',
-      api_key: 'sk-fixture-key',
+      api_key: 'provider-fixture-key',
       parallel: false,
-      group: 'default',
-      model: 'fixture-model',
+      group: '',
+      model: 'external-model',
       mode: 'detect',
       effort: 'medium',
       image: true,
@@ -480,18 +453,23 @@ it('runs the selected site endpoint with its prepared prompts and opens the save
     },
     expect.objectContaining({ signal: expect.any(AbortSignal) })
   )
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(
+    vi.mocked(api.get).mock.calls.some(([url]) => url.startsWith('/api/token'))
+  ).toBe(false)
   expect(readDetectionHistory(7)).toHaveLength(1)
+  expect(readDetectionHistory(7)[0].target.endpoint).toBe('/v1/messages')
   expect(localStorage.getItem('model-detection/history/v1/7')).not.toContain(
-    'sk-fixture-key'
+    'provider-fixture-key'
   )
   expect(readDetectionHistory(8)).toHaveLength(0)
   await user.click(screen.getByRole('button', { name: 'Detection history' }))
   const dialog = await screen.findByRole('dialog', {
     name: 'Detection history',
   })
-  expect(within(dialog).getByText('fixture-model')).toBeInTheDocument()
+  expect(within(dialog).getByText('external-model')).toBeInTheDocument()
   await user.click(
-    within(dialog).getByRole('button', { name: /View result.*fixture-model/ })
+    within(dialog).getByRole('button', { name: /View result.*external-model/ })
   )
   const historicalSamples = within(dialog).getByRole('region', {
     name: 'Detection samples',
@@ -505,224 +483,16 @@ it('runs the selected site endpoint with its prepared prompts and opens the save
   expect(await within(dialog).findByText('123, 234, 345')).toBeInTheDocument()
 })
 
-it('clears the selected key when the group or API address changes', async () => {
-  const user = userEvent.setup()
-  openDetector()
-  await selectModel(user)
-  await selectOption(
-    user,
-    'API address',
-    'Primary route · https://primary.example'
-  )
-  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
-  await waitFor(() => expect(keySelector).toBeEnabled())
-  await user.click(keySelector)
-  await user.click(await screen.findByRole('option', { name: 'Detection key' }))
-  expect(screen.getByRole('button', { name: 'Run detection' })).toBeEnabled()
-  await selectOption(user, 'Group', 'other')
-  await selectOption(user, 'Model Name', 'other-model')
-  expect(keySelector).toHaveValue('')
-  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
-  await user.click(keySelector)
-  await user.click(
-    await screen.findByRole('option', { name: 'Other group key' })
-  )
-  await selectOption(
-    user,
-    'API address',
-    'Backup route · https://backup.example/v1'
-  )
-  expect(keySelector).toHaveValue('')
-  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
-})
-
-it('keeps detection disabled when no eligible keys are available', async () => {
-  const user = userEvent.setup()
-  openDetector(7, 'fixture-model', [])
-  await selectModel(user)
-  await selectOption(
-    user,
-    'API address',
-    'Primary route · https://primary.example'
-  )
-  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
-  await waitFor(() => expect(keySelector).toBeEnabled())
-  await user.click(keySelector)
-  expect(await screen.findByText('No enabled API keys')).toBeVisible()
-  await user.keyboard('{Escape}')
-  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
-})
-
-it('creates a key in the selected group and refreshes the choices without starting detection', async () => {
-  const user = userEvent.setup()
-  const key = {
-    id: 21,
-    group: 'other',
-    name: 'New key',
-    status: 1,
-    expired_time: -1,
-  }
-  const keys: (typeof key)[] = []
-  const post = vi.spyOn(api, 'post').mockImplementation(async () => {
-    keys.push(key)
-    return { data: { success: true } }
-  })
-  openDetector(7, 'fixture-model', keys)
-  await selectOption(
-    user,
-    'API address',
-    'Primary route · https://primary.example'
-  )
-  const create = screen.getByRole('button', { name: 'Create API Key' })
-  expect(create).toBeDisabled()
-  await selectOption(user, 'Group', 'other')
-  await selectOption(user, 'Model Name', 'other-model')
-  await user.click(create)
-  const dialog = await screen.findByRole('dialog', { name: 'Create API Key' })
-  const save = within(dialog).getByRole('button', { name: 'Save changes' })
-  await waitFor(() => expect(save).toBeEnabled())
-  await user.type(
-    within(dialog).getByRole('textbox', { name: 'Name' }),
-    key.name
-  )
-  await user.click(save)
-  await waitFor(() => expect(dialog).not.toBeInTheDocument())
-  expect(post).toHaveBeenCalledWith(
-    '/api/token/',
-    expect.objectContaining({ group: 'other', name: key.name })
-  )
-  await selectOption(user, 'API Key', key.name)
-  expect(screen.getByRole('button', { name: 'Run detection' })).toBeEnabled()
-  expect(post).toHaveBeenCalledTimes(1)
-})
-
-it('shows a key lookup failure without starting detection and allows retrying', async () => {
-  const post = vi
-    .spyOn(api, 'post')
-    .mockResolvedValueOnce({
-      data: { success: false, message: 'Key is unavailable' },
-    })
-    .mockResolvedValueOnce({
-      data: { success: true, data: { key: 'sk-fixture-key' } },
-    })
-    .mockResolvedValueOnce({ data: { success: true, data: result } })
-  const user = userEvent.setup()
-  openDetector()
-  await selectModel(user)
-  await selectOption(
-    user,
-    'API address',
-    'Primary route · https://primary.example'
-  )
-  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
-  await waitFor(() => expect(keySelector).toBeEnabled())
-  await user.click(keySelector)
-  await user.click(await screen.findByRole('option', { name: 'Detection key' }))
-  await user.click(screen.getByRole('button', { name: 'Run detection' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Key is unavailable'
-  )
-  expect(post).toHaveBeenCalledTimes(1)
-  await user.click(screen.getByRole('button', { name: 'Run detection' }))
-  expect(
-    await screen.findByRole('region', { name: 'Detection results' })
-  ).toBeVisible()
-  expect(post).toHaveBeenLastCalledWith(
-    '/api/model-detection',
-    expect.objectContaining({ api_key: 'sk-fixture-key' }),
-    expect.anything()
-  )
-})
-
-it('loads eligible keys from later pages without fetching their secrets', async () => {
-  const post = vi.spyOn(api, 'post')
-  const user = userEvent.setup()
-  const keys = Array.from({ length: 101 }, (_, index) => ({
-    id: index + 1,
-    name: `Key ${index + 1}`,
-    group: index === 100 ? 'default' : 'other',
-    status: 1,
-    expired_time: -1,
-  }))
-  openDetector(7, 'fixture-model', keys)
-  await selectModel(user)
-  await selectOption(
-    user,
-    'API address',
-    'Primary route · https://primary.example'
-  )
-  const more = await screen.findByRole('button', { name: 'Load more' })
-  await user.click(more)
-  await waitFor(() =>
-    expect(
-      screen.queryByRole('button', { name: 'Load more' })
-    ).not.toBeInTheDocument()
-  )
-  await selectOption(user, 'API Key', 'Key 101')
-  expect(screen.getByRole('button', { name: 'Run detection' })).toBeEnabled()
-  expect(post).not.toHaveBeenCalled()
-})
-
-it('shows a key list failure and prevents detection for a configured address', async () => {
-  const user = userEvent.setup()
-  openDetector()
-  const get = vi.mocked(api.get)
-  const original = get.getMockImplementation()
-  if (!original) throw new Error('Expected the detector API fixture')
-  get.mockImplementation(async (path, options) =>
-    path.startsWith('/api/token/?')
-      ? { data: { success: false, message: 'Key list is unavailable' } }
-      : original(path, options)
-  )
-  await selectModel(user)
-  await selectOption(
-    user,
-    'API address',
-    'Primary route · https://primary.example'
-  )
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Key list is unavailable'
-  )
-  expect(screen.getByRole('button', { name: 'Run detection' })).toBeDisabled()
-})
-
-it('does not start detection when key retrieval completes after cancellation', async () => {
-  let resolveKey!: (value: unknown) => void
-  const post = vi.spyOn(api, 'post').mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        resolveKey = resolve
-      })
-  )
-  const user = userEvent.setup()
-  openDetector()
-  await selectModel(user)
-  await selectOption(
-    user,
-    'API address',
-    'Primary route · https://primary.example'
-  )
-  const keySelector = screen.getByRole('combobox', { name: 'API Key' })
-  await waitFor(() => expect(keySelector).toBeEnabled())
-  await user.click(keySelector)
-  await user.click(await screen.findByRole('option', { name: 'Detection key' }))
-  await user.click(screen.getByRole('button', { name: 'Run detection' }))
-  expect(await screen.findByRole('button', { name: 'Cancel' })).toBeEnabled()
-  expect(keySelector).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: 'Cancel' }))
-  resolveKey({ data: { success: true, data: { key: 'fixture-key' } } })
-  expect(
-    await screen.findByRole('button', { name: 'Run detection' })
-  ).toBeEnabled()
-  expect(post).toHaveBeenCalledTimes(1)
-  expect(readDetectionHistory(7)).toHaveLength(0)
-})
-
 it('opens a failed history record by keyboard and restores focus to that record on return', async () => {
   const user = userEvent.setup()
   saveDetectionHistory(
     7,
-    { model: 'failed-model', group: 'codex', effort: '' },
+    {
+      model: 'failed-model',
+      group: 'codex',
+      effort: '',
+      endpoint: '/v1/chat/completions',
+    },
     { status: 'error', message: 'The connection timed out.' },
     []
   )
@@ -758,7 +528,12 @@ it('keeps the 20 newest detection records after saving a new run', () => {
   for (let number = 1; number <= 21; number++) {
     saveDetectionHistory(
       7,
-      { model: `run-${number}`, group: 'default', effort: '' },
+      {
+        model: `run-${number}`,
+        group: 'default',
+        effort: '',
+        endpoint: '/v1/chat/completions',
+      },
       outcome,
       []
     )
@@ -1048,8 +823,12 @@ it('shows sampling controls and a reply area on each card before sampling', asyn
   })
   const samples = screen.getByRole('region', { name: 'Detection samples' })
   const first = within(samples).getByRole('article', { name: 'Sample 1' })
-  expect(first.parentElement).toHaveClass('@2xl/samples:grid-cols-3')
-  expect(within(first).getAllByText('Waiting to sample')).toHaveLength(1)
+  expect(samples.closest('form')).toHaveClass('min-h-full', 'flex', 'flex-col')
+  expect(samples).toHaveClass('grow')
+  expect(first.parentElement).toHaveClass('grow', '@2xl/samples:grid-cols-3')
+  const waiting = within(first).getByText('Waiting to sample')
+  expect(waiting).toHaveClass('grow', 'min-h-16')
+  expect(waiting.parentElement).toHaveClass('grow', 'flex-col')
   const expand = within(first).getByRole('button', { name: 'Expand' })
   expect(expand).toHaveAttribute('aria-expanded', 'false')
   await userEvent.setup().click(expand)

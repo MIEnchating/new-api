@@ -115,6 +115,46 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
   return { ...result, visibility: visibility.result }
 }
 
+it('keeps key management available and hides owner actions for subaccounts', () => {
+  const view = sidebarFor()
+  act(() =>
+    useAuthStore
+      .getState()
+      .auth.setUser({ id: 2, username: 'child', role: 1, is_subaccount: true })
+  )
+  const items = view.result.current.flatMap((group) => group.items)
+  for (const url of [
+    '/wallet',
+    '/teams',
+    '/invoices',
+    '/affiliate',
+    '/lottery',
+  ]) {
+    expect(items).not.toContainEqual(expect.objectContaining({ url }))
+  }
+  expect(items).toContainEqual(expect.objectContaining({ url: '/keys' }))
+  expect(view.visibility.current.invoices).toBe(false)
+})
+
+it('shows teams for existing personal menus and respects either visibility switch', () => {
+  const legacy = { personal: { enabled: true, topup: true } }
+  const hidden = { personal: { enabled: true, teams: false } }
+  const team = expect.objectContaining({ url: '/teams' })
+  expect(
+    sidebarFor(legacy, legacy).result.current.find(
+      (group) => group.id === 'personal'
+    )?.items
+  ).toContainEqual(team)
+  for (const config of [
+    sidebarFor(hidden, legacy),
+    sidebarFor(legacy, hidden),
+  ]) {
+    expect(
+      config.result.current.flatMap((group) => group.items)
+    ).not.toContainEqual(team)
+  }
+})
+
 describe('model detection sidebar visibility', () => {
   it('adds Model Detection to General for existing sidebar configurations', () => {
     const { result } = sidebarFor(
@@ -148,6 +188,36 @@ describe('model detection sidebar visibility', () => {
   )
 })
 
+describe('video studio sidebar visibility', () => {
+  it('adds Video Studio to Chat for existing sidebar configurations', () => {
+    const { result } = sidebarFor(
+      { chat: { enabled: true, playground: true } },
+      { chat: { enabled: true, playground: true } }
+    )
+
+    expect(
+      result.current.find((group) => group.id === 'chat')?.items
+    ).toContainEqual(
+      expect.objectContaining({
+        title: 'Video Studio',
+        url: '/video-studio',
+      })
+    )
+  })
+
+  it.each([
+    [{ chat: { enabled: false } }, undefined],
+    [{ chat: { enabled: true, video_studio: false } }, undefined],
+    [undefined, { chat: { enabled: true, video_studio: false } }],
+  ])('honors Chat and Video Studio settings (%j, %j)', (admin, user) => {
+    const { result } = sidebarFor(admin, user)
+
+    expect(result.current.flatMap((group) => group.items)).not.toContainEqual(
+      expect.objectContaining({ url: '/video-studio' })
+    )
+  })
+})
+
 describe('security sidebar visibility', () => {
   it('old configurations show Security & Access immediately after Profile and keep API Keys', () => {
     const { result } = sidebarFor(
@@ -163,6 +233,7 @@ describe('security sidebar visibility', () => {
       'Invoice applications',
       'Profile',
       'Security & Access',
+      'Team management',
       'Referral Program',
       'Lottery Center',
     ])

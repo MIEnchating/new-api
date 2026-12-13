@@ -32,6 +32,23 @@ describe('sidebar module configuration', () => {
     assert.equal(config.admin?.topup_stats, true)
   })
 
+  test('adds Video Studio to existing chat sidebar configurations', () => {
+    const config = parseSidebarModulesAdmin(
+      JSON.stringify({ chat: { enabled: true, playground: false } })
+    )
+
+    assert.equal(config.chat?.playground, false)
+    assert.equal(config.chat?.video_studio, true)
+  })
+
+  test('preserves an explicit Video Studio sidebar override', () => {
+    const config = parseSidebarModulesAdmin(
+      JSON.stringify({ chat: { enabled: true, video_studio: false } })
+    )
+
+    assert.equal(config.chat?.video_studio, false)
+  })
+
   test('preserves an explicit order management override', () => {
     const config = parseSidebarModulesAdmin(
       JSON.stringify({ admin: { enabled: true, topup_stats: false } })

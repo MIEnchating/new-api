@@ -2,6 +2,7 @@ package controller
 
 import (
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -24,7 +25,11 @@ func GetSubscription(c *gin.Context) {
 		}
 	} else {
 		userId := c.GetInt("id")
-		remainQuota, err = model.GetUserQuota(userId, false)
+		payerID := common.GetContextKeyInt(c, constant.ContextKeyWalletOwnerID)
+		if payerID == 0 {
+			payerID = userId
+		}
+		remainQuota, err = model.GetUserQuota(payerID, false)
 		if err == nil {
 			usedQuota, err = model.GetUserUsedQuota(userId)
 		}

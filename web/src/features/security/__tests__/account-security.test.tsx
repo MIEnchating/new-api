@@ -90,6 +90,7 @@ it('requires verification after username confirmation and cancels without deleti
   })
   const user = userEvent.setup()
   render(<DeleteAccountDialog open username='user' onOpenChange={vi.fn()} />)
+  expect(screen.getByText(/also disbands all teams/)).toBeVisible()
   expect(screen.getByRole('button', { name: 'Delete Account' })).toBeDisabled()
   await user.type(screen.getByRole('textbox'), 'user')
   await user.click(screen.getByRole('button', { name: 'Delete Account' }))

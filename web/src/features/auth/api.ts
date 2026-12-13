@@ -66,11 +66,21 @@ export async function login(payload: LoginPayload): Promise<LoginResponse> {
     } else {
       passwordFields = { password: payload.password }
     }
+    const replacement =
+      payload.newPassword && payload.passwordEncryptionEnabled
+        ? await encryptPassword(payload.newPassword)
+        : undefined
     const res = await api.post<LoginResponse>(
       '/api/user/login',
       {
         username: payload.username,
         ...passwordFields,
+        ...(replacement
+          ? {
+              new_password_encrypted: replacement.password_encrypted,
+              new_password_key_id: replacement.encryption_key_id,
+            }
+          : { new_password: payload.newPassword }),
       },
       { ...captchaRequest(payload.captchaToken), skipAuthRefresh: true }
     )

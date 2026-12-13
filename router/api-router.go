@@ -93,6 +93,16 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/verify/methods", middleware.UserAuth(), middleware.DisableCache(), controller.GetVerificationMethods)
 		apiRouter.POST("/verify", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("security-verification"), middleware.DisableCache(), controller.UniversalVerify)
 
+		teams := apiRouter.Group("/teams", middleware.DisableCache(), middleware.UserAuth())
+		{
+			teams.GET("", controller.ListMyTeams)
+			teams.POST("", middleware.UserCriticalRateLimit("team-create"), controller.CreateTeam)
+			teams.GET("/:id", controller.GetTeam)
+			teams.PUT("/:id", controller.RenameTeam)
+			teams.DELETE("/:id", controller.ManageTeam)
+			teams.POST("/:id/subaccounts", middleware.UserCriticalRateLimit("team-subaccounts"), controller.ManageTeam)
+		}
+
 		userRoute := apiRouter.Group("/user")
 		{
 			userRoute.POST("/auth/refresh", middleware.SessionCookieOriginGuard(), middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RefreshAuth)

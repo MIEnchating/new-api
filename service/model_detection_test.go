@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,13 +17,12 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestModelDetectionSettingsOnlyAcceptSiteEndpoints(t *testing.T) {
+func TestModelDetectionSettingsRequireSupportedProtocols(t *testing.T) {
 	input := ModelDetectionRequest{
 		Endpoint: ModelDetectionChatEndpoint, Group: "default", Model: "fixture", Mode: "detect",
 	}
@@ -41,6 +42,47 @@ func TestModelDetectionSettingsOnlyAcceptSiteEndpoints(t *testing.T) {
 	require.NoError(t, input.Validate())
 	input.APIURL = "https://detector.example"
 	require.ErrorIs(t, input.Validate(), ErrModelDetectionInput)
+}
+
+func TestModelDetectionCustomAddress(t *testing.T) {
+	fetch := system_setting.GetFetchSetting()
+	previous := *fetch
+	t.Cleanup(func() { *fetch = previous })
+	fetch.EnableSSRFProtection = false
+	input := ModelDetectionRequest{Mode: "detect", Model: "external-only", APIURL: "https://api.example.com", Endpoint: ModelDetectionChatEndpoint}
+	require.ErrorIs(t, input.Validate(), ErrModelDetectionInput)
+	input.APIKey = "provider-key"
+	require.NoError(t, input.Validate())
+	for _, address := range []string{
+		"http://api.example.com", "https://127.0.0.1", "https://[::1]", "https://localhost",
+		"https://10.1.2.3", "https://api.example.com:22", "https://user@api.example.com",
+		"https://api.example.com?secret=1", "https://api.example.com/#fragment", "https://api.example.com/../",
+	} {
+		input.APIURL = address
+		_, err := ModelDetectionAddressRelay(input)
+		assert.ErrorIs(t, err, ErrModelDetectionInput, address)
+	}
+	fetch.EnableSSRFProtection = true
+	fetch.AllowPrivateIp = true
+	fetch.ApplyIPFilterForDomain = false
+	input.APIURL = "https://127.0.0.1"
+	_, err := ModelDetectionAddressRelay(input)
+	require.ErrorIs(t, err, ErrModelDetectionInput)
+	for _, tc := range []struct{ base, endpoint, path, auth, apiKey string }{
+		{"", ModelDetectionChatEndpoint, "/v1/chat/completions", "Bearer provider-key", ""},
+		{"/gateway/v1/messages/", ModelDetectionResponsesEndpoint, "/gateway/v1/responses", "Bearer provider-key", ""},
+		{"/v1", ModelDetectionMessagesEndpoint, "/v1/messages", "", "provider-key"},
+	} {
+		input.APIURL, input.Endpoint = "https://api.example.com"+tc.base, tc.endpoint
+		relay, err := ModelDetectionAddressRelay(input)
+		require.NoError(t, err)
+		request := httptest.NewRequest(http.MethodPost, "http://localhost"+tc.endpoint, nil)
+		proxy := &httputil.ProxyRequest{In: request, Out: request.Clone(t.Context())}
+		relay.Rewrite(proxy)
+		assert.Equal(t, "https://api.example.com"+tc.path, proxy.Out.URL.String())
+		assert.Equal(t, tc.auth, proxy.Out.Header.Get("Authorization"))
+		assert.Equal(t, tc.apiKey, proxy.Out.Header.Get("X-Api-Key"))
+	}
 }
 
 func TestModelDetectionMissingCLI(t *testing.T) {
@@ -145,7 +187,7 @@ func TestModelDetectionCLI(t *testing.T) {
 		Model: "fixture-model", Effort: "low", Stream: common.GetPointer(false),
 	}
 
-	t.Run("probes the configured HTTPS address with the selected protocol and service tier", func(t *testing.T) {
+	t.Run("probes a custom HTTPS address with the selected protocol and service tier", func(t *testing.T) {
 		const key = "sk-detection-fixture"
 		var requests atomic.Int32
 		var redirect atomic.Bool
@@ -176,24 +218,18 @@ func TestModelDetectionCLI(t *testing.T) {
 			_, _ = w.Write(payload)
 		}))
 		t.Cleanup(address.Close)
-		config := console_setting.GetConsoleSetting()
-		fetch := system_setting.GetFetchSetting()
-		oldConfig, oldFetch, oldHTTP := *config, *fetch, ssrfProtectedHTTPClient
-		t.Cleanup(func() { *config, *fetch, ssrfProtectedHTTPClient = oldConfig, oldFetch, oldHTTP })
-		config.ApiInfoEnabled = true
-		config.ApiInfo = fmt.Sprintf(`[{"url":%q},{"url":"http://unsecured.example"}]`, address.URL+"/gateway/v1/")
-		fetch.EnableSSRFProtection = true
-		ssrfProtectedHTTPClient = address.Client()
 		input := input
 		input.Mode, input.ServiceTier, input.Parallel = "detect", "fast", common.GetPointer(false)
-		input.APIURL, input.APIKey = address.URL+"/gateway/v1", key
-		for _, rejected := range []string{address.URL, "http://unsecured.example"} {
-			_, err := ModelDetectionAPIAddress(rejected, input.Endpoint)
-			require.ErrorIs(t, err, ErrModelDetectionInput)
-		}
-		target, err := ModelDetectionAPIAddress(input.APIURL, input.Endpoint)
+		input.Group, input.APIURL, input.APIKey = "", "https://example.com/gateway/v1/", key
+		relay, err := ModelDetectionAddressRelay(input)
 		require.NoError(t, err)
-		result, err := RunModelDetection(t.Context(), input, challenges, ModelDetectionAddressRelay(target, input.APIKey, input.Endpoint))
+		// Use the fixture certificate and connection without enabling private targets in production.
+		transport := address.Client().Transport.(*http.Transport).Clone()
+		transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, address.Listener.Addr().String())
+		}
+		relay.Transport = transport
+		result, err := RunModelDetection(t.Context(), input, challenges, relay)
 		require.NoError(t, err)
 		assert.Zero(t, result.UpstreamStatus)
 		require.Len(t, result.Rounds, 1)
@@ -203,7 +239,7 @@ func TestModelDetectionCLI(t *testing.T) {
 		assert.EqualValues(t, 3, requests.Load())
 
 		redirect.Store(true)
-		result, err = RunModelDetection(t.Context(), input, challenges, ModelDetectionAddressRelay(target, input.APIKey, input.Endpoint))
+		result, err = RunModelDetection(t.Context(), input, challenges, relay)
 		require.NoError(t, err)
 		assert.Equal(t, http.StatusBadGateway, result.UpstreamStatus)
 		assert.EqualValues(t, 6, requests.Load())

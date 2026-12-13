@@ -344,15 +344,15 @@ describe('status page separation', () => {
     expect(within(card).getByText('50.00%')).toBeVisible()
     expect(within(card).getByText('30-minute success rate')).toBeVisible()
     expect(within(card).getByText('75.00%')).toBeVisible()
-    expect(within(card).getByText('1-hour success rate')).toBeVisible()
-    expect(within(card).getByText('80.00%')).toBeVisible()
+    expect(within(card).queryByText(/1-hour|User TTFT/)).not.toBeInTheDocument()
+    expect(within(card).queryByText('80.00%')).not.toBeInTheDocument()
+    expect(screen.queryByText(/past hour|5,000/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/Statistics cover the last 5 and 30 minutes/)
+    ).not.toBeInTheDocument()
     for (const [label, value] of [
       ['5-minute average TTFT', '11.371 s'],
       ['30-minute average TTFT', '8.120 s'],
-      ['1-hour average TTFT', '7.416 s'],
-      ['User TTFT P50', '6.483 s'],
-      ['User TTFT P90', '15.300 s'],
-      ['User TTFT P95', '24.416 s'],
     ]) {
       expect(within(card).getByText(label).parentElement).toHaveTextContent(
         value
@@ -388,9 +388,9 @@ describe('status page separation', () => {
       }))
       await renderSiteStatus()
       const timeline = await screen.findByLabelText('Request history')
-      expect(screen.getByText('User TTFT P90').parentElement).toHaveTextContent(
-        '--'
-      )
+      expect(
+        screen.getByText('30-minute average TTFT').parentElement
+      ).toHaveTextContent('--')
       expect(timeline.children).toHaveLength(48)
       expect(timeline.lastElementChild).toHaveAttribute(
         'aria-label',
@@ -454,7 +454,7 @@ describe('status page separation', () => {
     ).not.toBeInTheDocument()
     await waitFor(() =>
       expect(
-        screen.getByText('No requests recorded in the past hour.')
+        screen.getByText('No requests recorded in the past 30 minutes.')
       ).toBeVisible()
     )
   })
@@ -519,7 +519,7 @@ describe('status page separation', () => {
     expect(screen.getByRole('main', { name: 'Site status' })).toBeVisible()
     await waitFor(() =>
       expect(
-        screen.getByText('No requests recorded in the past hour.')
+        screen.getByText('No requests recorded in the past 30 minutes.')
       ).toBeVisible()
     )
     expect(
@@ -576,9 +576,9 @@ describe('status page separation', () => {
       .spyOn(api, 'get')
       .mockResolvedValue({ data: { success: false } })
     render(<StatusMonitor />)
-    expect(
-      screen.getByRole('heading', { name: 'Channel Monitor' })
-    ).toBeVisible()
+    const title = screen.getByRole('heading', { name: 'Channel Monitor' })
+    expect(title).toBeVisible()
+    expect(title.querySelector('svg, img')).toBeNull()
     expect(screen.queryByRole('tab')).not.toBeInTheDocument()
     await waitFor(() =>
       expect(get).toHaveBeenCalledWith('/api/status-monitor/cache', {
@@ -654,7 +654,7 @@ describe('status page separation', () => {
     await user.click(screen.getByRole('tab', { name: 'Site status' }))
     await waitFor(() =>
       expect(
-        screen.getByText('No requests recorded in the past hour.')
+        screen.getByText('No requests recorded in the past 30 minutes.')
       ).toBeVisible()
     )
   })
@@ -682,7 +682,7 @@ describe('status page separation', () => {
     await user.click(screen.getByRole('tab', { name: 'Site status' }))
     await waitFor(() =>
       expect(
-        screen.getByText('No requests recorded in the past hour.')
+        screen.getByText('No requests recorded in the past 30 minutes.')
       ).toBeVisible()
     )
   })
@@ -903,7 +903,7 @@ describe('status page separation', () => {
       await screen.findByText('Failed to load status monitoring data')
     ).toBeVisible()
     expect(
-      screen.queryByText('No requests recorded in the past hour.')
+      screen.queryByText('No requests recorded in the past 30 minutes.')
     ).not.toBeInTheDocument()
   })
 
@@ -974,7 +974,7 @@ describe('status page separation', () => {
     await user.click(screen.getByRole('button', { name: /Refresh/ }))
     await waitFor(() =>
       expect(
-        screen.getByText('No requests recorded in the past hour.')
+        screen.getByText('No requests recorded in the past 30 minutes.')
       ).toBeVisible()
     )
   })

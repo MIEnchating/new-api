@@ -36,10 +36,7 @@ import {
 } from './intelligence-api'
 import { IntelligencePreviewScrollProvider } from './intelligence-preview'
 import { IntelligenceResultCard } from './intelligence-result-card'
-import {
-  buildIntelligenceCards,
-  compareIntelligenceModels,
-} from './intelligence-results'
+import { buildIntelligenceCards } from './intelligence-results'
 import { MonitorGroupTab, monitorGroupListClass } from './monitor-group-tab'
 import { RefreshControl } from './refresh-control'
 
@@ -97,14 +94,10 @@ export function IntelligenceMonitor(props: {
     ? activeGroupKey
     : 'all'
   const filteredCards = useMemo(() => {
-    const visible =
-      selectedGroupKey === 'all'
-        ? cards.slice(0, 20)
-        : cards.filter(
-            (card) => JSON.stringify(card.group) === selectedGroupKey
-          )
-    // Limit by recency first. Stable sorting keeps newer runs first for each model.
-    return visible.sort(compareIntelligenceModels)
+    if (selectedGroupKey === 'all') return cards.slice(0, 20)
+    return cards.filter(
+      (card) => JSON.stringify(card.group) === selectedGroupKey
+    )
   }, [cards, selectedGroupKey])
   const handleGroupSelect = useCallback((group: string) => {
     focusGroup.current = true

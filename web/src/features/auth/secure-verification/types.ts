@@ -24,7 +24,13 @@ export type VerificationMethod =
   | 'password'
   | 'oauth'
   | 'session'
+export type TeamAction =
+  | { action: 'create'; username: string }
+  | { action: 'enable' | 'reissue'; user_id: number }
+  | { action: 'disband' }
+
 export type SecurityProofScope =
+  | 'team.manage'
   | 'channel.key.read'
   | 'qq_bot.settings.update'
   | 'qq_bot.account.unbind'
@@ -53,6 +59,7 @@ export type SecurityProofScope =
 export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
 
 export type VerificationOperation =
+  | { scope: 'team.manage'; context: TeamAction & { team_id: number } }
   | { scope: 'channel.key.read'; context: { channel_id: number } }
   | {
       scope: 'account.binding.bind'
@@ -93,6 +100,7 @@ export type VerificationOperation =
   | {
       scope: Exclude<
         SecurityProofScope,
+        | 'team.manage'
         | 'channel.key.read'
         | 'account.binding.bind'
         | 'account.binding.unbind'

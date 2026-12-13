@@ -677,7 +677,10 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 	case "console_setting.announcements":
-		err = console_setting.ValidateConsoleSettings(option.Value.(string), "Announcements")
+		common.OptionMapRWMutex.RLock()
+		notice := common.OptionMap["Notice"]
+		common.OptionMapRWMutex.RUnlock()
+		err = console_setting.ValidateAnnouncementUpdate(option.Value.(string), notice)
 		if err != nil {
 			common.ApiError(c, err)
 			return

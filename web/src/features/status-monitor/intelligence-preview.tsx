@@ -46,6 +46,7 @@ import {
   getIntelligenceResult,
   type IntelligenceTask,
 } from './intelligence-api'
+import { IntelligenceCardLoading } from './intelligence-card-loading'
 import { intelligencePreviewDocument } from './intelligence-html'
 
 const IntelligencePreviewScrollingContext = createContext(false)
@@ -191,7 +192,17 @@ function IntelligencePreviewContent(
   const gallery = props.variant === 'gallery'
   const aspect = gallery ? 'aspect-[4/3]' : 'aspect-[6/5]'
   if (query.isPending) {
-    feedback = <LoadingState className={cn(aspect, 'min-h-0')} />
+    feedback = gallery ? (
+      <IntelligenceCardLoading
+        label={t('Loading...')}
+        progressLabel={[t('Loading...'), props.group, props.model]
+          .filter(Boolean)
+          .join(' · ')}
+        value={null}
+      />
+    ) : (
+      <LoadingState className={cn(aspect, 'min-h-0')} />
+    )
   } else if (query.isError) {
     feedback = (
       <ErrorState

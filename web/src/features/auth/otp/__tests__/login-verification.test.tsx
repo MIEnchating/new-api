@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -33,6 +34,7 @@ import { useAuthStore, type AuthBundle } from '@/stores/auth-store'
 
 import { useAuthRedirect } from '../../hooks/use-auth-redirect'
 import type { LoginResult } from '../../secure-verification/types'
+import { UserAuthForm } from '../../sign-in/components/user-auth-form'
 import { OtpForm } from '../components/otp-form'
 
 const bundle: AuthBundle = {
@@ -273,4 +275,59 @@ it('rejects submission after the five-minute challenge deadline without sending 
   )
   expect(post).not.toHaveBeenCalled()
   expect(useAuthStore.getState().auth.user).toBeNull()
+})
+
+it('requires a matching replacement before completing first subaccount sign-in', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient()
+  client.setQueryData(['status'], { password_login_enabled: true })
+  const root = createRootRoute({ component: Outlet })
+  const signIn = createRoute({
+    getParentRoute: () => root,
+    path: '/sign-in',
+    component: () => <UserAuthForm redirectTo='/pricing' />,
+  })
+  const destination = createRoute({
+    getParentRoute: () => root,
+    path: '/pricing',
+    component: () => <div>Signed in</div>,
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([signIn, destination]),
+    history: createMemoryHistory({ initialEntries: ['/sign-in'] }),
+  })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({
+      data: { success: true, require_password_change: true },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: { ...bundle, user: { ...bundle.user, is_subaccount: true } },
+      },
+    })
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  await user.type(await screen.findByLabelText('Username or Email'), 'worker')
+  await user.type(screen.getByLabelText('Password'), 'initial-password')
+  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+  await user.type(await screen.findByLabelText('New Password'), 'replacement')
+  expect(useAuthStore.getState().auth.user).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+  await screen.findByText('Passwords do not match')
+  expect(post).toHaveBeenCalledTimes(1)
+  await user.type(screen.getByLabelText('Confirm New Password'), 'replacement')
+  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+  await screen.findByText('Signed in')
+  expect(post.mock.calls[1][1]).toEqual({
+    username: 'worker',
+    password: 'initial-password',
+    new_password: 'replacement',
+  })
+  expect(useAuthStore.getState().auth.user?.is_subaccount).toBe(true)
+  client.clear()
 })

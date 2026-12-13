@@ -27,10 +27,13 @@ import (
 )
 
 type LoginRequest struct {
-	Username          string `json:"username"`
-	Password          string `json:"password"`
-	PasswordEncrypted string `json:"password_encrypted"`
-	EncryptionKeyID   string `json:"encryption_key_id"`
+	NewPassword          string `json:"new_password"`
+	NewPasswordEncrypted string `json:"new_password_encrypted"`
+	NewPasswordKeyID     string `json:"new_password_key_id"`
+	Username             string `json:"username"`
+	Password             string `json:"password"`
+	PasswordEncrypted    string `json:"password_encrypted"`
+	EncryptionKeyID      string `json:"encryption_key_id"`
 }
 
 func GetPasswordEncryptionKey(c *gin.Context) {
@@ -96,6 +99,38 @@ func Login(c *gin.Context) {
 		return
 	}
 
+	if user.TeamID != 0 {
+		c.Set("role", user.Role)
+		setAuthNoStore(c)
+		next := loginRequest.NewPassword
+		if common.PasswordLoginEncryptionEnabled {
+			next = ""
+			if loginRequest.NewPasswordEncrypted != "" {
+				next, err = common.DecryptPassword(loginRequest.NewPasswordEncrypted, loginRequest.NewPasswordKeyID)
+				if err != nil {
+					common.ApiErrorT(c, "Invalid parameters")
+					return
+				}
+			}
+		}
+		pending, err := model.ActivateSubaccount(&user, next)
+		if err != nil {
+			recordUserSecurityAudit(c, user.Id, "team.activate", map[string]any{"success": false})
+			if errors.Is(err, common.ErrAccountPasswordSame) || errors.Is(err, common.ErrAccountPasswordLength) || errors.Is(err, common.ErrPasswordLegacyLimit) {
+				common.ApiError(c, err)
+			} else {
+				common.ApiErrorT(c, "Username or password is incorrect, or user has been banned")
+			}
+			return
+		}
+		if pending {
+			c.JSON(http.StatusOK, gin.H{"success": true, "require_password_change": true})
+			return
+		}
+		if next != "" {
+			recordUserSecurityAudit(c, user.Id, "team.activate", map[string]any{"success": true})
+		}
+	}
 	setupLogin(&user, nil, c)
 }
 
@@ -591,6 +626,7 @@ func buildSelfUserData(user *model.User) map[string]any {
 		"telegram_id":       user.TelegramId,
 		"group":             user.Group,
 		"quota":             user.Quota,
+		"is_subaccount":     user.TeamID != 0,
 		"used_quota":        user.UsedQuota,
 		"request_count":     user.RequestCount,
 		"aff_code":          user.AffCode,
@@ -1177,6 +1213,10 @@ func ManageUser(c *gin.Context) {
 		})
 		return
 	case "promote":
+		if user.TeamID != 0 {
+			common.ApiError(c, model.ErrTeamAccess)
+			return
+		}
 		if myRole != common.RoleRootUser {
 			common.ApiErrorT(c, "Regular administrators cannot promote other users to administrator")
 			return

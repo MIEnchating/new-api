@@ -1063,9 +1063,11 @@ it('opens an application dialog from the list and restores the list after submis
     data: { success: true, data: pending },
   })
   renderInvoice()
-  expect(
-    await screen.findByRole('heading', { name: 'Invoice applications' })
-  ).toBeVisible()
+  const title = await screen.findByRole('heading', {
+    name: 'Invoice applications',
+  })
+  expect(title).toBeVisible()
+  expect(title.querySelector('svg, img')).toBeNull()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(screen.queryByRole('tab')).not.toBeInTheDocument()
   expect(screen.queryByLabelText('Invoice title')).not.toBeInTheDocument()
@@ -1107,6 +1109,8 @@ it('opens administrator invoice applications with a separate order invoice view'
     data: { success: true, data: { total: 1, items: [pending] } },
   })
   renderInvoice(<InvoicesPage admin />)
+  const title = screen.getByRole('heading', { name: 'Invoice management' })
+  expect(title.querySelector('svg, img')).toBeNull()
   const settings = screen.getByRole('button', { name: 'Invoice settings' })
   const actions = settings.parentElement
   if (!actions) throw new Error('Invoice settings actions are missing')

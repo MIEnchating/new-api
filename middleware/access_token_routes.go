@@ -41,6 +41,14 @@ func accessTokenScopeRule(scope string) accessTokenRouteRule {
 // Casbin-guarded routes declare themselves through
 // DeclareAccessTokenPermissionRoute when they are registered.
 var accessTokenRouteRules = map[string]accessTokenRouteRule{
+	// Team membership is managed through a dashboard session only.
+	"GET /api/teams":                  accessTokenSessionRule,
+	"POST /api/teams":                 accessTokenSessionRule,
+	"GET /api/teams/:id":              accessTokenSessionRule,
+	"PUT /api/teams/:id":              accessTokenSessionRule,
+	"DELETE /api/teams/:id":           accessTokenSessionRule,
+	"POST /api/teams/:id/subaccounts": accessTokenSessionRule,
+
 	// router/api-router.go: top level
 	"GET /api/models":                     accessTokenScopeRule("profile:read"),
 	"GET /api/status/test":                accessTokenScopeRule("log:read"),

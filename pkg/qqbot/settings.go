@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -38,19 +39,20 @@ type SettingsUpdate struct {
 }
 
 type PublicSettingsFields struct {
-	Enabled         bool              `json:"enabled"`
-	AppID           string            `json:"app_id"`
-	Groups          string            `json:"groups"`
-	NotifyGroups    string            `json:"notify_groups"`
-	AdmissionGroups string            `json:"admission_groups"`
-	ManagedGroups   []string          `json:"managed_groups,omitempty"`
-	GroupRemarks    map[string]string `json:"group_remarks,omitempty"`
-	ChatModel       string            `json:"chat_model"`
-	ChatSource      string            `json:"chat_source"`
-	ChatProtocol    string            `json:"chat_protocol"`
-	ChatBaseURL     string            `json:"chat_base_url"`
-	ChatTokenID     int               `json:"chat_token_id"`
-	ChatGroup       string            `json:"chat_group"`
+	DisabledCommands []string          `json:"disabled_commands,omitempty"`
+	Enabled          bool              `json:"enabled"`
+	AppID            string            `json:"app_id"`
+	Groups           string            `json:"groups"`
+	NotifyGroups     string            `json:"notify_groups"`
+	AdmissionGroups  string            `json:"admission_groups"`
+	ManagedGroups    []string          `json:"managed_groups,omitempty"`
+	GroupRemarks     map[string]string `json:"group_remarks,omitempty"`
+	ChatModel        string            `json:"chat_model"`
+	ChatSource       string            `json:"chat_source"`
+	ChatProtocol     string            `json:"chat_protocol"`
+	ChatBaseURL      string            `json:"chat_base_url"`
+	ChatTokenID      int               `json:"chat_token_id"`
+	ChatGroup        string            `json:"chat_group"`
 }
 
 type PublicSettings struct {
@@ -240,6 +242,10 @@ func (r *Runtime) PrepareUpdate(encoded string, input SettingsUpdate, ownerID in
 			input.ChatKey = previous.ChatKey
 		}
 	}
+	// Older clients omit command preferences. An explicit [] enables all commands.
+	if input.DisabledCommands == nil {
+		input.DisabledCommands = previous.DisabledCommands
+	}
 	if input.ManagedGroups == nil && previous.AppID == input.AppID {
 		input.ManagedGroups = previous.ManagedGroups
 	}
@@ -348,6 +354,19 @@ func (s SettingsUpdate) compile(host, port string) (config, error) {
 		chatModel: s.ChatModel, chatKey: s.ChatKey,
 		chatProtocol: s.ChatProtocol, chatSource: s.ChatSource,
 		chatTokenID: s.ChatTokenID, chatOwnerID: s.ChatOwnerID, chatGroup: s.ChatGroup,
+	}
+	for _, key := range s.DisabledCommands {
+		switch key {
+		case "bind", "private.admission", "group.status", "group.models", "group.price",
+			"group.menu", "group.balance", "group.checkin", "group.lottery", "group.usage",
+			"private.menu", "private.balance", "private.checkin", "private.lottery", "private.usage":
+		default:
+			return config{}, common.NewMessage("Invalid parameters")
+		}
+		if slices.Contains(cfg.disabledCommands, key) {
+			return config{}, common.NewMessage("Invalid parameters")
+		}
+		cfg.disabledCommands = append(cfg.disabledCommands, key)
 	}
 	if s.ChatTokenID < 0 || len(s.AppSecret) > 1024 || len(s.ChatKey) > 1024 || len(s.Groups) > 8192 || len(s.NotifyGroups) > 2048 || len(s.AdmissionGroups) > 2048 || len(s.ChatModel) > 256 {
 		return config{}, common.NewMessage("Invalid parameters")

@@ -123,6 +123,13 @@ func authHelper(c *gin.Context, minRole int) {
 		abortWithWebMessage(c, http.StatusUnauthorized, "AUTH_USER_DISABLED", common.NewMessage("User has been banned"))
 		return
 	}
+	if user.TeamID != 0 {
+		rule, _ := AccessTokenRouteRule(c.Request.Method + " " + c.FullPath())
+		if strings.HasPrefix(rule.Scope(), "wallet:") || strings.HasPrefix(c.FullPath(), "/api/teams") || minRole > common.RoleCommonUser {
+			abortWithWebMessage(c, http.StatusForbidden, "AUTH_INSUFFICIENT_PRIVILEGE", model.ErrTeamAccess)
+			return
+		}
+	}
 	if user.Role < minRole {
 		abortWithWebMessage(c, http.StatusForbidden, "AUTH_INSUFFICIENT_PRIVILEGE", common.NewMessage("Unauthorized, insufficient privileges"))
 		return

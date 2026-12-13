@@ -511,9 +511,9 @@ func TestSiteRequestStatusIgnoresProbesAndKeepsIdleGroupsUnknown(t *testing.T) {
 				expiresAt: time.Now().Add(time.Hour),
 				stats: perfmetrics.RecentRequestStats{ByGroup: map[string]perfmetrics.RecentRequestStats{
 					"real-group": {
-						FiveMinutes: tc.window,
-						OneHour:     perfmetrics.RequestWindowStats{RequestCount: 2, SuccessCount: 1, FailureCount: 1, SuccessRate: 50, LastRequestAt: 200, HasData: true},
-						Samples:     []perfmetrics.RequestSample{{Time: 200, LatencyMs: 2500, Success: true}, {Time: 100, LatencyMs: 3000}},
+						FiveMinutes:   tc.window,
+						ThirtyMinutes: perfmetrics.RequestWindowStats{RequestCount: 2, SuccessCount: 1, FailureCount: 1, SuccessRate: 50, LastRequestAt: 200, HasData: true},
+						Samples:       []perfmetrics.RequestSample{{Time: 200, LatencyMs: 2500, Success: true}, {Time: 100, LatencyMs: 3000}},
 					},
 				}},
 			}
@@ -540,6 +540,11 @@ func TestSiteRequestStatusIgnoresProbesAndKeepsIdleGroupsUnknown(t *testing.T) {
 			assert.Equal(t, 1, monitor.Heartbeats[1].Status)
 			assert.Equal(t, 2500, *monitor.Heartbeats[1].Ping)
 			assert.Equal(t, tc.window.HasData, monitor.Uptime5m != nil)
+			require.NotNil(t, monitor.Uptime30m)
+			assert.Equal(t, 0.5, *monitor.Uptime30m)
+			assert.Equal(t, time.Unix(200, 0).UTC().Format(time.RFC3339), monitor.LastChecked)
+			assert.Nil(t, monitor.Uptime1h)
+			assert.NotContains(t, recorder.Body.String(), `"1h"`)
 			assert.Equal(t, tc.window.HasData, monitor.Ping != nil)
 			assert.NotContains(t, recorder.Body.String(), "Samples")
 			assert.NotContains(t, recorder.Body.String(), "request_id")

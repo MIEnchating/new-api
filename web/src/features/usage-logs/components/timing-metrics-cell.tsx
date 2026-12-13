@@ -223,7 +223,6 @@ interface StreamTpsCellProps {
   streamStatus?: LogOtherData['stream_status']
   compact?: boolean
   tokensPerSecond?: number | null
-  modelGenerationTokensPerSecond?: number | null
   className?: string
 }
 
@@ -233,17 +232,9 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
     props.tokensPerSecond != null
       ? `${Math.round(props.tokensPerSecond)} t/s`
       : '—'
-  const modelGenerationTpsLabel =
-    props.modelGenerationTokensPerSecond != null
-      ? `${Math.round(props.modelGenerationTokensPerSecond)} t/s`
-      : null
   const endToEndVariant =
     props.tokensPerSecond != null
       ? getThroughputColor(props.tokensPerSecond)
-      : 'neutral'
-  const modelGenerationVariant =
-    props.modelGenerationTokensPerSecond != null
-      ? getThroughputColor(props.modelGenerationTokensPerSecond)
       : 'neutral'
 
   return (
@@ -261,27 +252,13 @@ export function StreamTpsCell(props: StreamTpsCellProps) {
         streamStatus={props.streamStatus}
       />
       {(!props.compact || props.tokensPerSecond != null) && (
-        <div className='flex items-center gap-1.5'>
-          <span
-            className={cn('px-0.5 tabular-nums', textColorMap[endToEndVariant])}
-            title={t('End-to-end')}
-            aria-label={`${t('End-to-end')}: ${tpsLabel}`}
-          >
-            {tpsLabel}
-          </span>
-          {modelGenerationTpsLabel && (
-            <span
-              className={cn(
-                'px-0.5 tabular-nums',
-                textColorMap[modelGenerationVariant]
-              )}
-              title={t('Model generation')}
-              aria-label={`${t('Model generation')}: ${modelGenerationTpsLabel}`}
-            >
-              {modelGenerationTpsLabel}
-            </span>
-          )}
-        </div>
+        <span
+          className={cn('px-0.5 tabular-nums', textColorMap[endToEndVariant])}
+          title={t('End-to-end')}
+          aria-label={`${t('End-to-end')}: ${tpsLabel}`}
+        >
+          {tpsLabel}
+        </span>
       )}
     </div>
   )

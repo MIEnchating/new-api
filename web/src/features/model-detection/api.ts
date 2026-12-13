@@ -24,10 +24,11 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 export const modelDetectionEndpoint = '/v1/chat/completions'
 
 export const modelDetectionSchema = z.object({
-  api_url: z.string().max(500),
-  api_key: z.string().trim().max(256),
-  group: z.string().min(1, 'Required').max(255),
-  model: z.string().min(1, 'Required').max(255),
+  endpoint: z.enum([modelDetectionEndpoint, '/v1/responses', '/v1/messages']),
+  api_url: z.string().trim().max(500),
+  api_key: z.string().trim().max(1024),
+  group: z.string().max(255),
+  model: z.string().trim().min(1, 'Required').max(255),
   effort: z.enum(['', 'low', 'medium', 'high']),
   parallel: z.boolean(),
   stream: z.boolean(),
@@ -158,7 +159,6 @@ export async function runModelDetection(
     '/api/model-detection',
     {
       ...input,
-      endpoint: modelDetectionEndpoint,
       mode,
       challenge_token: challengeToken,
     },

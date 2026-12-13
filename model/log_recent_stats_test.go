@@ -59,8 +59,9 @@ func TestRecentRelayRequestSamplesExcludeProbesAcrossDatabases(t *testing.T) {
 			require.NoError(t, db.AutoMigrate(&Log{}))
 			require.NoError(t, db.Where("1 = 1").Delete(&Log{}).Error)
 			const now int64 = 10000
-			rows, err := GetRecentRelayRequestSamples(now)
-			require.NoError(t, err)
+			var rows []RelayRequestSample
+			collect := func(sample RelayRequestSample) { rows = append(rows, sample) }
+			require.NoError(t, VisitSiteRequestSamples(now-1800, now, collect))
 			assert.Empty(t, rows)
 			logs := []Log{
 				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "real", Group: "primary", UseTime: 2, IsStream: true, Other: `{"frt":1137}`},
@@ -70,14 +71,13 @@ func TestRecentRelayRequestSamplesExcludeProbesAcrossDatabases(t *testing.T) {
 				{CreatedAt: now - 61, Type: LogTypeConsume, RequestId: "missing", IsStream: true, Other: `{"frt":-1000}`},
 				{CreatedAt: now - 62, Type: LogTypeConsume, RequestId: "invalid", IsStream: true, Other: `{"frt":"bad"}`},
 				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "retry", Other: `{"user_visible":false}`},
-				{CreatedAt: now - 3601, Type: LogTypeConsume, RequestId: "expired"},
+				{CreatedAt: now - 1801, Type: LogTypeConsume, RequestId: "expired"},
 				{CreatedAt: now + 1, Type: LogTypeConsume, RequestId: "future"},
 				{CreatedAt: now, Type: LogTypeTopup, RequestId: "topup"},
 				{CreatedAt: now, Type: LogTypeConsume},
 			}
 			require.NoError(t, db.Create(&logs).Error)
-			rows, err = GetRecentRelayRequestSamples(now)
-			require.NoError(t, err)
+			require.NoError(t, VisitSiteRequestSamples(now-1800, now, collect))
 			assert.Equal(t, []RelayRequestSample{
 				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "named-token", Group: "backup"},
 				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "failed", Group: "primary", UseTime: 4},
@@ -85,6 +85,17 @@ func TestRecentRelayRequestSamplesExcludeProbesAcrossDatabases(t *testing.T) {
 				{CreatedAt: now - 61, Type: LogTypeConsume, RequestId: "missing"},
 				{CreatedAt: now - 62, Type: LogTypeConsume, RequestId: "invalid"},
 			}, rows)
+
+			busy := make([]Log, 5000)
+			for i := range busy {
+				busy[i] = Log{CreatedAt: now, Type: LogTypeConsume, RequestId: fmt.Sprintf("busy-%d", i)}
+			}
+			busy = append(busy, Log{CreatedAt: now - 1800, Type: LogTypeError, RequestId: "boundary"})
+			require.NoError(t, db.CreateInBatches(&busy, 250).Error)
+			rows = nil
+			require.NoError(t, VisitSiteRequestSamples(now-1800, now, collect))
+			require.Len(t, rows, 5006)
+			assert.Equal(t, "boundary", rows[len(rows)-1].RequestId)
 		})
 	}
 }

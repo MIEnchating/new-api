@@ -27,6 +27,10 @@ import type { z } from 'zod'
 
 import { Dialog } from '@/components/dialog'
 import { PasswordInput } from '@/components/password-input'
+import {
+  PasswordStrength,
+  PasswordConfirmationStatus,
+} from '@/components/password-strength'
 import { Button } from '@/components/ui/button'
 import {
   Form,
@@ -41,7 +45,10 @@ import { Label } from '@/components/ui/label'
 import { login, wechatLoginByCode } from '@/features/auth/api'
 import { LegalConsent } from '@/features/auth/components/legal-consent'
 import { OAuthProviders } from '@/features/auth/components/oauth-providers'
-import { loginFormSchema } from '@/features/auth/constants'
+import {
+  activationFormSchema,
+  loginFormSchema,
+} from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useCaptcha } from '@/features/auth/hooks/use-captcha'
 import { beginPasskeyLogin, finishPasskeyLogin } from '@/features/auth/passkey'
@@ -129,11 +136,14 @@ export function UserAuthForm({
       .catch(() => setPasskeySupported(false))
   }, [])
 
-  const form = useForm<z.infer<typeof loginFormSchema>>({
-    resolver: zodResolver(loginFormSchema),
+  const [activating, setActivating] = useState(false)
+  const form = useForm<z.infer<typeof activationFormSchema>>({
+    resolver: zodResolver(activating ? activationFormSchema : loginFormSchema),
     defaultValues: {
       username: '',
       password: '',
+      newPassword: '',
+      confirmPassword: '',
     },
   })
 
@@ -151,7 +161,7 @@ export function UserAuthForm({
     )
   }, [status])
 
-  async function onSubmit(data: z.infer<typeof loginFormSchema>) {
+  async function onSubmit(data: z.infer<typeof activationFormSchema>) {
     if (requiresLegalConsent && !agreedToLegal) {
       toast.error(legalConsentErrorMessage)
       return
@@ -165,12 +175,23 @@ export function UserAuthForm({
       const res = await login({
         username: data.username,
         password: data.password,
+        newPassword: activating ? data.newPassword : undefined,
         captchaToken,
         passwordEncryptionEnabled: passwordLoginEncryptionEnabled,
       })
 
+      if (res.success && res.require_password_change) {
+        setActivating(true)
+        return
+      }
       if (res.success) {
-        form.setValue('password', '')
+        setActivating(false)
+        form.reset({
+          ...data,
+          password: '',
+          newPassword: '',
+          confirmPassword: '',
+        })
         if (await handleLoginResult(res.data, redirectTo)) {
           toast.success(t('Welcome back!'))
         }
@@ -382,6 +403,59 @@ export function UserAuthForm({
               )}
             />
 
+            {activating && (
+              <>
+                <p className='text-muted-foreground text-sm'>
+                  {t('Set a new password to activate your subaccount.')}
+                </p>
+                <FormField
+                  control={form.control}
+                  name='newPassword'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('New Password')}</FormLabel>
+                      <FormControl>
+                        <PasswordInput {...field} autoComplete='new-password' />
+                      </FormControl>
+                      <PasswordStrength
+                        id='activate-strength'
+                        value={field.value}
+                      />
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name='confirmPassword'
+                  render={({ field, fieldState }) => (
+                    <FormItem>
+                      <FormLabel>{t('Confirm New Password')}</FormLabel>
+                      <FormControl>
+                        <PasswordInput {...field} autoComplete='new-password' />
+                      </FormControl>
+                      <PasswordConfirmationStatus
+                        id='activate-confirmation'
+                        password={form.watch('newPassword')}
+                        confirmation={field.value}
+                        hasFieldError={!!fieldState.error}
+                      />
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <Button
+                  type='button'
+                  variant='ghost'
+                  onClick={() => {
+                    form.reset()
+                    setActivating(false)
+                  }}
+                >
+                  {t('Cancel')}
+                </Button>
+              </>
+            )}
             {captcha.widget}
             {/* Submit Button */}
             <Button

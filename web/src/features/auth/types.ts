@@ -31,6 +31,7 @@ export interface AliyunCaptchaConfig {
 }
 
 export interface LoginPayload {
+  newPassword?: string
   username: string
   password: string
   captchaToken?: string
@@ -71,6 +72,7 @@ export interface BindEmailPayload {
 // ============================================================================
 
 export interface LoginResponse {
+  require_password_change?: boolean
   success: boolean
   message: string
   data?: LoginResult

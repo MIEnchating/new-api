@@ -92,7 +92,7 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
     tone: IconBadgeTone
   }[] = [
     {
-      label: t('Current Balance'),
+      label: profile.is_subaccount ? t('Shared balance') : t('Current Balance'),
       value: formatQuota(profile.quota),
       description: t('Remaining quota'),
       icon: WalletCards,
@@ -129,9 +129,9 @@ export function ProfileHeader({ profile, loading }: ProfileHeaderProps) {
 
           <div className='min-w-0 flex-1 space-y-1.5 sm:space-y-3'>
             <div className='flex min-w-0 items-center gap-2'>
-              <h1 className='truncate text-xl font-semibold tracking-tight sm:text-2xl'>
+              <h3 className='truncate text-xl font-semibold tracking-tight sm:text-2xl'>
                 {displayName}
-              </h1>
+              </h3>
               <StatusBadge
                 label={roleLabel}
                 variant='neutral'

@@ -11,27 +11,26 @@ import (
 
 func TestRecentRequestStatusUsesFinalResultsAndSeparateWindows(t *testing.T) {
 	const now int64 = 10000
-	stats := buildRecentRequestStatus([]model.RelayRequestSample{
+	acc := newRequestStatusAccumulator(now)
+	for _, row := range []model.RelayRequestSample{
 		{CreatedAt: now, RequestId: "same", Type: model.LogTypeConsume, UseTime: 2, Group: "a"},
 		{CreatedAt: now - 1, RequestId: "same", Type: model.LogTypeError, UseTime: 10, Group: "b"},
 		{CreatedAt: now - 300, RequestId: "failure", Type: model.LogTypeError, UseTime: 4, Group: "a"},
 		{CreatedAt: now - 1800, RequestId: "older", Type: model.LogTypeConsume, UseTime: 6, Group: "a"},
-		{CreatedAt: now - 3600, RequestId: "oldest", Type: model.LogTypeConsume, UseTime: 8},
-	}, now)
+	} {
+		acc.add(row)
+	}
+	stats := acc.stats
 	assert.Equal(t, RequestWindowStats{RequestCount: 2, SuccessCount: 1, FailureCount: 1, SuccessRate: 50, AvgLatencyMs: 3000, LastRequestAt: now, HasData: true}, stats.FiveMinutes)
 	assert.EqualValues(t, 3, stats.ThirtyMinutes.RequestCount)
 	assert.InDelta(t, 200.0/3, stats.ThirtyMinutes.SuccessRate, 0.0001)
-	assert.EqualValues(t, 4, stats.OneHour.RequestCount)
-	assert.Equal(t, float64(5000), stats.OneHour.AvgLatencyMs)
+	assert.EqualValues(t, 4000, stats.ThirtyMinutes.AvgLatencyMs)
 	assert.NotContains(t, stats.ByGroup, "b")
-	assert.False(t, stats.ByGroup["default"].FiveMinutes.HasData)
-	assert.True(t, stats.ByGroup["default"].OneHour.HasData)
 	require.Len(t, stats.ByGroup["a"].Samples, 3)
 	assert.Equal(t, RequestSample{Time: now, LatencyMs: 2000, Success: true}, stats.ByGroup["a"].Samples[0])
-	assert.Empty(t, buildRecentRequestStatus(nil, now).ByGroup)
 }
 
-func TestRecentRequestStatusFirstTokenWindowsAndPercentiles(t *testing.T) {
+func TestRecentRequestStatusFirstTokenWindows(t *testing.T) {
 	const now int64 = 10000
 	rows := []model.RelayRequestSample{
 		{CreatedAt: now, RequestId: "retry", Type: model.LogTypeConsume, Group: "b", TTFTMs: 8000},
@@ -39,26 +38,24 @@ func TestRecentRequestStatusFirstTokenWindowsAndPercentiles(t *testing.T) {
 		{CreatedAt: now - 2, RequestId: "failure", Type: model.LogTypeError, Group: "a", TTFTMs: 5000},
 		{CreatedAt: now - 3, RequestId: "no-timing", Type: model.LogTypeConsume, Group: "a"},
 	}
-	for i := int64(20); i > 0; i-- {
+	for i := int64(20); i > 10; i-- {
 		rows = append(rows, model.RelayRequestSample{
 			CreatedAt: now - (21-i)*180, RequestId: strconv.FormatInt(i, 10),
 			Type: model.LogTypeConsume, Group: "a", TTFTMs: i * 100,
 		})
 	}
-	stats := buildRecentRequestStatus(rows, now)
+	acc := newRequestStatusAccumulator(now)
+	for _, row := range rows {
+		acc.add(row)
+	}
+	stats := acc.stats
 	a := stats.ByGroup["a"]
 	assert.EqualValues(t, 1, a.FiveMinutes.TTFTCount)
 	assert.EqualValues(t, 2000, a.FiveMinutes.AvgTTFTMs)
 	assert.EqualValues(t, 10, a.ThirtyMinutes.TTFTCount)
 	assert.EqualValues(t, 1550, a.ThirtyMinutes.AvgTTFTMs)
-	assert.EqualValues(t, 20, a.OneHour.TTFTCount)
-	assert.EqualValues(t, 1050, a.OneHour.AvgTTFTMs)
-	assert.EqualValues(t, 1000, a.OneHour.TTFTP50Ms)
-	assert.EqualValues(t, 1800, a.OneHour.TTFTP90Ms)
-	assert.EqualValues(t, 1900, a.OneHour.TTFTP95Ms)
-	assert.EqualValues(t, 8000, stats.ByGroup["b"].OneHour.TTFTP95Ms)
-	assert.EqualValues(t, 21, stats.OneHour.TTFTCount)
-	assert.EqualValues(t, 2000, stats.OneHour.TTFTP95Ms)
+	assert.EqualValues(t, 8000, stats.ByGroup["b"].ThirtyMinutes.AvgTTFTMs)
+	assert.EqualValues(t, 11, stats.ThirtyMinutes.TTFTCount)
 }
 
 func TestBuildRequestWindowStats(t *testing.T) {

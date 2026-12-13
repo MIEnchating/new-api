@@ -36,6 +36,7 @@ export interface AuthUser {
   role: number
   status?: number
   group?: string
+  is_subaccount?: boolean
   quota?: number
   used_quota?: number
   request_count?: number

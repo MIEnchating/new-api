@@ -105,7 +105,6 @@ function RealRequestChart(props: {
   const data = [
     { window: t('5 minutes'), stats: props.stats?.['5m'] },
     { window: t('30 minutes'), stats: props.stats?.['30m'] },
-    { window: t('1 hour'), stats: props.stats?.['1h'] },
   ].map(({ window, stats }) => ({
     window,
     successRate: stats?.has_data
@@ -120,7 +119,7 @@ function RealRequestChart(props: {
   let emptyDescription: string | undefined
   if (!props.unavailable) {
     emptyDescription = props.stats
-      ? t('No requests recorded in the past hour.')
+      ? t('No requests recorded in the past 30 minutes.')
       : t('No request group matches this monitor.')
   }
   const config = {

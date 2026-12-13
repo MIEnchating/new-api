@@ -18,7 +18,6 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   ArrowRightLeft,
-  Gift,
   Link2,
   TrendingUp,
   Users,
@@ -30,7 +29,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { CopyButton } from '@/components/copy-button'
-import { Main } from '@/components/layout'
+import { SectionPageLayout } from '@/components/layout'
 import {
   CardStaggerContainer,
   CardStaggerItem,
@@ -132,31 +131,19 @@ export function Affiliate() {
   }
 
   return (
-    <Main>
-      <div className='min-h-0 min-w-0 flex-1 overflow-auto px-4 py-5 sm:px-6 sm:py-8'>
-        <CardStaggerContainer className='@container mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5'>
-          <CardStaggerItem>
-            <header className='flex flex-wrap items-center justify-between gap-3'>
-              <div className='flex min-w-0 items-center gap-3'>
-                <IconBadge tone='primary' size='lg'>
-                  <Gift />
-                </IconBadge>
-                <h1 className='text-xl font-semibold sm:text-2xl'>
-                  {t('Referral Program')}
-                </h1>
-              </div>
-              <div className='flex max-w-full flex-wrap gap-2 @max-sm:*:grow'>
-                {isAdmin ? (
-                  <AffiliateBackfillDialog
-                    onSuccess={loadUser}
-                    disabled={!complianceConfirmed}
-                  />
-                ) : null}
-                <InvitationHistoryDialog />
-              </div>
-            </header>
-          </CardStaggerItem>
-
+    <SectionPageLayout stackActionsOnMobile={isAdmin}>
+      <SectionPageLayout.Title>{t('Referral Program')}</SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        {isAdmin ? (
+          <AffiliateBackfillDialog
+            onSuccess={loadUser}
+            disabled={!complianceConfirmed}
+          />
+        ) : null}
+        <InvitationHistoryDialog />
+      </SectionPageLayout.Actions>
+      <SectionPageLayout.Content>
+        <CardStaggerContainer className='@container mx-auto w-full max-w-6xl min-w-0'>
           <CardStaggerItem>
             <div
               role='group'
@@ -300,14 +287,14 @@ export function Affiliate() {
             </div>
           </CardStaggerItem>
         </CardStaggerContainer>
-      </div>
-      <TransferDialog
-        open={transferOpen}
-        onOpenChange={setTransferOpen}
-        onConfirm={handleTransfer}
-        availableQuota={user?.aff_quota ?? 0}
-        transferring={transferring}
-      />
-    </Main>
+        <TransferDialog
+          open={transferOpen}
+          onOpenChange={setTransferOpen}
+          onConfirm={handleTransfer}
+          availableQuota={user?.aff_quota ?? 0}
+          transferring={transferring}
+        />
+      </SectionPageLayout.Content>
+    </SectionPageLayout>
   )
 }

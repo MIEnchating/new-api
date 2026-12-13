@@ -24,22 +24,13 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StaticDataTable } from '@/components/data-table/static/static-data-table'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { DateTimePicker } from '@/components/datetime-picker'
 import { Dialog } from '@/components/dialog'
 import { RichContent } from '@/components/rich-content'
 import { StatusBadge } from '@/components/status-badge'
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ComboboxInput } from '@/components/ui/combobox-input'
@@ -70,6 +61,7 @@ import {
   announcementCategory,
   announcementCategories,
   compareAnnouncements,
+  normalizeAnnouncementPins,
 } from '@/lib/announcements'
 import dayjs from '@/lib/dayjs'
 import { formatTimestampRelative } from '@/lib/format'
@@ -85,6 +77,7 @@ type Announcement = AnnouncementItem & {
 }
 
 type AnnouncementsSectionProps = {
+  notice?: string
   enabled: boolean
   data: string
 }
@@ -145,12 +138,17 @@ const typeOptions = [
 
 export function AnnouncementsSection({
   enabled,
+  notice = '',
   data,
 }: AnnouncementsSectionProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const updateOption = useUpdateOption()
-  const [announcements, setAnnouncements] = useState<Announcement[]>([])
+  const [drafts, setDrafts] = useState<Announcement[]>([])
+  const announcements = useMemo(
+    () => normalizeAnnouncementPins(drafts, notice),
+    [drafts, notice]
+  )
   const categories = useMemo(
     () =>
       announcementCategories(announcements).map((value) => ({
@@ -163,10 +161,22 @@ export function AnnouncementsSection({
   const [hasChanges, setHasChanges] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Announcement['id'][]>([])
   const [showDialog, setShowDialog] = useState(false)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [editingAnnouncement, setEditingAnnouncement] =
     useState<Announcement | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<'single' | 'batch'>('single')
+  const [deleteTarget, setDeleteTarget] = useState<
+    'single' | 'batch' | 'category' | null
+  >(null)
+  const [categoryToDelete, setCategoryToDelete] = useState<string | null>(null)
+
+  const hasNotice = notice.trim() !== ''
+  const pinDisabled =
+    hasNotice ||
+    announcements.some(
+      (item) => item.pinned === true && item.id !== editingAnnouncement?.id
+    )
+  const pinDisabledReason = hasNotice
+    ? t('Clear the system notice before pinning an announcement.')
+    : t('Unpin the current announcement first.')
 
   const form = useForm<AnnouncementFormValues>({
     resolver: zodResolver(announcementSchema),
@@ -186,7 +196,7 @@ export function AnnouncementsSection({
     try {
       const parsed = JSON.parse(data || '[]')
       if (Array.isArray(parsed)) {
-        setAnnouncements(
+        setDrafts(
           parsed.map((item, idx) => ({
             ...item,
             id: item.id ?? `legacy-${idx + 1}`,
@@ -194,7 +204,7 @@ export function AnnouncementsSection({
         )
       }
     } catch {
-      setAnnouncements([])
+      setDrafts([])
     }
   }, [data])
 
@@ -253,7 +263,6 @@ export function AnnouncementsSection({
   const handleDelete = (announcement: Announcement) => {
     setEditingAnnouncement(announcement)
     setDeleteTarget('single')
-    setShowDeleteDialog(true)
   }
 
   const handleBatchDelete = () => {
@@ -262,20 +271,27 @@ export function AnnouncementsSection({
       return
     }
     setDeleteTarget('batch')
-    setShowDeleteDialog(true)
   }
 
   const confirmDelete = () => {
     if (deleteTarget === 'single' && editingAnnouncement) {
-      setAnnouncements((prev) =>
-        prev.filter((item) => item.id !== editingAnnouncement.id)
+      setDrafts(
+        announcements.filter((item) => item.id !== editingAnnouncement.id)
       )
       setHasChanges(true)
       toast.success(t('Announcement deleted. Click "Save Settings" to apply.'))
-    } else if (deleteTarget === 'batch') {
-      setAnnouncements((prev) =>
-        prev.filter((item) => !selectedIds.includes(item.id))
+    } else if (deleteTarget === 'category' && categoryToDelete) {
+      setDrafts(
+        announcements.map((item) =>
+          announcementCategory(item) === categoryToDelete
+            ? { ...item, category: '' }
+            : item
+        )
       )
+      setHasChanges(true)
+      toast.success(t('Category deleted. Click "Save Settings" to apply.'))
+    } else if (deleteTarget === 'batch') {
+      setDrafts(announcements.filter((item) => !selectedIds.includes(item.id)))
       setSelectedIds([])
       setHasChanges(true)
       toast.success(
@@ -284,15 +300,16 @@ export function AnnouncementsSection({
         })
       )
     }
-    setShowDeleteDialog(false)
+    setDeleteTarget(null)
     setEditingAnnouncement(null)
   }
 
   const handleSubmitForm = (values: AnnouncementFormValues) => {
+    const entry = { ...values, pinned: !pinDisabled && values.pinned }
     if (editingAnnouncement) {
-      setAnnouncements((prev) =>
-        prev.map((item) =>
-          item.id === editingAnnouncement.id ? { ...item, ...values } : item
+      setDrafts(
+        announcements.map((item) =>
+          item.id === editingAnnouncement.id ? { ...item, ...entry } : item
         )
       )
       toast.success(t('Announcement updated. Click "Save Settings" to apply.'))
@@ -303,7 +320,7 @@ export function AnnouncementsSection({
           typeof item.id === 'number' ? item.id + 1 : 0
         )
       )
-      setAnnouncements((prev) => [...prev, { id: newId, ...values }])
+      setDrafts([...announcements, { id: newId, ...entry }])
       toast.success(t('Announcement added. Click "Save Settings" to apply.'))
     }
     setHasChanges(true)
@@ -338,6 +355,20 @@ export function AnnouncementsSection({
     return [...announcements].sort(compareAnnouncements)
   }, [announcements])
 
+  let deleteDescription = t('This announcement will be removed from the list.')
+  if (deleteTarget === 'batch') {
+    deleteDescription = t(
+      '{{count}} announcements will be removed from the list.',
+      {
+        count: selectedIds.length,
+      }
+    )
+  } else if (deleteTarget === 'category') {
+    deleteDescription = t(
+      'This removes the category from all announcements. The announcements will be kept.'
+    )
+  }
+
   return (
     <SettingsSection title={t('Announcements')}>
       <div className='space-y-4'>
@@ -346,6 +377,18 @@ export function AnnouncementsSection({
             <Button onClick={handleAdd} size='sm'>
               <Plus className='mr-2 h-4 w-4' />
               {t('Add Announcement')}
+            </Button>
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={!categories.length || updateOption.isPending}
+              onClick={() => {
+                setCategoryToDelete(null)
+                setDeleteTarget('category')
+              }}
+            >
+              <Trash2 aria-hidden />
+              {t('Delete category')}
             </Button>
             <Button
               onClick={handleBatchDelete}
@@ -560,10 +603,12 @@ export function AnnouncementsSection({
                 render={({ field }) => (
                   <SettingsSwitchField
                     controlId='pin-announcement'
-                    checked={field.value}
+                    disabled={pinDisabled}
+                    description={pinDisabled && pinDisabledReason}
+                    checked={!pinDisabled && field.value}
                     onCheckedChange={field.onChange}
                     label={t('Pin announcement')}
-                    className='h-8 gap-3 py-0'
+                    className='min-h-8 gap-3 py-0 sm:max-w-48'
                   />
                 )}
               />
@@ -723,26 +768,45 @@ export function AnnouncementsSection({
         </Form>
       </Dialog>
 
-      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t('Are you sure?')}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {deleteTarget === 'single'
-                ? t('This announcement will be removed from the list.')
-                : t('{{count}} announcements will be removed from the list.', {
-                    count: selectedIds.length,
-                  })}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t('Cancel')}</AlertDialogCancel>
-            <AlertDialogAction variant='destructive' onClick={confirmDelete}>
-              {t('Delete')}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null)
+        }}
+        title={
+          deleteTarget === 'category'
+            ? t('Delete category')
+            : t('Are you sure?')
+        }
+        desc={deleteDescription}
+        destructive
+        confirmText={t('Delete')}
+        disabled={deleteTarget === 'category' && !categoryToDelete}
+        handleConfirm={confirmDelete}
+      >
+        {deleteTarget === 'category' && (
+          <Select
+            items={categories}
+            value={categoryToDelete}
+            onValueChange={setCategoryToDelete}
+          >
+            <SelectTrigger aria-label={t('Category')}>
+              <SelectValue placeholder={t('Select a category')} />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              <SelectGroup>
+                {categories.map(({ value }) => (
+                  <SelectItem key={value} value={value}>
+                    <span className='[overflow-wrap:anywhere] whitespace-normal'>
+                      {value}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        )}
+      </ConfirmDialog>
     </SettingsSection>
   )
 }

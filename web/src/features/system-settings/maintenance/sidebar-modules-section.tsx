@@ -92,6 +92,12 @@ export function SidebarModulesSection({
         title: t('Playground'),
         description: t('Experiment with prompts and models in real time.'),
       },
+      video_studio: {
+        title: t('Video Studio'),
+        description: t(
+          'Create short motion-graphics videos from a text prompt.'
+        ),
+      },
       chat: {
         title: t('Chat'),
         description: t('Access previous conversations and start new ones.'),
@@ -149,6 +155,10 @@ export function SidebarModulesSection({
       security: {
         title: t('Security & Access'),
         description: t('Manage your security settings and account access'),
+      },
+      teams: {
+        title: t('Team management'),
+        description: t('Create a team to share your balance with subaccounts.'),
       },
       affiliate: {
         title: t('Referral Program'),

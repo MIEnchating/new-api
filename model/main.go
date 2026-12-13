@@ -308,6 +308,8 @@ func migrateDB() error {
 		&Channel{},
 		&Token{},
 		&User{},
+		&Team{},
+		&TeamMember{},
 		&UserSession{},
 		&AuthFlow{},
 		&ExternalIdentityClaim{},

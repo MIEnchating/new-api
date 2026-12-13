@@ -22,7 +22,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/qqbot"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
-	"github.com/QuantumNous/new-api/setting/console_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -365,23 +364,18 @@ func TestModelDetectionUsesAccountRelayAndSessionBoundSamples(t *testing.T) {
 		assert.Zero(t, upstreamCalls.Load())
 
 		input.ChallengeToken = samples.Data.Token
-		t.Run("address and API key must match site configuration and account", func(t *testing.T) {
-			config := console_setting.GetConsoleSetting()
-			previous := *config
-			t.Cleanup(func() { *config = previous })
-			config.ApiInfoEnabled = true
-			config.ApiInfo = `[{"url":"https://detector.example/v1"}]`
-			const key = "detectorRoutingKeyFixture"
-			wrongOwner := model.Token{UserId: user.Id + 1, Key: key, Group: "default", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}
-			require.NoError(t, model.DB.Create(&wrongOwner).Error)
-			input := input
-			input.APIURL, input.APIKey = "https://unknown.example", "sk-"+key
-			unconfigured := serve(http.MethodPost, path, first.AccessToken, &input)
-			assert.Equal(t, http.StatusBadRequest, unconfigured.Code, unconfigured.Body.String())
-			input.APIURL = "https://detector.example/v1"
-			foreign := serve(http.MethodPost, path, first.AccessToken, &input)
-			assert.Equal(t, http.StatusForbidden, foreign.Code, foreign.Body.String())
-			assert.NotContains(t, foreign.Body.String(), key)
+		t.Run("custom detection is separate from site groups and session bound", func(t *testing.T) {
+			custom := input
+			custom.APIURL, custom.APIKey, custom.Model = "https://detector.example/v1", "external-fixture-key", "external-model"
+			mixed := serve(http.MethodPost, path, first.AccessToken, &custom)
+			require.Equal(t, http.StatusBadRequest, mixed.Code)
+			custom.Group = ""
+			replayed := serve(http.MethodPost, path, second.AccessToken, &custom)
+			require.Equal(t, http.StatusBadRequest, replayed.Code)
+			custom.APIURL = "https://127.0.0.1/v1"
+			blocked := serve(http.MethodPost, path, first.AccessToken, &custom)
+			assert.Equal(t, http.StatusBadRequest, blocked.Code)
+			assert.NotContains(t, blocked.Body.String(), custom.APIKey)
 			assert.Zero(t, upstreamCalls.Load())
 		})
 

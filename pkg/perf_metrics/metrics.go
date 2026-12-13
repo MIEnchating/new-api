@@ -872,89 +872,67 @@ func QueryRecentRequestStats() (RecentRequestStats, error) {
 // independently of performance sampling and external uptime monitors.
 func QueryRecentRequestStatus() (RecentRequestStats, error) {
 	now := perfMetricsNow().Unix()
-	rows, err := model.GetRecentRelayRequestSamples(now)
-	if err != nil {
+	acc := newRequestStatusAccumulator(now)
+	if err := model.VisitSiteRequestSamples(now-30*60, now, acc.add); err != nil {
 		return RecentRequestStats{}, err
 	}
-	return buildRecentRequestStatus(rows, now), nil
+	return acc.stats, nil
 }
 
 type requestStatusAccumulator struct {
-	RecentRequestStats
-	hourlyTTFT []int64
+	now   int64
+	stats RecentRequestStats
+	seen  map[string]struct{}
 }
 
-func (a *requestStatusAccumulator) summary() RecentRequestStats {
-	if n := len(a.hourlyTTFT); n > 0 {
-		slices.Sort(a.hourlyTTFT)
-		// Nearest rank keeps each percentile tied to an observed request.
-		a.OneHour.TTFTP50Ms = a.hourlyTTFT[(n*50-1)/100]
-		a.OneHour.TTFTP90Ms = a.hourlyTTFT[(n*90-1)/100]
-		a.OneHour.TTFTP95Ms = a.hourlyTTFT[(n*95-1)/100]
+func newRequestStatusAccumulator(now int64) *requestStatusAccumulator {
+	return &requestStatusAccumulator{
+		now:   now,
+		stats: RecentRequestStats{ByGroup: make(map[string]RecentRequestStats)},
+		seen:  make(map[string]struct{}),
 	}
-	return a.RecentRequestStats
 }
 
-func buildRecentRequestStatus(rows []model.RelayRequestSample, now int64) RecentRequestStats {
-	var overall requestStatusAccumulator
-	groups := make(map[string]*requestStatusAccumulator)
-	seen := make(map[string]struct{}, len(rows))
-	// Rows are newest first. Keep the final log for each request, so retries
-	// and duplicate log records never inflate the rate or the timeline.
-	for _, row := range rows {
-		if _, exists := seen[row.RequestId]; exists {
-			continue
-		}
-		seen[row.RequestId] = struct{}{}
-		group := row.Group
-		if group == "" {
-			group = "default"
-		}
-		groupStats := groups[group]
-		if groupStats == nil {
-			groupStats = &requestStatusAccumulator{}
-			groups[group] = groupStats
-		}
-		for _, target := range []*requestStatusAccumulator{&overall, groupStats} {
-			for _, window := range []struct {
-				seconds int64
-				stats   *RequestWindowStats
-			}{{300, &target.FiveMinutes}, {1800, &target.ThirtyMinutes}, {3600, &target.OneHour}} {
-				if row.CreatedAt < now-window.seconds {
-					continue
-				}
-				value := window.stats
-				value.RequestCount++
-				if row.Type == model.LogTypeConsume {
-					value.SuccessCount++
-					if row.TTFTMs > 0 {
-						value.TTFTCount++
-						value.AvgTTFTMs += (float64(row.TTFTMs) - value.AvgTTFTMs) / float64(value.TTFTCount)
-						if value == &target.OneHour {
-							target.hourlyTTFT = append(target.hourlyTTFT, row.TTFTMs)
-						}
-					}
-				} else {
-					value.FailureCount++
-				}
-				value.AvgLatencyMs += (float64(max(row.UseTime, 0))*1000 - value.AvgLatencyMs) / float64(value.RequestCount)
-				value.LastRequestAt = max(value.LastRequestAt, row.CreatedAt)
-				value.HasData = true
-				value.SuccessRate = float64(value.SuccessCount) / float64(value.RequestCount) * 100
-			}
-		}
-		if len(groupStats.Samples) < 288 {
-			groupStats.Samples = append(groupStats.Samples, RequestSample{
-				Time: row.CreatedAt, LatencyMs: max(row.UseTime, 0) * 1000, Success: row.Type == model.LogTypeConsume,
-			})
+func (a *requestStatusAccumulator) add(row model.RelayRequestSample) {
+	// Rows arrive newest first. Only the final log contributes to the rate and timeline.
+	if _, exists := a.seen[row.RequestId]; exists {
+		return
+	}
+	a.seen[row.RequestId] = struct{}{}
+	group := row.Group
+	if group == "" {
+		group = "default"
+	}
+	groupStats := a.stats.ByGroup[group]
+	for _, target := range []*RecentRequestStats{&a.stats, &groupStats} {
+		target.ThirtyMinutes.addRequest(row)
+		if row.CreatedAt >= a.now-5*60 {
+			target.FiveMinutes.addRequest(row)
 		}
 	}
-	stats := overall.summary()
-	stats.ByGroup = make(map[string]RecentRequestStats, len(groups))
-	for group, value := range groups {
-		stats.ByGroup[group] = value.summary()
+	if len(groupStats.Samples) < 288 {
+		groupStats.Samples = append(groupStats.Samples, RequestSample{
+			Time: row.CreatedAt, LatencyMs: max(row.UseTime, 0) * 1000, Success: row.Type == model.LogTypeConsume,
+		})
 	}
-	return stats
+	a.stats.ByGroup[group] = groupStats
+}
+
+func (window *RequestWindowStats) addRequest(row model.RelayRequestSample) {
+	window.RequestCount++
+	if row.Type == model.LogTypeConsume {
+		window.SuccessCount++
+		if row.TTFTMs > 0 {
+			window.TTFTCount++
+			window.AvgTTFTMs += (float64(row.TTFTMs) - window.AvgTTFTMs) / float64(window.TTFTCount)
+		}
+	} else {
+		window.FailureCount++
+	}
+	window.AvgLatencyMs += (float64(max(row.UseTime, 0))*1000 - window.AvgLatencyMs) / float64(window.RequestCount)
+	window.LastRequestAt = max(window.LastRequestAt, row.CreatedAt)
+	window.HasData = true
+	window.SuccessRate = float64(window.SuccessCount) / float64(window.RequestCount) * 100
 }
 
 func buildRequestWindowStats(requests int64, successes int64, avgUseTimeSeconds float64, lastRequestAt int64) RequestWindowStats {

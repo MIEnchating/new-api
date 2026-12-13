@@ -108,7 +108,10 @@ function renderAffiliate(
 test('shows the renamed program, its rules and the referral summary', async () => {
   renderAffiliate(() => ({ items: [], total: 0 }))
 
-  expect(screen.getByRole('heading', { name: '推荐计划' })).toBeVisible()
+  const title = screen.getByRole('heading', { name: '推荐计划', level: 2 })
+  expect(title).toBeVisible()
+  expect(title.closest('header')).toHaveClass('px-3', 'sm:px-4')
+  expect(title.querySelector('svg, img')).toBeNull()
   expect(
     screen.queryByRole('button', { name: i18n.t('Backfill referral rewards') })
   ).not.toBeInTheDocument()

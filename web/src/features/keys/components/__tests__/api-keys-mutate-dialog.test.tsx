@@ -313,10 +313,6 @@ describe('API keys mutate dialog Auto group integration', () => {
     expect(routing).toHaveClass('min-h-0', 'lg:overflow-y-auto')
     expect(settings).toHaveClass('min-h-0', 'lg:overflow-y-auto')
     expect(settings).toHaveClass('lg:border-s', 'divide-y')
-    expect(
-      screen.getByRole('radiogroup', { name: 'Routing mode' })
-    ).toHaveClass('grid-cols-2', 'sm:w-auto')
-    expect(screen.getByText('Routing mode')).toHaveClass('sr-only')
     expect(screen.getByText('Group', { selector: 'label' })).toHaveClass(
       'sr-only'
     )
@@ -443,6 +439,24 @@ describe('API keys mutate dialog Auto group integration', () => {
 })
 
 describe('API keys mutate dialog routing mode', () => {
+  test('aligns routing modes to the right on desktop and centers each label', async () => {
+    installApiFixtures([], false)
+    await renderCreateDialog(false)
+
+    const modes = screen.getByRole('radiogroup', { name: 'Routing mode' })
+    const row = modes.closest('.flex')
+    expect(row).toContainElement(
+      screen.getByRole('heading', { name: 'Group Routing' })
+    )
+    expect(row).toHaveClass('flex-col', 'sm:flex-row', 'sm:justify-between')
+    expect(modes).toHaveClass('grid-cols-2', 'sm:w-auto')
+    expect(screen.getByText('Routing mode')).toHaveClass('sr-only')
+    for (const option of within(modes).getAllByRole('radio')) {
+      expect(option).toHaveClass('sr-only', 'absolute!')
+      expect(option.closest('label')).toHaveClass('justify-center')
+    }
+  })
+
   test('applies a smart routing template before creating an API key', async () => {
     const user = userEvent.setup()
     const createdPayloads: Array<Record<string, unknown>> = []

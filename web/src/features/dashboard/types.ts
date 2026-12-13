@@ -216,7 +216,7 @@ interface RequestWindowStats {
 export interface RecentRequestStats {
   '5m': RequestWindowStats
   '30m': RequestWindowStats
-  '1h': RequestWindowStats
+  '1h'?: RequestWindowStats
   by_group?: Record<string, RecentRequestStats>
 }
 

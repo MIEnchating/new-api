@@ -155,7 +155,9 @@ it('cancelling verification leaves the user untouched and returns to the confirm
   await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
   await screen.findByLabelText('Authenticator code or backup code')
   await userEvent.keyboard('{Escape}')
-  await screen.findByRole('alertdialog')
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(
+    /also disbands all teams/
+  )
   expect(del).not.toHaveBeenCalled()
 })
 

@@ -24,6 +24,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Settings2, Terminal } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -32,6 +33,7 @@ import { CopyButton } from '@/components/copy-button'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Form, FormField } from '@/components/ui/form'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
@@ -55,6 +57,7 @@ import {
   type QQBotSettings,
 } from './lib/qq-bot-settings'
 import { QQBotChatFields, QQBotTextField } from './qq-bot-chat-fields'
+import { QQBotCommandFields } from './qq-bot-command-fields'
 import { QQBotGroupFields } from './qq-bot-group-fields'
 
 const settingsPath = '/api/option/qqbot'
@@ -90,7 +93,22 @@ export function QQBotSettingsSection() {
         />
       )}
       {query.data && (
-        <QQBotSettingsForm key={query.data.revision} settings={query.data} />
+        <Tabs defaultValue='settings' className='min-w-0 gap-5'>
+          <TabsList
+            aria-label={t('QQ Bot')}
+            className='max-w-full flex-wrap group-data-horizontal/tabs:h-auto'
+          >
+            <TabsTrigger value='settings' className='h-8 px-3'>
+              <Settings2 aria-hidden='true' className='hidden sm:block' />
+              {t('General Settings')}
+            </TabsTrigger>
+            <TabsTrigger value='commands' className='h-8 px-3'>
+              <Terminal aria-hidden='true' className='hidden sm:block' />
+              {t('Command control')}
+            </TabsTrigger>
+          </TabsList>
+          <QQBotSettingsForm key={query.data.revision} settings={query.data} />
+        </Tabs>
       )}
     </SettingsSection>
   )
@@ -123,6 +141,7 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
     resolver: zodResolver(qqBotSettingsSchema),
     defaultValues: {
       enabled: props.settings.enabled,
+      disabled_commands: [...(props.settings.disabled_commands ?? [])].sort(),
       app_id: props.settings.app_id,
       app_secret: '',
       managed_groups: managedQQGroups(props.settings),
@@ -185,79 +204,84 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
   return (
     <Form {...form}>
       <SettingsForm onSubmit={submit} className='@container'>
-        <div
-          role='group'
-          aria-label={t('QQ Bot')}
-          className='grid grid-cols-1 gap-y-6 @min-[52rem]:grid-cols-2'
-        >
-          <section
-            aria-label={t('QQ connection')}
-            className='flex min-w-0 flex-col gap-4 @min-[52rem]:pr-6'
+        <TabsContent value='settings' keepMounted>
+          <div
+            role='group'
+            aria-label={t('QQ Bot')}
+            className='grid grid-cols-1 gap-y-6 @min-[52rem]:grid-cols-2'
           >
-            <QQBotHeading icon={Link01Icon} title={t('QQ connection')} />
-            <FormField
-              control={form.control}
-              name='enabled'
-              render={({ field }) => (
-                <SettingsSwitchField
-                  controlId='enable-qq-bot'
-                  checked={field.value}
-                  onCheckedChange={field.onChange}
-                  label={t('Enable QQ Bot')}
-                  disabled={form.formState.isSubmitting}
-                  className='py-0'
-                />
-              )}
-            />
-
-            <div className='grid items-start gap-4 @md:grid-cols-2'>
-              <QQBotTextField
-                name='app_id'
-                label={t('QQ Bot App ID')}
-                maxLength={128}
-              />
-              <QQBotTextField
-                name='app_secret'
-                label={t('QQ Bot App Secret')}
-                maxLength={1024}
-                secret
-                configured={props.settings.app_secret_configured}
-              />
-            </div>
-            <div className='flex min-w-0 flex-col gap-2'>
-              <span className='text-sm font-medium'>{t('Webhook URL')}</span>
-              <div className='bg-muted/60 flex min-w-0 items-center gap-2 rounded-lg py-1 pr-1 pl-3'>
-                <code className='min-w-0 flex-1 text-xs break-all'>
-                  {callbackUrl}
-                </code>
-                <CopyButton value={callbackUrl} />
-              </div>
-              <p className='text-muted-foreground text-xs leading-5 wrap-anywhere'>
-                {t(
-                  'Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.'
+            <section
+              aria-label={t('QQ connection')}
+              className='flex min-w-0 flex-col gap-4 @min-[52rem]:pr-6'
+            >
+              <QQBotHeading icon={Link01Icon} title={t('QQ connection')} />
+              <FormField
+                control={form.control}
+                name='enabled'
+                render={({ field }) => (
+                  <SettingsSwitchField
+                    controlId='enable-qq-bot'
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                    label={t('Enable QQ Bot')}
+                    disabled={form.formState.isSubmitting}
+                    className='py-0'
+                  />
                 )}
-              </p>
-            </div>
-          </section>
-          <section
-            aria-label={t('QQ group management')}
-            className='flex min-w-0 flex-col gap-4 border-t pt-5 @min-[52rem]:border-t-0 @min-[52rem]:border-l @min-[52rem]:pt-0 @min-[52rem]:pl-6'
-          >
-            <QQBotGroupFields settings={props.settings}>
-              <QQBotHeading
-                icon={UserGroupIcon}
-                title={t('QQ group management')}
               />
-            </QQBotGroupFields>
-          </section>
-          <section
-            aria-label={t('AI Chat')}
-            className='col-span-full grid min-w-0 gap-4 border-t pt-5 @min-[52rem]:grid-cols-2 @min-[52rem]:gap-x-12'
-          >
-            <QQBotHeading icon={AiChat02Icon} title={t('AI Chat')} />
-            <QQBotChatFields settings={props.settings} />
-          </section>
-        </div>
+
+              <div className='grid items-start gap-4 @md:grid-cols-2'>
+                <QQBotTextField
+                  name='app_id'
+                  label={t('QQ Bot App ID')}
+                  maxLength={128}
+                />
+                <QQBotTextField
+                  name='app_secret'
+                  label={t('QQ Bot App Secret')}
+                  maxLength={1024}
+                  secret
+                  configured={props.settings.app_secret_configured}
+                />
+              </div>
+              <div className='flex min-w-0 flex-col gap-2'>
+                <span className='text-sm font-medium'>{t('Webhook URL')}</span>
+                <div className='bg-muted/60 flex min-w-0 items-center gap-2 rounded-lg py-1 pr-1 pl-3'>
+                  <code className='min-w-0 flex-1 text-xs break-all'>
+                    {callbackUrl}
+                  </code>
+                  <CopyButton value={callbackUrl} />
+                </div>
+                <p className='text-muted-foreground text-xs leading-5 wrap-anywhere'>
+                  {t(
+                    'Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.'
+                  )}
+                </p>
+              </div>
+            </section>
+            <section
+              aria-label={t('QQ group management')}
+              className='flex min-w-0 flex-col gap-4 border-t pt-5 @min-[52rem]:border-t-0 @min-[52rem]:border-l @min-[52rem]:pt-0 @min-[52rem]:pl-6'
+            >
+              <QQBotGroupFields settings={props.settings}>
+                <QQBotHeading
+                  icon={UserGroupIcon}
+                  title={t('QQ group management')}
+                />
+              </QQBotGroupFields>
+            </section>
+            <section
+              aria-label={t('AI Chat')}
+              className='col-span-full grid min-w-0 gap-4 border-t pt-5 @min-[52rem]:grid-cols-2 @min-[52rem]:gap-x-12'
+            >
+              <QQBotHeading icon={AiChat02Icon} title={t('AI Chat')} />
+              <QQBotChatFields settings={props.settings} />
+            </section>
+          </div>
+        </TabsContent>
+        <TabsContent value='commands'>
+          <QQBotCommandFields />
+        </TabsContent>
         <SettingsPageFormActions
           onSave={() => void submit()}
           onReset={() => form.reset()}

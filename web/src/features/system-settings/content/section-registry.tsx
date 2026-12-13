@@ -58,6 +58,7 @@ const CONTENT_SECTIONS = [
     titleKey: 'Announcements',
     build: (settings: ContentSettings) => (
       <AnnouncementsSection
+        notice={settings.Notice}
         enabled={settings['console_setting.announcements_enabled']}
         data={settings['console_setting.announcements']}
       />

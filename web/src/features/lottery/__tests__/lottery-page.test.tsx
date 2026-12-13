@@ -172,6 +172,16 @@ describe('lottery center', () => {
     })
 
     const page = within(container)
+    const title = page.getByRole('heading', {
+      name: 'Lottery Center',
+      level: 2,
+    })
+    expect(title.querySelector('svg, img')).toBeNull()
+    expect(
+      title
+        .closest('header')
+        ?.contains(page.getByRole('button', { name: 'Lottery records' }))
+    ).toBe(true)
     expect(
       page.getByRole<HTMLButtonElement>('button', { name: 'Draw once' })
         .disabled

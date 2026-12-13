@@ -38,6 +38,8 @@ it('searches for an order without expanding filters and keeps the selected types
       <TopUpStats />
     </QueryClientProvider>
   )
+  const title = screen.getByRole('heading', { name: 'Order Management' })
+  expect(title.querySelector('svg, img')).toBeNull()
   await screen.findByText('No billing records found')
   const expand = screen.getByRole('button', { name: /Expand/ })
   expect(expand).toHaveAttribute('aria-expanded', 'false')

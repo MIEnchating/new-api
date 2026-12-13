@@ -582,3 +582,100 @@ it('removes group-specific settings when an allowed group is removed', async () 
     cleanup()
   }
 })
+
+it('keeps group and private switches independent and stays on the commands tab after saving', async () => {
+  get.mockResolvedValue({ data: { success: true, data: settings } })
+  put.mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...settings,
+        disabled_commands: ['group.balance'],
+        revision: 'saved',
+      },
+    },
+  })
+  const cleanup = renderSettings()
+  try {
+    const user = userEvent.setup()
+    const tab = await screen.findByRole('tab', { name: 'Command control' })
+    await user.click(tab)
+    const balance = (scope: string) =>
+      within(screen.getByRole('region', { name: scope })).getByRole('switch', {
+        name: /Account balance/,
+      })
+    expect(balance('Group commands')).toBeChecked()
+    await user.click(balance('Group commands'))
+    expect(balance('Group commands')).not.toBeChecked()
+    expect(balance('Private commands')).toBeChecked()
+    await user.click(screen.getByRole('tab', { name: 'General Settings' }))
+    expect(
+      screen.getByRole('switch', { name: 'Enable QQ Bot' })
+    ).not.toBeChecked()
+    await user.click(tab)
+    expect(balance('Group commands')).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/option/qqbot',
+        expect.objectContaining({
+          disabled_commands: ['group.balance'],
+          groups: settings.groups,
+          revision: 'original',
+        })
+      )
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    )
+    expect(tab).toHaveAttribute('aria-selected', 'true')
+    expect(balance('Group commands')).not.toBeChecked()
+  } finally {
+    cleanup()
+  }
+})
+
+it('restores saved command switches on reset and sends an empty list when re-enabled', async () => {
+  get.mockResolvedValue({
+    data: {
+      success: true,
+      data: { ...settings, disabled_commands: ['private.checkin'] },
+    },
+  })
+  put.mockResolvedValue({
+    data: { success: true, data: { ...settings, revision: 'restored' } },
+  })
+  const cleanup = renderSettings()
+  try {
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('tab', { name: 'Command control' })
+    )
+    const privateCommands = screen.getByRole('region', {
+      name: 'Private commands',
+    })
+    expect(privateCommands.parentElement).toHaveClass(
+      'grid-cols-1',
+      '@min-[48rem]:grid-cols-2'
+    )
+    const checkin = within(privateCommands).getByRole('switch', {
+      name: /Daily Check-in/,
+    })
+    expect(checkin).not.toBeChecked()
+    checkin.focus()
+    await user.keyboard(' ')
+    expect(checkin).toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(checkin).not.toBeChecked()
+    await user.click(checkin)
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/option/qqbot',
+        expect.objectContaining({ disabled_commands: [] })
+      )
+    )
+  } finally {
+    cleanup()
+  }
+})

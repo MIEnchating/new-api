@@ -22,26 +22,25 @@ import (
 
 const siteResultLimit = 6
 
-func (b *Bot) handleSiteCommand(ctx context.Context, event groupMessage, text string) bool {
-	command, argument := text, ""
-	if i := strings.IndexFunc(text, unicode.IsSpace); i >= 0 {
-		command, argument = text[:i], strings.TrimSpace(text[i:])
+func siteCommand(text string) (string, string) {
+	body := strings.TrimPrefix(strings.TrimSpace(text), "/")
+	name, argument := body, ""
+	if i := strings.IndexFunc(body, unicode.IsSpace); i >= 0 {
+		name, argument = body[:i], strings.TrimSpace(body[i:])
 	}
-	switch strings.ToLower(command) {
+	switch strings.ToLower(name) {
 	case "models", "模型":
-		b.reply(ctx, event, b.modelList(ctx, argument))
+		return "models", argument
 	case "price", "价格", "價格":
-		if argument == "" {
-			b.reply(ctx, event, botText(i18n.MsgQQBotPriceUsage))
-		} else {
-			b.reply(ctx, event, b.modelPrice(ctx, argument))
-		}
+		return "price", argument
 	case "status", "状态", "狀態", "网站状态", "網站狀態", "channels", "渠道状态", "渠道狀態":
-		b.replyChannelStatus(ctx, event, argument)
-	default:
-		return false
+		return "status", argument
+	case "", "help", "帮助", "幫助", "菜单", "選單":
+		if body == name {
+			return "menu", ""
+		}
 	}
-	return true
+	return "", ""
 }
 
 // publicSiteResponse uses the ordinary dashboard endpoints as a guest. Bot
@@ -157,6 +156,9 @@ func (b *Bot) modelPrice(ctx context.Context, name string) string {
 			}
 		}
 		return withSiteLink(item.Name+"\n"+base, "pricing/"+url.PathEscape(item.Name))
+	}
+	if !b.commandEnabled(false, "models") {
+		return botText(i18n.MsgQQBotNoModels)
 	}
 	return botText(i18n.MsgQQBotPriceModelMissing)
 }

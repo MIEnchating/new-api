@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnFiltersState, PaginationState } from '@tanstack/react-table'
-import { BarChart3, ReceiptText } from 'lucide-react'
+import { BarChart3 } from 'lucide-react'
 import { useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -33,7 +33,6 @@ import {
 } from '@/components/data-table'
 import { SectionPageLayout } from '@/components/layout'
 import { Button } from '@/components/ui/button'
-import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { useMediaQuery } from '@/hooks'
 import dayjs from '@/lib/dayjs'
@@ -445,12 +444,7 @@ export function TopUpStats() {
     <>
       <SectionPageLayout fixedContent>
         <SectionPageLayout.Title>
-          <span className='flex items-center gap-2.5'>
-            <IconBadge tone='primary' size='title'>
-              <ReceiptText />
-            </IconBadge>
-            {t('Order Management')}
-          </span>
+          {t('Order Management')}
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <Button

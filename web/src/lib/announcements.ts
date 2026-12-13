@@ -40,6 +40,19 @@ export function compareAnnouncements(
   )
 }
 
+// Resolve older lists with multiple pins before filtering by category.
+export function normalizeAnnouncementPins<T extends AnnouncementItem>(
+  items: T[],
+  notice: string
+): T[] {
+  const pinned = notice.trim()
+    ? undefined
+    : items.filter((item) => item.pinned === true).sort(compareAnnouncements)[0]
+  return items.map((item) =>
+    item.pinned === true && item !== pinned ? { ...item, pinned: false } : item
+  )
+}
+
 function hashString(input: string): string {
   let hash = 0
   if (!input) return '0'

@@ -27,7 +27,19 @@ import { accountPasswordSchema } from '@/lib/password-policy'
 export const loginFormSchema = z.object({
   username: z.string().min(1, 'Please enter your username or email'),
   password: z.string().min(1, 'Please enter your password'),
+  newPassword: z.string(),
+  confirmPassword: z.string(),
 })
+
+export const activationFormSchema = loginFormSchema
+  .extend({
+    newPassword: accountPasswordSchema,
+    confirmPassword: z.string(),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword'],
+  })
 
 export const registerFormSchema = z
   .object({

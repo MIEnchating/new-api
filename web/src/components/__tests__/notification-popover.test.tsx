@@ -236,7 +236,7 @@ test('marking announcements as read immediately clears the unread badge without 
   ).toBeDisabled()
 })
 
-test('pinned items precede month groups, while the newest regular announcement opens by default', async () => {
+test('when all announcements are read, the first entry opens above the month groups', async () => {
   const user = userEvent.setup()
   renderNotifications([
     {
@@ -274,11 +274,55 @@ test('pinned items precede month groups, while the newest regular announcement o
       .getAllByRole('heading', { name: /December/ })
       .map((el) => el.textContent)
   ).toEqual(['December 2026', 'December 2025'])
+  expect(list[0]).toHaveAttribute('aria-current', 'true')
+  expect(panel.getByRole('article')).toHaveTextContent('Always here')
+  await user.click(list[1])
   expect(panel.getByRole('heading', { name: 'New rates' })).toBeVisible()
   expect(panel.getByText('Discount', { selector: 'strong' })).toBeVisible()
-  await user.click(list[0])
-  expect(panel.getByRole('article')).toHaveTextContent('Always here')
 })
+
+test('opening the bell with all announcements unread selects the pinned first entry', async () => {
+  const user = userEvent.setup()
+  mountNotifications([
+    { id: 1, content: 'Update' },
+    { id: 2, content: 'Support', pinned: true },
+  ])
+  await user.click(screen.getByRole('button', { name: 'Notifications' }))
+  expect(await screen.findByRole('article')).toHaveTextContent('Support')
+  expect(screen.getByRole('dialog')).toHaveTextContent('2 Unread')
+})
+
+test('opening the bell skips read notices and keeps the selected unread entry in view after it is read', async () => {
+  const user = userEvent.setup()
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView')
+  onTestFinished(() => scroll.mockRestore())
+  useNotificationStore.setState({
+    lastReadNotice: 'Guide',
+    readAnnouncementKeys: ['id:1'],
+  })
+  mountNotifications(
+    [
+      { id: 1, content: 'Latest', publishDate: '2026-11-11' },
+      { id: 2, content: 'Older', publishDate: '2026-06-13' },
+      { id: 3, content: 'Update', publishDate: '2026-09-01' },
+    ],
+    'Guide'
+  )
+  await user.click(screen.getByRole('button', { name: 'Notifications' }))
+  expect(await screen.findByRole('article')).toHaveTextContent('Update')
+  const selected = screen.getByRole('button', { name: /Update/ })
+  expect(selected).toHaveAttribute('aria-current', 'true')
+  expect(scroll.mock.contexts).toContain(selected)
+  await user.click(selected)
+  expect(selected).toHaveTextContent('Read')
+  expect(screen.getByRole('article')).toHaveTextContent('Update')
+  await user.click(screen.getByRole('button', { name: 'Mark all as read' }))
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await user.click(screen.getByRole('button', { name: 'Notifications' }))
+  expect(await screen.findByRole('article')).toHaveTextContent('Guide')
+})
+
 test('only existing categories have tabs and uncategorized items stay in All', async () => {
   const user = userEvent.setup()
   renderNotifications(
@@ -368,4 +412,47 @@ test('month headings and article dates follow language switches and safely fall 
         .replaceAll(/\s+/g, ' ')
     )
   }
+})
+
+test('a system notice is the only pin, including when filtering to a regular category', async () => {
+  const user = userEvent.setup()
+  renderNotifications(
+    [{ content: 'Release', pinned: true, category: 'News' }],
+    'Maintenance'
+  )
+  expect(screen.getByRole('button', { name: /Maintenance/ })).toHaveTextContent(
+    'Pinned announcement'
+  )
+  expect(screen.getByRole('button', { name: /Release/ })).not.toHaveTextContent(
+    'Pinned announcement'
+  )
+  await user.click(screen.getByRole('tab', { name: 'News' }))
+  expect(
+    await screen.findByRole('button', { name: /Release/ })
+  ).not.toHaveTextContent('Pinned announcement')
+})
+
+test('only the newest legacy pin stays pinned across categories', async () => {
+  const user = userEvent.setup()
+  renderNotifications([
+    {
+      content: 'First',
+      pinned: true,
+      category: 'News',
+      publishDate: '2026-01-01',
+    },
+    {
+      content: 'Second',
+      pinned: true,
+      category: 'Events',
+      publishDate: '2026-01-02',
+    },
+  ])
+  expect(screen.getByRole('button', { name: /Second/ })).toHaveTextContent(
+    'Pinned announcement'
+  )
+  await user.click(screen.getByRole('tab', { name: 'News' }))
+  expect(
+    await screen.findByRole('button', { name: /First/ })
+  ).not.toHaveTextContent('Pinned announcement')
 })

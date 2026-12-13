@@ -56,7 +56,7 @@ import {
   getSecondFactorMethodLabel,
   decodeBillingExprB64,
   getTieredBillingSummary,
-  getThroughputMetrics,
+  getTokensPerSecond,
   hasAnyCacheTokens,
   parseLogOther,
   isViolationFeeLog,
@@ -844,21 +844,16 @@ export function useCommonLogsColumns(
 
           const useTime = row.getValue('use_time') as number
           const other = parseLogOther(log.other)
-          const throughput = getThroughputMetrics(
-            log.completion_tokens,
-            useTime,
-            other?.frt
-          )
           return (
             <StreamTpsCell
               isStream={log.is_stream}
               isTask={other?.is_task === true}
               isSyncTask={other?.task_sync === true}
               streamStatus={other?.stream_status}
-              tokensPerSecond={throughput.endToEnd}
-              modelGenerationTokensPerSecond={
-                log.is_stream ? throughput.modelGeneration : null
-              }
+              tokensPerSecond={getTokensPerSecond(
+                log.completion_tokens,
+                useTime
+              )}
             />
           )
         },

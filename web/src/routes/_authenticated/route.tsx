@@ -20,6 +20,7 @@ import { createFileRoute, redirect } from '@tanstack/react-router'
 
 import { AuthenticatedLayout } from '@/components/layout'
 import { resolveProtectedRouteAuthentication } from '@/features/auth/lib/protected-route-auth'
+import { ownerOnlyPage } from '@/hooks/use-sidebar-config'
 import { bootstrapAuthentication } from '@/lib/auth-session'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -30,6 +31,13 @@ export const Route = createFileRoute('/_authenticated')({
       bootstrap: bootstrapAuthentication,
     })
 
+    if (
+      authenticated &&
+      useAuthStore.getState().auth.user?.is_subaccount &&
+      ownerOnlyPage(location.pathname)
+    ) {
+      throw redirect({ to: '/keys' })
+    }
     if (!authenticated) {
       throw redirect({
         to: '/sign-in',

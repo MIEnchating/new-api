@@ -51,7 +51,7 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Dialog } from '@/components/dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
-import { Main } from '@/components/layout'
+import { SectionPageLayout } from '@/components/layout'
 import {
   CardStaggerContainer,
   CardStaggerItem,
@@ -713,59 +713,45 @@ export function Lottery() {
   ]
 
   return (
-    <Main>
-      <div className='min-h-0 min-w-0 flex-1 overflow-auto px-4 py-5 sm:px-6 sm:py-7'>
+    <SectionPageLayout stackActionsOnMobile={isAdmin}>
+      <SectionPageLayout.Title>{t('Lottery Center')}</SectionPageLayout.Title>
+      <SectionPageLayout.Actions>
+        <DialogTrigger
+          id={recordsTriggerId}
+          handle={recordsDialogHandle}
+          render={
+            <Button
+              type='button'
+              variant='outline'
+              size='sm'
+              className='min-h-10 rounded-xl sm:min-h-9'
+            />
+          }
+        >
+          <History aria-hidden='true' />
+          {t('Lottery records')}
+        </DialogTrigger>
+        {isAdmin ? (
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            className='min-h-10 shrink-0 rounded-xl whitespace-normal sm:min-h-9'
+            disabled={loading}
+            onClick={() => setSettingsTab('prizes')}
+          >
+            <Settings aria-hidden='true' />
+            {t('Lottery settings')}
+          </Button>
+        ) : null}
+      </SectionPageLayout.Actions>
+      <SectionPageLayout.Content>
         <CardStaggerContainer className='mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-4 sm:gap-5'>
-          <CardStaggerItem>
-            <div className='flex flex-wrap items-start justify-between gap-x-3 gap-y-4 sm:items-center'>
-              <div className='flex min-w-0 flex-1 basis-44 items-start gap-3'>
-                <IconBadge tone='primary' size='lg'>
-                  <Dices />
-                </IconBadge>
-                <div className='min-w-0'>
-                  <h1 className='text-xl font-semibold tracking-tight sm:text-2xl'>
-                    {t('Lottery Center')}
-                  </h1>
-                  <p className='text-muted-foreground mt-1 max-w-2xl text-sm leading-5'>
-                    {t(
-                      'Earn chances through weekly usage and activity streaks, then draw quota rewards.'
-                    )}
-                  </p>
-                </div>
-              </div>
-              <div className='ms-auto flex max-w-full flex-wrap justify-end gap-2'>
-                <DialogTrigger
-                  id={recordsTriggerId}
-                  handle={recordsDialogHandle}
-                  render={
-                    <Button
-                      type='button'
-                      variant='outline'
-                      size='sm'
-                      className='min-h-10 rounded-xl sm:min-h-9'
-                    />
-                  }
-                >
-                  <History aria-hidden='true' />
-                  {t('Lottery records')}
-                </DialogTrigger>
-                {isAdmin ? (
-                  <Button
-                    type='button'
-                    variant='outline'
-                    size='sm'
-                    className='min-h-10 shrink-0 rounded-xl whitespace-normal sm:min-h-9'
-                    disabled={loading}
-                    onClick={() => setSettingsTab('prizes')}
-                  >
-                    <Settings aria-hidden='true' />
-                    {t('Lottery settings')}
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          </CardStaggerItem>
-
+          <p className='text-muted-foreground max-w-2xl text-sm leading-5'>
+            {t(
+              'Earn chances through weekly usage and activity streaks, then draw quota rewards.'
+            )}
+          </p>
           <CardStaggerItem>
             <Card
               data-card-hover='false'
@@ -1886,32 +1872,32 @@ export function Lottery() {
             </ConfirmDialog>
           </Dialog>
         </CardStaggerContainer>
-      </div>
-      {batchDraws.length > 0 && (
-        <LotteryBatchResults
-          open={batchResultsOpen}
-          onOpenChange={setBatchResultsOpen}
-          draws={batchDraws}
-          grandPrizeTypes={odds.grandPrizeTypes}
-          reduceMotion={reduceMotion}
-          total={batchReward}
+        {batchDraws.length > 0 && (
+          <LotteryBatchResults
+            open={batchResultsOpen}
+            onOpenChange={setBatchResultsOpen}
+            draws={batchDraws}
+            grandPrizeTypes={odds.grandPrizeTypes}
+            reduceMotion={reduceMotion}
+            total={batchReward}
+          />
+        )}
+        <LotterySettingsDialog
+          open={settingsTab !== null}
+          initialTab={settingsTab ?? undefined}
+          onOpenChange={(open) => {
+            if (!open) setSettingsTab(null)
+          }}
+          onSaved={(config) => {
+            setStatus((current) =>
+              current
+                ? { ...current, prizes: config.prizes, rules: config.rules }
+                : current
+            )
+            void loadStatus()
+          }}
         />
-      )}
-      <LotterySettingsDialog
-        open={settingsTab !== null}
-        initialTab={settingsTab ?? undefined}
-        onOpenChange={(open) => {
-          if (!open) setSettingsTab(null)
-        }}
-        onSaved={(config) => {
-          setStatus((current) =>
-            current
-              ? { ...current, prizes: config.prizes, rules: config.rules }
-              : current
-          )
-          void loadStatus()
-        }}
-      />
-    </Main>
+      </SectionPageLayout.Content>
+    </SectionPageLayout>
   )
 }

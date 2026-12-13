@@ -930,7 +930,7 @@ export function ApiKeysMutateDialog({
                           key={value}
                           htmlFor={`key-routing-${value}`}
                           className={cn(
-                            'text-muted-foreground hover:text-foreground has-focus-visible:ring-ring min-h-8 min-w-0 cursor-pointer justify-center gap-1.5 rounded-lg px-1.5 py-1.5 text-center transition-colors has-focus-visible:ring-2 sm:px-3',
+                            'text-muted-foreground hover:text-foreground has-focus-visible:ring-ring relative min-h-8 min-w-0 cursor-pointer justify-center gap-1.5 rounded-lg px-1.5 py-1.5 text-center transition-colors has-focus-visible:ring-2 sm:px-3',
                             routingMode === value &&
                               'bg-popover text-primary ring-border/60 shadow-sm ring-1 dark:bg-primary/15 dark:ring-primary/30'
                           )}
@@ -938,7 +938,7 @@ export function ApiKeysMutateDialog({
                           <RadioGroupItem
                             id={`key-routing-${value}`}
                             value={value}
-                            className='sr-only'
+                            className='sr-only absolute!'
                           />
                           <Icon
                             aria-hidden='true'

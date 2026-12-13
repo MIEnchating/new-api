@@ -36,16 +36,6 @@ export type IntelligenceCardData = {
   counts?: Pick<NonNullable<IntelligenceTask['state']>, 'processed' | 'total'>
 }
 
-export function compareIntelligenceModels(
-  a: IntelligenceCardData,
-  b: IntelligenceCardData
-) {
-  return (
-    modelNameCollator.compare(a.model, b.model) ||
-    a.model.localeCompare(b.model)
-  )
-}
-
 export function buildIntelligenceCards(
   history: IntelligenceTask[],
   groupOrder: string[] = []
@@ -56,8 +46,10 @@ export function buildIntelligenceCards(
   const cards: IntelligenceCardData[] = []
   const groupCounts = new Map<string, number>()
   const groupRanks = new Map(groupOrder.map((group, index) => [group, index]))
+  const compareGroups = (a: string, b: string): number =>
+    (groupRanks.get(a) ?? groupOrder.length) -
+      (groupRanks.get(b) ?? groupOrder.length) || a.localeCompare(b)
   for (const task of history) {
-    const taskCards: IntelligenceCardData[] = []
     const groups = task.groups?.length
       ? task.groups
       : [{ group: task.group, model: task.model }]
@@ -69,7 +61,7 @@ export function buildIntelligenceCards(
       const group = channel.group || task.group
       const model = channel.model || task.model
       completedModels.add(JSON.stringify([group, model]))
-      taskCards.push({
+      cards.push({
         id: JSON.stringify([
           task.task_id,
           group,
@@ -105,7 +97,7 @@ export function buildIntelligenceCards(
       ) {
         status = progress.failed === progress.total ? 'failed' : 'succeeded'
       }
-      taskCards.push({
+      cards.push({
         id: JSON.stringify([
           task.task_id,
           group.group,
@@ -120,22 +112,17 @@ export function buildIntelligenceCards(
         counts: progress ?? (groups.length === 1 ? task.state : undefined),
       })
     }
-    taskCards.sort((a, b) => {
-      if (a.group !== b.group) {
-        const rank =
-          (groupRanks.get(a.group) ?? groupOrder.length) -
-          (groupRanks.get(b.group) ?? groupOrder.length)
-        return rank || a.group.localeCompare(b.group)
-      }
-      return (
-        compareIntelligenceModels(a, b) ||
-        (a.channel?.channel_id ?? Number.MAX_SAFE_INTEGER) -
-          (b.channel?.channel_id ?? Number.MAX_SAFE_INTEGER) ||
-        (a.channel?.question_index ?? 0) - (b.channel?.question_index ?? 0)
-      )
-    })
-    cards.push(...taskCards)
   }
+  cards.sort(
+    (a, b) =>
+      b.task.created_at - a.task.created_at ||
+      compareGroups(a.group, b.group) ||
+      modelNameCollator.compare(a.model, b.model) ||
+      a.model.localeCompare(b.model) ||
+      (a.channel?.channel_id ?? Number.MAX_SAFE_INTEGER) -
+        (b.channel?.channel_id ?? Number.MAX_SAFE_INTEGER) ||
+      (a.channel?.question_index ?? 0) - (b.channel?.question_index ?? 0)
+  )
   // Only use older successful results for the same external benchmark.
   // Keep the failed task intact for diagnostics and manual retries.
   const previousResults = new Map<
@@ -162,7 +149,7 @@ export function buildIntelligenceCards(
       previousResults.set(key, { task: card.task, channel })
     }
   }
-  // History is newest first. A run may expand into several model/question
+  // A run may expand into several model/question
   // results, so the API's 20-run limit is not a per-group card limit.
   const latestCards = cards.filter((card) => {
     const count = groupCounts.get(card.group) ?? 0
@@ -170,10 +157,6 @@ export function buildIntelligenceCards(
     groupCounts.set(card.group, count + 1)
     return true
   })
-  const orderedGroups = [...groupCounts].sort(
-    ([a], [b]) =>
-      (groupRanks.get(a) ?? groupOrder.length) -
-        (groupRanks.get(b) ?? groupOrder.length) || a.localeCompare(b)
-  )
+  const orderedGroups = [...groupCounts].sort(([a], [b]) => compareGroups(a, b))
   return { cards: latestCards, groupCounts: new Map(orderedGroups) }
 }

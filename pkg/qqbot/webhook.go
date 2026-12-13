@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -183,20 +182,8 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // isGroupCommand recognizes site and menu commands in full-message callbacks.
 func isGroupCommand(text string) bool {
-	body, slash := strings.CutPrefix(strings.TrimSpace(text), "/")
-	name := body
-	if i := strings.IndexFunc(body, unicode.IsSpace); i >= 0 {
-		name = body[:i]
-	}
-	switch strings.ToLower(name) {
-	case "models", "模型", "price", "价格", "價格", "channels", "渠道状态", "渠道狀態", "status", "状态", "狀態", "网站状态", "網站狀態":
-		return true
-	case "help", "帮助", "幫助", "菜单", "選單":
-		return body == name
-	case "":
-		return slash && body == ""
-	}
-	return false
+	command, _ := siteCommand(text)
+	return command != "" && strings.TrimSpace(text) != ""
 }
 
 func freshTimestamp(value string, now time.Time) bool {

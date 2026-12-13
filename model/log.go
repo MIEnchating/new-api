@@ -118,20 +118,21 @@ type RelayRequestSample struct {
 	TTFTMs    int64
 }
 
-func GetRecentRelayRequestSamples(now int64) ([]RelayRequestSample, error) {
-	var samples []RelayRequestSample
+// VisitSiteRequestSamples streams the complete window, newest first, so busy
+// groups cannot displace other groups from the site status statistics.
+func VisitSiteRequestSamples(start, end int64, visit func(RelayRequestSample)) error {
 	order := "created_at DESC, id DESC"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		order = clickHouseLogOrder("")
 	}
 	rows, err := applyUserVisibleLogFilter(LOG_DB.Model(&Log{}), "other").
 		Select("created_at", "type", "request_id", "use_time", "group", "is_stream", "other").
-		Where("created_at >= ? AND created_at <= ? AND type IN ? AND request_id <> ''", now-3600, now, []int{LogTypeConsume, LogTypeError}).
+		Where("created_at >= ? AND created_at <= ? AND type IN ? AND request_id <> ''", start, end, []int{LogTypeConsume, LogTypeError}).
 		Where("token_id > 0 OR token_name IS NULL OR token_name <> ?", "Model test").
-		Order(order).Limit(recentRelayRequestSampleLimit).
+		Order(order).
 		Rows()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 
@@ -143,7 +144,7 @@ func GetRecentRelayRequestSamples(now int64) ([]RelayRequestSample, error) {
 		var useTime sql.NullInt64
 		var other sql.RawBytes
 		if err := rows.Scan(&sample.CreatedAt, &sample.Type, &sample.RequestId, &useTime, &group, &stream, &other); err != nil {
-			return nil, err
+			return err
 		}
 		sample.Group = group.String
 		sample.UseTime = int(useTime.Int64)
@@ -155,9 +156,9 @@ func GetRecentRelayRequestSamples(now int64) ([]RelayRequestSample, error) {
 				sample.TTFTMs = timing.FirstResponseMs
 			}
 		}
-		samples = append(samples, sample)
+		visit(sample)
 	}
-	return samples, rows.Err()
+	return rows.Err()
 }
 
 func GetRecentRelayRequestCounts(now int64) (RecentRelayRequestCounts, error) {

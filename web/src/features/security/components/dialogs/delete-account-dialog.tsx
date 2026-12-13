@@ -93,7 +93,8 @@ export function DeleteAccountDialog(props: DeleteAccountDialogProps) {
         <Alert variant='destructive'>
           <AlertTriangle className='size-4' />
           <AlertDescription>
-            {t('Warning: This action is permanent and irreversible!')}
+            {t('Warning: This action is permanent and irreversible!')}{' '}
+            {t('Deleting this account also disbands all teams it owns.')}
           </AlertDescription>
         </Alert>
         <div className='space-y-2'>

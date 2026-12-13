@@ -549,6 +549,8 @@ it.each([
       ).not.toBeInTheDocument()
       await userEvent.click(preview)
       const dialog = await screen.findByRole('dialog')
+      expect(dialog).not.toHaveTextContent('Manxue AI')
+      expect(dialog).not.toHaveTextContent(ribbon)
       expect(
         within(dialog).queryByText('Classifier assessment detail')
       ).not.toBeInTheDocument()
@@ -744,7 +746,12 @@ it('caps groups independently after expanding multi-model runs, retaining newest
         error: '',
       }))
     )
-    return { ...historyTask(index), groups: channels, result: { channels } }
+    return {
+      ...historyTask(index),
+      created_at: 1791613858 - index * 60,
+      groups: channels,
+      result: { channels },
+    }
   })
   const result = buildIntelligenceCards(history)
   expect(result.cards).toHaveLength(40)
@@ -836,10 +843,11 @@ it('defers new preview requests during scrolling and preserves an already visibl
   }
 })
 
-it('limits All to 20 cards while keeping each group accessible in configured order', async () => {
-  const history = Array.from({ length: 27 }, (_, index) =>
-    historyTask(index, index % 2 ? 'premium' : 'standard')
-  )
+it('shows the newest 20 cards across groups, using tab order only for tied times', async () => {
+  const history = Array.from({ length: 27 }, (_, index) => ({
+    ...historyTask(index, index % 2 ? 'premium' : 'standard'),
+    created_at: 1791613858 + Math.floor(index / 2) * 60,
+  }))
   vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
@@ -858,15 +866,22 @@ it('limits All to 20 cards while keeping each group accessible in configured ord
     </QueryClientProvider>
   )
   try {
-    await screen.findByLabelText('Model: model-0')
-    expect(screen.getAllByLabelText(/^Model: /)).toHaveLength(20)
+    await screen.findByRole('tab', { name: 'All' })
+    expect(
+      screen.getAllByLabelText(/^Model: /).map((el) => el.textContent)
+    ).toEqual(
+      [
+        26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9,
+        8, 7,
+      ].map((index) => `model-${index}`)
+    )
     expect(screen.getByRole('tab', { name: 'All' })).toHaveTextContent('20')
     expect(
       screen.getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))
     ).toEqual(['All', 'premium', 'standard'])
     await userEvent.setup().click(screen.getByRole('tab', { name: 'standard' }))
     expect(screen.getAllByLabelText(/^Model: /)).toHaveLength(14)
-    expect(screen.getByLabelText('Model: model-26')).toBeVisible()
+    expect(screen.getByLabelText('Model: model-0')).toBeVisible()
   } finally {
     view.unmount()
     client.clear()
@@ -919,12 +934,12 @@ it('sorts versioned model names in natural numeric order', () => {
   ).toEqual(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6.3-astra'])
 })
 
-it('keeps each run’s effort with its model when sorting across runs and switching tabs', async () => {
+it('orders cards by newest test then model number and preserves effort across tabs', async () => {
   const history = ['high', 'low'].map((reasoning_effort, index) => {
     const task = historyTask(index, 'codex-pro')
     const channel = task.result?.channels[0]
     if (!channel) throw new Error('Expected a result fixture')
-    const groups = ['gpt-5.6-sol', 'gpt-6-astra'].map((model) => ({
+    const groups = ['gpt-6-astra', 'gpt-5.6-sol'].map((model) => ({
       group: task.group,
       model,
       endpoint: task.endpoint,
@@ -958,11 +973,11 @@ it('keeps each run’s effort with its model when sorting across runs and switch
       const titles = screen.getAllByLabelText(/^Model: /)
       expect(titles.map((title) => title.textContent)).toEqual([
         'gpt-5.6-sol',
+        'gpt-6-astra',
         'gpt-5.6-sol',
         'gpt-6-astra',
-        'gpt-6-astra',
       ])
-      for (const [index, effort] of ['high', 'low', 'high', 'low'].entries()) {
+      for (const [index, effort] of ['high', 'high', 'low', 'low'].entries()) {
         const header = titles[index].closest(
           '[data-slot=card-header]'
         ) as HTMLElement
@@ -1075,8 +1090,13 @@ it.each(['pending', 'running', 'failed', 'succeeded'] as const)(
       }
       if (status === 'running' || status === 'pending') {
         expect(content).toHaveAttribute('aria-busy', 'true')
+        const label = status === 'running' ? 'Running' : 'Pending'
+        expect(screen.getByText(label)).toBeVisible()
+        expect(content).toContainElement(screen.getByText(label))
         expect(
-          within(content as HTMLElement).getByRole('progressbar')
+          within(content as HTMLElement).getByRole('progressbar', {
+            name: `Progress: standard · ${model}`,
+          })
         ).toBeVisible()
       }
     } finally {

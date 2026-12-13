@@ -22,6 +22,10 @@ import type { NavGroup, NavItem } from '@/components/layout/types'
 import { useStatus } from '@/hooks/use-status'
 import { useAuthStore } from '@/stores/auth-store'
 
+export function ownerOnlyPage(path: string) {
+  return /^\/(wallet|teams|invoices|affiliate|lottery)(\/|$)/.test(path)
+}
+
 type SidebarSectionConfig = {
   enabled: boolean
   [key: string]: boolean
@@ -40,6 +44,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
   chat: {
     enabled: true,
     playground: true,
+    video_studio: true,
     chat: true,
   },
   console: {
@@ -57,6 +62,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
     enabled: true,
     topup: true,
     invoices: true,
+    teams: true,
     affiliate: true,
     lottery: true,
     personal: true,
@@ -105,6 +111,7 @@ const mergeWithDefaultSidebarModules = (
  */
 const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/playground': { section: 'chat', module: 'playground' },
+  '/video-studio': { section: 'chat', module: 'video_studio' },
   '/dashboard': { section: 'console', module: 'detail' },
   '/dashboard/overview': { section: 'console', module: 'detail' },
   '/dashboard/models': { section: 'console', module: 'detail' },
@@ -119,6 +126,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/usage-logs/task': { section: 'console', module: 'task' },
   '/wallet': { section: 'personal', module: 'topup' },
   '/invoices': { section: 'personal', module: 'invoices' },
+  '/teams': { section: 'personal', module: 'teams' },
   '/affiliate': { section: 'personal', module: 'affiliate' },
   '/lottery': { section: 'personal', module: 'lottery' },
   '/profile': { section: 'personal', module: 'personal' },
@@ -319,10 +327,14 @@ export function useSidebarConfig(navGroups: NavGroup[]): NavGroup[] {
       navGroups
         .map((group) => ({
           ...group,
-          items: filterNavItems(group.items, adminConfig, userConfig),
+          items: filterNavItems(group.items, adminConfig, userConfig).filter(
+            (item) =>
+              !auth.user?.is_subaccount ||
+              !('url' in item && ownerOnlyPage(String(item.url)))
+          ),
         }))
         .filter((group) => group.items.length > 0), // Only show navigation groups with visible items
-    [navGroups, adminConfig, userConfig]
+    [navGroups, adminConfig, userConfig, auth.user?.is_subaccount]
   )
 
   return filteredNavGroups
@@ -345,5 +357,8 @@ export function useIsSidebarModuleVisible(url: string): boolean {
       ? null
       : parseUserSidebarConfig(auth?.user?.sidebar_modules)
 
-  return isModuleEnabled(url, adminConfig, userConfig)
+  return (
+    !(auth.user?.is_subaccount && ownerOnlyPage(url)) &&
+    isModuleEnabled(url, adminConfig, userConfig)
+  )
 }

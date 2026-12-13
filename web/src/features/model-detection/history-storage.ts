@@ -18,24 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
-import {
-  modelDetectionEndpoint,
-  modelDetectionResultSchema,
-  modelDetectionSchema,
-} from './api'
+import { modelDetectionResultSchema, modelDetectionSchema } from './api'
 
 const historyLimit = 20
 const recordSchema = z.object({
   id: z.string(),
   finishedAt: z.number(),
   target: modelDetectionSchema
-    .pick({ group: true, model: true, effort: true })
+    .pick({ group: true, model: true, effort: true, endpoint: true })
     .extend({
-      endpoint: z.enum([
-        modelDetectionEndpoint,
-        '/v1/responses',
-        '/v1/messages',
-      ]),
       api_url: modelDetectionSchema.shape.api_url.optional(),
     }),
   outcome: z.discriminatedUnion('status', [
@@ -72,7 +63,7 @@ export function readDetectionHistory(userId: number): DetectionHistoryRecord[] {
 
 export function saveDetectionHistory(
   userId: number,
-  target: Omit<DetectionHistoryRecord['target'], 'endpoint'>,
+  target: DetectionHistoryRecord['target'],
   outcome: DetectionHistoryOutcome,
   history: DetectionHistoryRecord[],
   replaceId?: string
@@ -82,7 +73,7 @@ export function saveDetectionHistory(
     id: replaceId ?? `${finishedAt}-${Math.random().toString(36).slice(2)}`,
     finishedAt,
     target: {
-      endpoint: modelDetectionEndpoint,
+      endpoint: target.endpoint,
       api_url: target.api_url,
       group: target.group,
       model: target.model,

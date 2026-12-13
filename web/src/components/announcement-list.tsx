@@ -33,6 +33,7 @@ import {
   SITE_NOTICE_KEY,
   compareAnnouncements,
   getAnnouncementKey,
+  normalizeAnnouncementPins,
 } from '@/lib/announcements'
 import { cn } from '@/lib/utils'
 
@@ -60,13 +61,13 @@ export function AnnouncementList(props: AnnouncementListProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [selectedKey, setSelectedKey] = useState(props.initialKey)
-  const popupEntry = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    popupEntry.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [props.initialKey])
+  const selectedEntry = useRef<HTMLButtonElement>(null)
   const systemLabel = t('System Notice')
   const entries = useMemo(() => {
-    const items = props.announcements.filter(
+    const items = normalizeAnnouncementPins(
+      props.announcements,
+      props.notice
+    ).filter(
       (item) => !props.category || announcementCategory(item) === props.category
     )
     items.sort(compareAnnouncements)
@@ -121,8 +122,12 @@ export function AnnouncementList(props: AnnouncementListProps) {
   }, [props.announcements, props.notice, props.category, locale, systemLabel])
   const selected =
     entries.find((entry) => entry.key === selectedKey) ??
-    entries.find((entry) => !entry.item.pinned) ??
+    entries.find((entry) => props.unreadKeys.has(entry.key)) ??
     entries[0]
+
+  useEffect(() => {
+    selectedEntry.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [selected?.key])
 
   if (!selected) {
     return (
@@ -163,7 +168,7 @@ export function AnnouncementList(props: AnnouncementListProps) {
               </h3>
             )}
             <Button
-              ref={entry.key === props.initialKey ? popupEntry : undefined}
+              ref={entry === selected ? selectedEntry : undefined}
               variant='ghost'
               aria-current={entry === selected}
               onClick={() => {

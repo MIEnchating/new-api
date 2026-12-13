@@ -143,6 +143,8 @@ func TestMain(m *testing.M) {
 	if err := db.AutoMigrate(
 		&Task{},
 		&User{},
+		&Team{},
+		&TeamMember{},
 		&UserSession{},
 		&AuthFlow{},
 		&ExternalIdentityClaim{},

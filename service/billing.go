@@ -163,7 +163,7 @@ func settleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 		return postConsumeQuota(relayInfo, quotaDelta, relayInfo.FinalPreConsumedQuota, true, chargeKey)
 	}
 	if relayInfo.BillingSource != BillingSourceSubscription && chargeKey != "" && actualQuota > 0 {
-		_, err := model.CommitWalletUsage(relayInfo.UserId, 0, actualQuota, chargeKey, nil)
+		_, err := model.CommitWalletUsage(relayInfo.WalletUserID(), 0, actualQuota, chargeKey, nil)
 		return err
 	}
 	return nil

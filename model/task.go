@@ -112,6 +112,7 @@ func (m Properties) Value() (driver.Value, error) {
 }
 
 type TaskPrivateData struct {
+	WalletOwnerID  int    `json:"wallet_owner_id,omitempty"`
 	Key            string `json:"key,omitempty"`
 	UpstreamTaskID string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
 	ResultURL      string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
@@ -266,7 +267,7 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 		// The submit presenter and report still have the in-memory result.
 		p.ResultURL = ""
 	}
-	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
+	if p.WalletOwnerID == 0 && p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
 		p.Execution == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
@@ -296,7 +297,7 @@ type SyncTaskQueryParams struct {
 
 func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) *Task {
 	properties := Properties{}
-	privateData := TaskPrivateData{}
+	privateData := TaskPrivateData{WalletOwnerID: relayInfo.WalletOwnerID}
 	if relayInfo != nil && relayInfo.ChannelMeta != nil {
 		// A New API channel may rotate between several gateway tokens, so the
 		// task keeps the key that submitted it and polls with the same identity.
@@ -644,7 +645,7 @@ func (t *Task) CompleteWalletTask(fromStatus TaskStatus, actualQuota int) (bool,
 	}
 	reserved := t.Quota
 	t.Quota = actualQuota
-	won, err := CommitWalletUsage(t.UserId, actualQuota-reserved, actualQuota, "task:"+t.TaskID, func(tx *gorm.DB) (bool, error) {
+	won, err := CommitWalletUsage(t.WalletUserID(), actualQuota-reserved, actualQuota, "task:"+t.TaskID, func(tx *gorm.DB) (bool, error) {
 		return t.updateWithStatus(tx, fromStatus)
 	})
 	if err != nil || !won {
@@ -747,4 +748,12 @@ func (t *Task) ToOpenAIVideo() *dto.OpenAIVideo {
 		}
 	}
 	return openAIVideo
+}
+
+// WalletUserID preserves the original payer across disablement or disbanding.
+func (t *Task) WalletUserID() int {
+	if t.PrivateData.WalletOwnerID > 0 {
+		return t.PrivateData.WalletOwnerID
+	}
+	return t.UserId
 }

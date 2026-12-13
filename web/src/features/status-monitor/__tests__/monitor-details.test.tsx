@@ -59,7 +59,7 @@ describe('monitor request statistics', () => {
       screen.queryByText('No request group matches this monitor.')
     ).not.toBeInTheDocument()
     expect(
-      screen.queryByText('No requests recorded in the past hour.')
+      screen.queryByText('No requests recorded in the past 30 minutes.')
     ).not.toBeInTheDocument()
   })
 
@@ -72,11 +72,19 @@ describe('monitor request statistics', () => {
     )
   })
 
-  it('a matched group without samples explains the measured time window', async () => {
-    renderDetails(emptyStats)
+  it('ignores older hourly samples when the last 30 minutes are empty', async () => {
+    renderDetails({
+      ...emptyStats,
+      '1h': {
+        ...emptyWindow,
+        has_data: true,
+        request_count: 1,
+        failure_count: 1,
+      },
+    })
     await waitFor(() =>
       expect(
-        screen.getByText('No requests recorded in the past hour.')
+        screen.getByText('No requests recorded in the past 30 minutes.')
       ).toBeVisible()
     )
   })

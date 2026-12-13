@@ -620,14 +620,21 @@ func GetUptimeKumaStatus(c *gin.Context) {
 	})
 }
 
+type siteRequestWindows struct {
+	FiveMinutes   perfmetrics.RequestWindowStats `json:"5m"`
+	ThirtyMinutes perfmetrics.RequestWindowStats `json:"30m"`
+}
+
 func getSiteRequestStatus(c *gin.Context) {
 	stats, err := defaultSiteRequestStatsLoader.load(c.Request.Context(), perfmetrics.QueryRecentRequestStatus)
 	if err != nil {
 		common.SysError("failed to load recent relay request statistics: " + err.Error())
 	}
 	groups := make([]UptimeGroupResult, 0, len(stats.ByGroup))
+	byGroup := make(map[string]siteRequestWindows, len(stats.ByGroup))
 	for group, value := range stats.ByGroup {
-		monitor := Monitor{Name: group, Group: group, Status: -1, Uptime: value.OneHour.SuccessRate / 100}
+		byGroup[group] = siteRequestWindows{FiveMinutes: value.FiveMinutes, ThirtyMinutes: value.ThirtyMinutes}
+		monitor := Monitor{Name: group, Group: group, Status: -1, Uptime: value.ThirtyMinutes.SuccessRate / 100}
 		if value.FiveMinutes.HasData {
 			monitor.Uptime5m = float64Ptr(value.FiveMinutes.SuccessRate / 100)
 			ping := int(value.FiveMinutes.AvgLatencyMs)
@@ -641,10 +648,7 @@ func getSiteRequestStatus(c *gin.Context) {
 		}
 		if value.ThirtyMinutes.HasData {
 			monitor.Uptime30m = float64Ptr(value.ThirtyMinutes.SuccessRate / 100)
-		}
-		if value.OneHour.HasData {
-			monitor.Uptime1h = float64Ptr(value.OneHour.SuccessRate / 100)
-			monitor.LastChecked = time.Unix(value.OneHour.LastRequestAt, 0).UTC().Format(time.RFC3339)
+			monitor.LastChecked = time.Unix(value.ThirtyMinutes.LastRequestAt, 0).UTC().Format(time.RFC3339)
 		}
 		for i := len(value.Samples) - 1; i >= 0; i-- {
 			sample := value.Samples[i]
@@ -661,7 +665,8 @@ func getSiteRequestStatus(c *gin.Context) {
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].CategoryName < groups[j].CategoryName })
 	c.JSON(http.StatusOK, gin.H{
-		"success": true, "message": "", "data": groups, "request_stats": stats,
-		"degraded": err != nil, "request_stats_unavailable": err != nil,
+		"success": true, "message": "", "data": groups,
+		"request_stats": gin.H{"5m": stats.FiveMinutes, "30m": stats.ThirtyMinutes, "by_group": byGroup},
+		"degraded":      err != nil, "request_stats_unavailable": err != nil,
 	})
 }

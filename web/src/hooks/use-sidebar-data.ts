@@ -20,6 +20,7 @@ import {
   Activity,
   BarChart3,
   Box,
+  Clapperboard,
   ClipboardList,
   CreditCard,
   Gift,
@@ -107,6 +108,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: FlaskConical,
           },
           {
+            title: t('Video Studio'),
+            url: '/video-studio',
+            icon: Clapperboard,
+          },
+          {
             title: t('Chat'),
             icon: MessageSquare,
             type: 'chat-presets',
@@ -187,6 +193,11 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('Security & Access'),
             url: '/security',
             icon: ShieldCheck,
+          },
+          {
+            title: t('Team management'),
+            url: '/teams',
+            icon: Users,
           },
           {
             title: t('Referral Program'),

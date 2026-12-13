@@ -13,12 +13,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/setting/console_setting"
 )
 
 const (
@@ -143,10 +143,17 @@ type ModelDetectionResult struct {
 
 func (input ModelDetectionRequest) Validate() error {
 	if strings.TrimSpace(input.Model) != input.Model || input.Model == "" || len(input.Model) > 255 ||
-		strings.TrimSpace(input.Group) != input.Group || input.Group == "" || len(input.Group) > 255 ||
+		strings.TrimSpace(input.Group) != input.Group || len(input.Group) > 255 ||
 		strings.ContainsAny(input.Model+input.Group, "\r\n\x00") || input.protocol() == "" ||
-		len(input.APIURL) > 500 || len(input.APIKey) > 256 || strings.ContainsAny(input.APIKey, "\r\n\x00") ||
-		(input.APIURL == "") != (input.APIKey == "") {
+		len(input.APIURL) > 500 || len(input.APIKey) > 1024 || strings.ContainsAny(input.APIKey, "\r\n\x00") ||
+		strings.TrimSpace(input.APIKey) != input.APIKey {
+		return ErrModelDetectionInput
+	}
+	if input.APIURL == "" {
+		if input.Group == "" || input.APIKey != "" {
+			return ErrModelDetectionInput
+		}
+	} else if input.Group != "" || input.APIKey == "" {
 		return ErrModelDetectionInput
 	}
 	switch input.Effort {
@@ -171,52 +178,60 @@ func (input ModelDetectionRequest) Validate() error {
 	return nil
 }
 
-// ModelDetectionAPIAddress resolves a configured API Info entry to the chosen protocol.
-// The submitted value selects an administrator-configured URL, never an arbitrary target.
-func ModelDetectionAPIAddress(address, endpoint string) (*url.URL, error) {
-	if !console_setting.GetConsoleSetting().ApiInfoEnabled || common.TLSInsecureSkipVerify {
+// ModelDetectionAddressRelay uses the supplied provider key only for the selected
+// HTTPS endpoint. Enforce public IPs at dial time even if site fetch rules are relaxed.
+func ModelDetectionAddressRelay(input ModelDetectionRequest) (*httputil.ReverseProxy, error) {
+	target, err := url.Parse(input.APIURL)
+	if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil ||
+		strings.ContainsAny(input.APIURL, "?#%\\") || target.RawPath != "" || strings.HasSuffix(target.Host, ":") ||
+		strings.EqualFold(strings.TrimSuffix(target.Hostname(), "."), "localhost") || input.protocol() == "" {
 		return nil, ErrModelDetectionInput
 	}
-	for _, item := range console_setting.GetApiInfo() {
-		configured, _ := item["url"].(string)
-		configured = strings.TrimRight(strings.TrimSpace(configured), "/")
-		if address == "" || address != configured {
-			continue
+	port := 443
+	if target.Port() != "" {
+		port, err = strconv.Atoi(target.Port())
+		if err != nil {
+			return nil, ErrModelDetectionInput
 		}
-		target, err := url.Parse(configured)
-		if err != nil || target.Scheme != "https" || target.Hostname() == "" || target.User != nil ||
-			target.RawQuery != "" || target.ForceQuery || target.Fragment != "" || target.RawPath != "" {
+	}
+	policy, enabled, err := currentFetchProtection()
+	if err != nil {
+		return nil, ErrModelDetectionInput
+	}
+	if !enabled {
+		policy = &common.SSRFProtection{AllowedPorts: []int{443, 8443}}
+	}
+	policy.AllowPrivateIp = false
+	if policy.ValidateNetworkTarget(target.Hostname(), port) != nil {
+		return nil, ErrModelDetectionInput
+	}
+
+	basePath := strings.TrimRight(target.Path, "/")
+	for segment := range strings.SplitSeq(basePath, "/") {
+		if segment == "." || segment == ".." {
+			return nil, ErrModelDetectionInput
+		}
+	}
+	for _, path := range []string{ModelDetectionChatEndpoint, ModelDetectionResponsesEndpoint, ModelDetectionMessagesEndpoint} {
+		if prefix, found := strings.CutSuffix(basePath, strings.TrimPrefix(path, "/v1")); found {
+			basePath = prefix
 			break
 		}
-		basePath := target.Path
-		for _, path := range []string{ModelDetectionChatEndpoint, ModelDetectionResponsesEndpoint, ModelDetectionMessagesEndpoint} {
-			if prefix, found := strings.CutSuffix(basePath, strings.TrimPrefix(path, "/v1")); found {
-				basePath = prefix
-				break
-			}
-		}
-		if basePath == "" {
-			basePath = "/v1"
-		}
-		target.Path = basePath + strings.TrimPrefix(endpoint, "/v1")
-		return target, nil
 	}
-	return nil, ErrModelDetectionInput
-}
-
-// ModelDetectionAddressRelay forwards the CLI probes to an approved address.
-// ReverseProxy uses RoundTrip directly so a redirect cannot forward the API key.
-func ModelDetectionAddressRelay(target *url.URL, key string, endpoint string) http.Handler {
+	if basePath == "" {
+		basePath = "/v1"
+	}
+	target.Path = basePath + strings.TrimPrefix(input.Endpoint, "/v1")
 	return &httputil.ReverseProxy{
-		Transport: GetSSRFProtectedHTTPClient().Transport,
+		Transport: newPublicHTTPSClient(*policy).Transport,
 		Rewrite: func(request *httputil.ProxyRequest) {
 			address := *target
 			request.Out.URL = &address
 			request.Out.Host = target.Host
-			if endpoint == ModelDetectionMessagesEndpoint {
-				request.Out.Header.Set("X-Api-Key", key)
+			if input.Endpoint == ModelDetectionMessagesEndpoint {
+				request.Out.Header.Set("X-Api-Key", input.APIKey)
 			} else {
-				request.Out.Header.Set("Authorization", "Bearer "+key)
+				request.Out.Header.Set("Authorization", "Bearer "+input.APIKey)
 			}
 		},
 		ModifyResponse: func(response *http.Response) error {
@@ -229,7 +244,7 @@ func ModelDetectionAddressRelay(target *url.URL, key string, endpoint string) ht
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
 			w.WriteHeader(http.StatusBadGateway)
 		},
-	}
+	}, nil
 }
 
 func (input ModelDetectionRequest) protocol() string {

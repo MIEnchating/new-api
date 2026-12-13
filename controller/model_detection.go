@@ -92,16 +92,33 @@ func RunModelDetection(relay http.Handler) gin.HandlerFunc {
 			writeModelDetectionError(c, service.ErrModelDetectionInput)
 			return
 		}
-		userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-		groups := []string{input.Group}
-		if input.Group == "auto" && service.GroupInUserUsableGroups(userGroup, input.Group) {
-			groups = service.GetUserAutoGroup(userGroup)
-		} else if !service.IsUserSelectableGroup(userGroup, input.Group) {
-			groups = nil
-		}
-		if !slices.Contains(service.GetGroupsEnabledModels(groups), input.Model) {
-			common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("This model is unavailable in the selected group."))
-			return
+		var runRelay http.Handler
+		if input.APIURL != "" {
+			runRelay, err = service.ModelDetectionAddressRelay(input)
+			if err != nil {
+				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("This API address is unavailable for model detection."))
+				return
+			}
+		} else {
+			userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+			groups := []string{input.Group}
+			if input.Group == "auto" && service.GroupInUserUsableGroups(userGroup, input.Group) {
+				groups = service.GetUserAutoGroup(userGroup)
+			} else if !service.IsUserSelectableGroup(userGroup, input.Group) {
+				groups = nil
+			}
+			if !slices.Contains(service.GetGroupsEnabledModels(groups), input.Model) {
+				common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("This model is unavailable in the selected group."))
+				return
+			}
+
+			relayIdentity := modelDetectionRelayIdentity{session: identity, group: input.Group}
+			clientAddress := net.JoinHostPort(c.ClientIP(), "0")
+			runRelay = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				// The browser's authenticated identity stays in this process.
+				r.RemoteAddr = clientAddress
+				relay.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), modelDetectionRelayKey{}, relayIdentity)))
+			})
 		}
 
 		var challenges []service.ModelDetectionChallenge
@@ -113,37 +130,6 @@ func RunModelDetection(relay http.Handler) gin.HandlerFunc {
 			}
 		}
 
-		relayIdentity := modelDetectionRelayIdentity{session: identity, group: input.Group}
-		clientAddress := net.JoinHostPort(c.ClientIP(), "0")
-		var runRelay http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// The browser's authenticated identity stays in this process.
-			r.RemoteAddr = clientAddress
-			relay.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), modelDetectionRelayKey{}, relayIdentity)))
-		})
-		if input.APIURL != "" {
-			target, err := service.ModelDetectionAPIAddress(input.APIURL, input.Endpoint)
-			if err != nil {
-				common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("This API address is unavailable for model detection."))
-				return
-			}
-			key := strings.TrimPrefix(input.APIKey, "sk-")
-			token, err := model.ValidateUserToken(key)
-			if err != nil || token == nil || token.UserId != identity.UserID || token.IsManxueTestToken() ||
-				subtle.ConstantTimeCompare([]byte(token.Key), []byte(key)) != 1 {
-				common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Use an active API key for the selected group."))
-				return
-			}
-			tokenGroup := token.Group
-			if tokenGroup == "" {
-				tokenGroup = userGroup
-			}
-			if token.GroupRouteConfig != "" || tokenGroup != input.Group ||
-				(token.ModelLimitsEnabled && !middleware.TokenModelLimitAllows(token.GetModelLimitsMap(), input.Model)) {
-				common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Use an active API key for the selected group."))
-				return
-			}
-			runRelay = service.ModelDetectionAddressRelay(target, input.APIKey, input.Endpoint)
-		}
 		response, err := service.RunModelDetection(c.Request.Context(), input, challenges, runRelay)
 		if err != nil {
 			writeModelDetectionError(c, err)

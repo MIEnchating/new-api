@@ -190,7 +190,7 @@ function SampleCard(props: {
             </p>
           )}
         </Collapsible>
-        <div className='mt-auto space-y-1.5'>
+        <div className='flex grow flex-col gap-1.5'>
           <h4 className='text-muted-foreground text-xs font-medium'>
             {t('Sample response')}
           </h4>
@@ -202,7 +202,7 @@ function SampleCard(props: {
               {sample.text}
             </pre>
           ) : (
-            <div className='text-muted-foreground flex min-h-16 items-center justify-center gap-2 rounded-md border border-dashed px-3 text-center text-xs'>
+            <div className='text-muted-foreground flex min-h-16 grow items-center justify-center gap-2 rounded-md border border-dashed px-3 text-center text-xs'>
               {!sample && (
                 <MessageSquareDashed className='size-4' aria-hidden='true' />
               )}
@@ -242,7 +242,7 @@ export function DetectionSamples(props: {
   return (
     <section
       aria-labelledby={titleId}
-      className='@container/samples space-y-2.5'
+      className='@container/samples flex grow flex-col gap-2.5'
     >
       <h2
         id={titleId}
@@ -291,7 +291,7 @@ export function DetectionSamples(props: {
           {props.tokenizer}
         </Accordion>
       ) : (
-        <div className='grid gap-3 @2xl/samples:grid-cols-3'>
+        <div className='grid grow gap-3 @2xl/samples:grid-cols-3'>
           {sampleCards.map(({ key, ...card }) => (
             <SampleCard key={key} {...card} />
           ))}

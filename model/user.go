@@ -77,6 +77,7 @@ func resolveUserSortOptions(sortOptions []UserSortOptions) UserSortOptions {
 // User if you add sensitive fields, don't forget to clean them in setupLogin function.
 // Otherwise, the sensitive information will be saved on local storage in plain text!
 type User struct {
+	TeamID               int                        `json:"-" gorm:"not null;default:0;<-:create"`
 	Id                   int                        `json:"id"`
 	Username             string                     `json:"username" gorm:"unique;index" validate:"max=20"`
 	Password             string                     `json:"password" gorm:"not null;" validate:"min=8,max=128"`
@@ -117,6 +118,7 @@ type User struct {
 func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
 		Id:          user.Id,
+		TeamID:      user.TeamID,
 		Group:       user.Group,
 		Quota:       user.Quota,
 		Status:      user.Status,
@@ -285,6 +287,7 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 	defaultConfig["personal"] = map[string]any{
 		"enabled":   true,
 		"topup":     true,
+		"teams":     true,
 		"affiliate": true,
 		"lottery":   true,
 		"personal":  true,
@@ -586,11 +589,25 @@ func GetSelfUserById(id int) (*User, error) {
 		// The legacy aff_count only tracked registrations that paid a reward.
 		"(SELECT COUNT(*) FROM users AS invitees WHERE invitees.inviter_id = users.id) AS aff_count",
 		"aff_quota", "aff_history", "inviter_id", "linux_do_id", "setting",
-		"stripe_customer", "auth_version",
+		"stripe_customer", "auth_version", "team_id",
 		"CASE WHEN password <> '' THEN 1 ELSE 0 END AS has_password",
 	}).First(&profile, "id = ?", id).Error
+	if err != nil {
+		return nil, err
+	}
+	if profile.TeamID != 0 {
+		user, err := GetUserCache(id)
+		if err != nil {
+			return nil, err
+		}
+		profile.Quota = user.Quota
+		profile.AffCode = ""
+		if user.Status != common.UserStatusEnabled {
+			profile.Status = common.UserStatusDisabled
+		}
+	}
 	profile.User.HasPassword = profile.HasPassword
-	return &profile.User, err
+	return &profile.User, nil
 }
 
 func GetUserIdByAffCode(affCode string) (int, error) {
@@ -598,7 +615,7 @@ func GetUserIdByAffCode(affCode string) (int, error) {
 		return 0, errors.New("affiliate code is empty")
 	}
 	var user User
-	err := DB.Select("id").First(&user, "aff_code = ?", affCode).Error
+	err := DB.Select("id").First(&user, "aff_code = ? AND team_id = 0", affCode).Error
 	return user.Id, err
 }
 
@@ -1084,6 +1101,9 @@ func (user *User) delete(identity *AuthSessionIdentity) (int64, error) {
 		if err != nil {
 			return err
 		}
+		if err := deleteUserTeams(tx, user.Id); err != nil {
+			return err
+		}
 		return tx.Delete(user).Error
 	}); err != nil {
 		return 0, err
@@ -1120,6 +1140,9 @@ func (user *User) HardDelete() (int64, error) {
 			}
 		}
 		if err := deleteUserAuthenticationData(tx, user.Id); err != nil {
+			return err
+		}
+		if err := deleteUserTeams(tx, user.Id); err != nil {
 			return err
 		}
 		return tx.Unscoped().Delete(user).Error

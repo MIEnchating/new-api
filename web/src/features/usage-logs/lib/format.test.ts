@@ -30,7 +30,7 @@ import {
   getLoginMethodLabel,
   getOptionKeyLabel,
   getSecondFactorMethodLabel,
-  getThroughputMetrics,
+  getTokensPerSecond,
   getUpstreamRequestIds,
   humanizeAuditIdentifier,
   isDuplicateLogDiagnosticMessage,
@@ -115,18 +115,18 @@ describe('usage log cache rate', () => {
 })
 
 describe('usage log throughput', () => {
-  test('calculates end-to-end and model-generation rates from timing data', () => {
-    expect(getThroughputMetrics(1269, 27, 2400)).toEqual({
-      endToEnd: 47,
-      modelGeneration: 1269 / 24.6,
-    })
+  test('divides output tokens by total seconds before rounding for display', () => {
+    expect(getTokensPerSecond(19, 2)).toBe(9.5)
   })
 
-  test('does not report model-generation rate when first-token timing is unavailable', () => {
-    expect(getThroughputMetrics(19, 2)).toEqual({
-      endToEnd: 9.5,
-      modelGeneration: null,
-    })
+  test.each([
+    [0, 2],
+    [19, 0],
+    [19, -1],
+    [Number.NaN, 2],
+    [19, Infinity],
+  ])('omits throughput for %s tokens in %s seconds', (tokens, seconds) => {
+    expect(getTokensPerSecond(tokens, seconds)).toBeNull()
   })
 })
 

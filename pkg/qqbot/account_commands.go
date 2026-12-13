@@ -32,10 +32,8 @@ func accountCommand(text string) (string, string) {
 			return "admission", argument
 		case "余额", "餘額", "我的余额", "我的餘額", "balance":
 			return "balance", argument
-		case "用量", "usage":
+		case "用量", "今日用量", "usage":
 			return "usage", argument
-		case "今日用量":
-			return "today", argument
 		case "签到", "簽到", "checkin":
 			return "checkin", argument
 		case "抽奖", "抽獎", "lottery":
@@ -123,7 +121,7 @@ func (b *Bot) accountReply(ctx context.Context, event groupMessage, command, arg
 		}
 		return botText(i18n.MsgQQBotBindGroupReceipt, map[string]any{"Code": code})
 	}
-	if command == "usage" || command == "today" {
+	if command == "usage" {
 		return botText(i18n.MsgQQBotQueriesWebsite)
 	}
 	drawCount := 1
@@ -134,6 +132,9 @@ func (b *Bot) accountReply(ctx context.Context, event groupMessage, command, arg
 			return botText(i18n.MsgQQBotLotteryUsage, map[string]any{"Max": model.MaxLotteryDrawCount})
 		}
 	} else if command != "admission" && argument != "" {
+		if !b.commandEnabled(event.Private, "menu") {
+			return botText(i18n.MsgQQBotAccountUnavailable)
+		}
 		return botText(i18n.MsgQQBotUnknownCommand)
 	}
 	openID := event.Author.OpenID
@@ -165,9 +166,15 @@ func (b *Bot) accountReply(ctx context.Context, event groupMessage, command, arg
 		user, err = model.GetQQBotGroupUser(b.appID, event.GroupID, openID)
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && user.Status != common.UserStatusEnabled) {
+		if !b.commandEnabled(event.Private, "bind") {
+			return unavailable
+		}
 		return botText(i18n.MsgQQBotGroupBindingRequired)
 	}
 	if err != nil {
+		return unavailable
+	}
+	if user.TeamID != 0 && command != "balance" {
 		return unavailable
 	}
 	switch command {

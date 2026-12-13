@@ -22,7 +22,6 @@ import { useTranslation } from 'react-i18next'
 
 import { ErrorState } from '@/components/error-state'
 import { GroupBadge } from '@/components/group-badge'
-import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
@@ -33,6 +32,7 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { IntelligenceCardLoading } from './intelligence-card-loading'
 import { IntelligenceExternalResult } from './intelligence-external-result'
 import { getIntelligenceQuestionName } from './intelligence-labels'
 import { IntelligencePreview } from './intelligence-preview'
@@ -79,6 +79,14 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
   }
   const hasPreview =
     channel && (channel.has_html || (!error && !channel.external_result))
+  const showProgress = active && !channel && !error
+  const pending = props.status === 'pending'
+  const completedCount = !channel && props.counts && props.counts.total > 0 && (
+    <span className='tabular-nums'>
+      {formatNumber(props.counts.processed, locale)} /{' '}
+      {formatNumber(props.counts.total, locale)}
+    </span>
+  )
   const assessment = channel?.external_result
   const localFallback = channel?.fallback_source === 'local'
   let ribbonLabel = statusLabel
@@ -165,7 +173,8 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
           {props.fallback && !hasPreview && (
             <Badge variant='secondary'>{t('Previous result')}</Badge>
           )}
-          {!hasPreview && !props.fallback && (
+          {showProgress && completedCount}
+          {!showProgress && !hasPreview && !props.fallback && (
             <Badge
               variant={props.status === 'failed' ? 'destructive' : 'secondary'}
               className='shrink-0 text-[10px]'
@@ -224,12 +233,7 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
                 {throughput.replace(/ t\/s$/, '')}
               </span>
             )}
-          {!channel && props.counts && props.counts.total > 0 && (
-            <span>
-              {formatNumber(props.counts.processed, locale)} /{' '}
-              {formatNumber(props.counts.total, locale)}
-            </span>
-          )}
+          {!showProgress && completedCount}
         </div>
         {props.fallback && (
           <p className='text-muted-foreground text-xs' role='status'>
@@ -242,88 +246,88 @@ export const IntelligenceResultCard = memo(function IntelligenceResultCard(
         aria-busy={active}
         className='bg-muted/30 relative aspect-[4/3] shrink-0 overflow-hidden'
       >
-        {channel && hasPreview ? (
-          <div className='absolute inset-0 overflow-hidden'>
-            <IntelligencePreview
-              variant='gallery'
-              version={channel.revision || displayTask.retry?.revision}
-              taskId={displayTask.task_id}
-              channelId={channel.channel_id}
-              group={channel.group}
-              model={channel.model}
-              questionIndex={channel.question_index}
-              label={
-                assessment || error || localFallback ? (
-                  <>
-                    <span className='block'>{previewLabel}</span>
-                    {localFallback && (
-                      <span className='mt-2 block'>
-                        {t('Local question bank')}
-                      </span>
-                    )}
-                    {assessment && (
-                      <span className='mt-2 block'>
-                        {t('Manxue AI')} · {ribbonLabel}
-                      </span>
-                    )}
-                    {error && (
-                      <span className='text-destructive block'>{t(error)}</span>
-                    )}
-                  </>
-                ) : (
-                  previewLabel
-                )
-              }
-            />
-            {(assessment || error || localFallback) && (
-              <span className='pointer-events-none absolute top-0 right-0 z-10 size-28 overflow-hidden'>
-                <span
-                  className={cn(
-                    'absolute top-8 -right-9 w-40 rotate-45 px-8 py-1 text-center text-[10px] leading-tight font-semibold shadow-sm',
-                    ribbonColor
-                  )}
-                >
-                  {ribbonLabel}
-                </span>
-              </span>
-            )}
-          </div>
-        ) : (
-          <div
-            className='absolute inset-0 flex flex-col overflow-auto p-4 pb-10'
-            role={error && !props.fallback ? 'alert' : undefined}
-          >
-            {channel?.external_result && (!error || props.fallback) ? (
-              <IntelligenceExternalResult
-                result={channel.external_result}
-                className='shrink-0'
-              />
-            ) : active && !error ? (
-              <LoadingState message={statusLabel} className='min-h-0 flex-1' />
-            ) : (
-              <div className='my-auto'>
-                <ErrorState
-                  title={
-                    error
-                      ? t('Failed')
-                      : t('Intelligence test returned no output')
-                  }
-                  description={error ? t(error) : undefined}
-                  className='min-h-0 gap-2 p-0 [overflow-wrap:anywhere] [&_[data-slot=empty-description]]:text-xs'
-                />
-              </div>
-            )}
-          </div>
+        {showProgress && (
+          <IntelligenceCardLoading
+            pending={pending}
+            label={statusLabel}
+            progressLabel={`${t('Progress')}: ${props.group} · ${props.model}`}
+            value={pending ? (percent ?? 0) : percent || null}
+          />
         )}
-        {!channel && !error && (active || percent !== null) && (
+        {!showProgress &&
+          (channel && hasPreview ? (
+            <div className='absolute inset-0 overflow-hidden'>
+              <IntelligencePreview
+                variant='gallery'
+                version={channel.revision || displayTask.retry?.revision}
+                taskId={displayTask.task_id}
+                channelId={channel.channel_id}
+                group={channel.group}
+                model={channel.model}
+                questionIndex={channel.question_index}
+                label={
+                  error || localFallback ? (
+                    <>
+                      <span className='block'>{previewLabel}</span>
+                      {localFallback && (
+                        <span className='mt-2 block'>
+                          {t('Local question bank')}
+                        </span>
+                      )}
+                      {error && (
+                        <span className='text-destructive block'>
+                          {t(error)}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    previewLabel
+                  )
+                }
+              />
+              {(assessment || error || localFallback) && (
+                <span className='pointer-events-none absolute top-0 right-0 z-10 size-28 overflow-hidden'>
+                  <span
+                    className={cn(
+                      'absolute top-8 -right-9 w-40 rotate-45 px-8 py-1 text-center text-[10px] leading-tight font-semibold shadow-sm',
+                      ribbonColor
+                    )}
+                  >
+                    {ribbonLabel}
+                  </span>
+                </span>
+              )}
+            </div>
+          ) : (
+            <div
+              className='absolute inset-0 flex flex-col overflow-auto p-4 pb-10'
+              role={error && !props.fallback ? 'alert' : undefined}
+            >
+              {channel?.external_result && (!error || props.fallback) ? (
+                <IntelligenceExternalResult
+                  result={channel.external_result}
+                  className='shrink-0'
+                />
+              ) : (
+                <div className='my-auto'>
+                  <ErrorState
+                    title={
+                      error
+                        ? t('Failed')
+                        : t('Intelligence test returned no output')
+                    }
+                    description={error ? t(error) : undefined}
+                    className='min-h-0 gap-2 p-0 [overflow-wrap:anywhere] [&_[data-slot=empty-description]]:text-xs'
+                  />
+                </div>
+              )}
+            </div>
+          ))}
+        {!active && !channel && !error && percent !== null && (
           <Progress
-            value={
-              props.status === 'running' && (percent === null || percent === 0)
-                ? null
-                : (percent ?? 0)
-            }
+            value={percent}
             aria-label={`${t('Progress')}: ${props.group} · ${props.model}`}
-            className='absolute inset-x-4 bottom-4 [&_[data-slot=progress-indicator][data-indeterminate]]:w-1/3 [&_[data-slot=progress-indicator][data-indeterminate]]:motion-safe:animate-[intelligence-progress_1.4s_ease-in-out_infinite_alternate] [&_[data-slot=progress-track]]:h-1.5'
+            className='absolute inset-x-4 bottom-4'
           />
         )}
       </div>

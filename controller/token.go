@@ -719,7 +719,11 @@ func GetTokenUsage(c *gin.Context) {
 	var userQuota, userUsedQuota int
 	// 用户额度只在令牌允许时返回；IP 白名单已由 TokenAuthReadOnly 检查。
 	if token.AllowUserQuotaQuery {
-		userQuota, err = model.GetUserQuota(token.UserId, false)
+		payerID := common.GetContextKeyInt(c, constant.ContextKeyWalletOwnerID)
+		if payerID == 0 {
+			payerID = token.UserId
+		}
+		userQuota, err = model.GetUserQuota(payerID, false)
 		if err == nil {
 			userUsedQuota, err = model.GetUserUsedQuota(token.UserId)
 		}

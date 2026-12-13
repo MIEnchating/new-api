@@ -107,21 +107,88 @@ type commandButton struct {
 	needsArgument bool
 }
 
+type menuCommand struct {
+	name     string
+	usageKey string
+}
+
+var accountMenu = []menuCommand{
+	{"balance", i18n.MsgQQBotHelpBalance},
+	{"checkin", i18n.MsgQQBotHelpCheckin},
+	{"lottery", i18n.MsgQQBotHelpLottery},
+}
+
+func (b *Bot) replyPrivateHelp(ctx context.Context, event groupMessage) {
+	var items, lines []string
+	if b.commandEnabled(true, "bind") {
+		items = append(items, botText(i18n.MsgQQBotHelpBind))
+	}
+	for _, item := range accountMenu {
+		if b.commandEnabled(true, item.name) {
+			items = append(items, botText(item.usageKey))
+		}
+	}
+	if len(items) > 0 {
+		lines = append(lines, strings.Join(items, " · "))
+	}
+	if len(b.admissionGroups) != 0 && b.commandEnabled(true, "admission") {
+		lines = append(lines, botText(i18n.MsgQQBotAdmissionHelp))
+	}
+	if len(lines) > 0 {
+		b.reply(ctx, event, strings.Join(lines, "\n"))
+	}
+}
+
 func (b *Bot) replyGroupHelp(ctx context.Context, event groupMessage) {
 	title := botText(i18n.MsgQQBotHelp)
-	hint := botText(i18n.MsgQQBotMenuBinding)
-	if b.chatModel != "" {
-		hint += " " + botText(i18n.MsgQQBotHelpChat)
+	var hints []string
+	if b.commandEnabled(false, "bind") {
+		hints = append(hints, botText(i18n.MsgQQBotMenuBinding))
 	}
+	if b.chatModel != "" {
+		hints = append(hints, botText(i18n.MsgQQBotHelpChat))
+	}
+	var sections [][]menuCommand
+	if b.gateway != nil {
+		sections = append(sections, []menuCommand{
+			{"status", i18n.MsgQQBotHelpStatus},
+			{"models", i18n.MsgQQBotHelpModels},
+			{"price", i18n.MsgQQBotHelpPrice},
+		})
+	}
+	sections = append(sections, accountMenu)
 	var rows [][]commandButton
 	lines := []string{title}
-	if b.gateway != nil {
-		rows = append(rows, []commandButton{{label: "状态"}, {label: "模型"}, {label: "价格", needsArgument: true}})
-		lines = append(lines, botText(i18n.MsgQQBotHelpSiteQueries))
+	for _, section := range sections {
+		var buttons []commandButton
+		var examples []string
+		for _, item := range section {
+			if !b.commandEnabled(false, item.name) {
+				continue
+			}
+			usage := botText(item.usageKey)
+			label, _, _ := strings.Cut(usage, " ")
+			buttons = append(buttons, commandButton{label: label, needsArgument: item.name == "price"})
+			examples = append(examples, usage)
+		}
+		if len(buttons) > 0 {
+			rows = append(rows, buttons)
+			lines = append(lines, strings.Join(examples, " · "))
+		}
 	}
-	rows = append(rows, []commandButton{{label: "余额"}, {label: "签到"}, {label: "抽奖"}})
-	lines = append(lines, botText(i18n.MsgQQBotGroupAccountHelp), hint)
-	b.replyWithCommands(ctx, event, strings.Join(lines, "\n"), "**"+title+"**\n\n"+hint, rows)
+	markdown := "**" + title + "**"
+	if len(hints) > 0 {
+		hint := strings.Join(hints, " ")
+		lines = append(lines, hint)
+		markdown += "\n\n" + hint
+	}
+	if len(rows) == 0 {
+		if len(hints) > 0 {
+			b.reply(ctx, event, strings.Join(lines, "\n"))
+		}
+		return
+	}
+	b.replyWithCommands(ctx, event, strings.Join(lines, "\n"), markdown, rows)
 }
 
 func (b *Bot) replyWithCommands(ctx context.Context, event groupMessage, text, markdown string, rows [][]commandButton) {

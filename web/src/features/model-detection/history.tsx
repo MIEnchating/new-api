@@ -139,7 +139,7 @@ export function DetectionHistory(props: { records: DetectionHistoryRecord[] }) {
               </div>
               <div className='text-muted-foreground flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs'>
                 <span className='min-w-0 [overflow-wrap:anywhere]'>
-                  {selected.target.group} ·{' '}
+                  {selected.target.group || t('Custom address')} ·{' '}
                   <span className='font-mono'>{selected.target.endpoint}</span>
                 </span>
                 <span className='tabular-nums'>
@@ -218,7 +218,7 @@ export function DetectionHistory(props: { records: DetectionHistoryRecord[] }) {
                         {record.target.model}
                       </span>
                       <span className='text-muted-foreground block text-xs font-normal [overflow-wrap:anywhere]'>
-                        {record.target.group}
+                        {record.target.group || t('Custom address')}
                       </span>
                     </span>
                     <span className='text-muted-foreground text-xs font-normal tabular-nums'>

@@ -86,3 +86,33 @@ it('saves independent invoice switches and restores them with sidebar defaults',
   expect(management).toBeChecked()
   client.clear()
 })
+
+it('saves the Video Studio visibility switch and restores its default', async () => {
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const client = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  })
+  const user = userEvent.setup()
+  render(
+    <QueryClientProvider client={client}>
+      <SidebarSettings />
+    </QueryClientProvider>
+  )
+
+  const videoStudio = screen.getByRole('switch', { name: 'Video Studio' })
+  expect(videoStudio).toBeChecked()
+  await user.click(videoStudio)
+  await user.click(screen.getByRole('button', { name: 'Save sidebar modules' }))
+
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const request = put.mock.calls[0][1] as { key: string; value: string }
+  expect(JSON.parse(request.value)).toMatchObject({
+    chat: { video_studio: false },
+  })
+
+  await user.click(screen.getByRole('button', { name: 'Reset to default' }))
+  expect(videoStudio).toBeChecked()
+  client.clear()
+})

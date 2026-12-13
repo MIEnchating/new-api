@@ -464,7 +464,7 @@ func TestQQBotPersonalRepliesAndNotificationsUseSeparateTargets(t *testing.T) {
 	bot.deliverChannelNotice(channelNotice{id: 3, name: "Test channel", status: common.ChannelStatusAutoDisabled})
 	require.Len(t, sent, 3)
 	assert.Equal(t, outbound{"/v2/groups/allowed/messages", "group", i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotGroupBindingRequired)}, <-sent)
-	assert.Equal(t, outbound{"/v2/users/private-user/messages", "private", i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotPrivateHelp)}, <-sent)
+	assert.Equal(t, outbound{"/v2/users/private-user/messages", "private", "绑定 · 余额 · 签到 · 抽奖 [次数]"}, <-sent)
 	assert.Equal(t, outbound{"/v2/groups/other/messages", "", i18n.Translate(i18n.LangZhCN, i18n.MsgQQBotChannelFault, map[string]any{"Name": "Test channel"})}, <-sent)
 }
 
@@ -1296,4 +1296,114 @@ func TestQQBotStatusImage(t *testing.T) {
 			assert.Equal(t, cardRed, img.At(878, 192))
 		})
 	}
+}
+
+func TestQQBotCommandSettings(t *testing.T) {
+	r := &Runtime{storeKey: "test"}
+	disabled := []string{"group.balance", "private.lottery", "bind"}
+	input := SettingsUpdate{Revision: settingsRevision(""), PublicSettingsFields: PublicSettingsFields{AppID: testAppID, DisabledCommands: disabled}}
+	saved, err := r.PrepareUpdate("", input, 1)
+	require.NoError(t, err)
+	settings, err := r.Settings(saved)
+	require.NoError(t, err)
+	assert.Equal(t, disabled, settings.DisabledCommands)
+	input.Revision = settings.Revision
+	for _, invalid := range [][]string{{"private.status"}, {"group.price", "group.price"}, {"group.unknown"}} {
+		input.DisabledCommands = invalid
+		_, err = r.PrepareUpdate(saved, input, 1)
+		require.Error(t, err)
+	}
+	for _, tc := range []struct{ sent, want []string }{{nil, disabled}, {[]string{}, nil}} {
+		input.DisabledCommands = tc.sent
+		next, err := r.PrepareUpdate(saved, input, 1)
+		require.NoError(t, err)
+		updated, err := r.Settings(next)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, updated.DisabledCommands)
+	}
+}
+
+func TestQQBotDisabledCommands(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	type message struct {
+		Content  string
+		Keyboard struct {
+			Content struct {
+				Rows []struct {
+					Buttons []struct{ Action struct{ Data string } }
+				}
+			}
+		}
+	}
+	sent := make(chan message, 24)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/app/getAppAccessToken":
+			_, _ = io.WriteString(w, `{"access_token":"qq-token","expires_in":7200}`)
+		case "/v2/groups/allowed/messages", "/v2/users/user/messages":
+			var msg message
+			assert.NoError(t, common.DecodeJsonBody(r.Body, &msg))
+			sent <- msg
+			if len(msg.Keyboard.Content.Rows) > 0 {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":"ok"}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	input := SettingsUpdate{PublicSettingsFields: PublicSettingsFields{
+		Enabled: true, AppID: testAppID, Groups: "allowed", AdmissionGroups: "allowed",
+		DisabledCommands: []string{"group.balance", "group.usage", "group.status", "group.price", "group.lottery", "private.checkin", "private.admission", "bind"},
+	}, AppSecret: testSecret}
+	input.normalize()
+	cfg, err := input.compile("", "3000")
+	require.NoError(t, err)
+	cfg.gateway = gin.New()
+	cfg.chatModel, cfg.chatURL = "test", server.URL+"/chat"
+	bot := newBot(cfg, nil)
+	t.Cleanup(bot.Close)
+	bot.qqAPI = server.URL
+	bot.now = func() time.Time { return testTime }
+	send := func(kind, content string) {
+		data, err := common.Marshal(map[string]any{"op": 0, "t": kind, "d": map[string]any{
+			"id": kind + content, "group_openid": "allowed", "content": content,
+			"author": map[string]string{"member_openid": "member", "user_openid": "user"},
+		}})
+		require.NoError(t, err)
+		body := string(data)
+		ts, sig := signCallback(body, testTime)
+		require.Equal(t, http.StatusOK, performCallback(bot, body, testAppID, ts, sig).Code)
+		bot.jobs.Wait()
+	}
+	for _, text := range []string{"<@!bot> /CHANNELS default", "渠道狀態", "/價格 model", "/balance", "我的餘額", "今日用量", "抽奖 3", "绑定 abc"} {
+		send(groupAtMessageCreate, text)
+	}
+	send(groupMessageCreate, "/价格 example")
+	for _, text := range []string{"绑定", "/confirm-bind abc", "/CHECKIN", "入群"} {
+		send(privateMessageCreate, text)
+	}
+	require.Empty(t, sent)
+	send(groupAtMessageCreate, "菜单")
+	require.Len(t, sent, 2)
+	rows := (<-sent).Keyboard.Content.Rows
+	require.Len(t, rows, 2)
+	for i, want := range []string{"模型", "签到"} {
+		require.Len(t, rows[i].Buttons, 1)
+		assert.Equal(t, want, rows[i].Buttons[0].Action.Data)
+	}
+	assert.Equal(t, "机器人菜单\n模型 [关键词]\n签到\n@ 我即可提问。", (<-sent).Content)
+	send(privateMessageCreate, "帮助")
+	send(privateMessageCreate, "用量")
+	require.Len(t, sent, 2)
+	assert.Equal(t, "余额 · 抽奖 [次数]", (<-sent).Content)
+	assert.Equal(t, "请登录网站查看用量。", (<-sent).Content)
+	bot.disabledCommands = append(bot.disabledCommands, "group.menu", "private.menu")
+	send(groupAtMessageCreate, "/help")
+	send(groupAtMessageCreate, "")
+	send(privateMessageCreate, "菜单")
+	require.Empty(t, sent)
 }

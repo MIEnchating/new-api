@@ -83,7 +83,8 @@ export function UsersDeleteDialog() {
         <>
           {t('This will permanently delete user')}{' '}
           <span className='font-semibold'>{currentRow?.username}</span>
-          {t('. This action cannot be undone.')}
+          {t('. This action cannot be undone.')}{' '}
+          {t('Deleting this account also disbands all teams it owns.')}
         </>
       }
       confirmText={isDeleting ? t('Deleting...') : t('Delete')}
