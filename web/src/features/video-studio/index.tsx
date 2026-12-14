@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import {
   Clapperboard,
   GalleryHorizontalEnd,
@@ -28,9 +28,9 @@ import {
   PencilLine,
   RotateCcw,
 } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { ModelGroupSelector } from '@/components/model-group-selector'
 import { Badge } from '@/components/ui/badge'
@@ -45,7 +45,6 @@ import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { useMediaQuery } from '@/hooks/use-media-query'
-import { handleServerError } from '@/lib/handle-server-error'
 
 import { getUserGroups, getUserModels } from '../playground/api'
 import { ReasoningSelect } from './components/animation-settings'
@@ -55,20 +54,6 @@ import { StudioPlayer } from './components/studio-player'
 import { StudioStoryboard } from './components/studio-storyboard'
 import { useAnimationGeneration } from './hooks/use-animation-generation'
 import { useVideoPreview } from './hooks/use-video-preview'
-import type { AnimationWork, ReasoningLevel, StudioDraft } from './types'
-
-const ANIMATION_CODE_ERROR_MESSAGES = new Set([
-  'The generated animation code is too large.',
-  'The model omitted the soundtrack. Try again or request a silent video.',
-  'The generated animation must start with a valid video specification.',
-  'The generated video specification is invalid.',
-  'Video duration must be between 1 and 120 seconds.',
-  'Video frame rate must be between 12 and 60 fps.',
-  'Video dimensions exceed the supported size or pixel count.',
-  'The animation code is incomplete or invalid. Try generating it again.',
-  'The model did not provide a usable renderFrame function. Try generating the animation again.',
-  'The rendered video exceeds the file size limit. Try a shorter duration or a smaller frame size.',
-])
 
 export function VideoStudio({
   userId,
@@ -81,28 +66,26 @@ export function VideoStudio({
 }) {
   const { t } = useTranslation()
   const stacked = useMediaQuery('(width < 64rem)')
-  const [editorOpen, setEditorOpen] = useState(true)
-  const client = useQueryClient()
-  // Keep a short-lived draft in memory across gallery visits, scoped to this user.
-  const [saved] = useState(() =>
-    client.getQueryData<StudioDraft>(['video-studio-draft', userId])
-  )
-  const [selectedGroup, setSelectedGroup] = useState(saved?.selectedGroup ?? '')
-  const [selectedModel, setSelectedModel] = useState(saved?.selectedModel ?? '')
-  const [prompt, setPrompt] = useState(saved?.prompt ?? '')
-  const [effort, setEffort] = useState<ReasoningLevel>(
-    saved?.effort === 'default' ? 'none' : (saved?.effort ?? 'none')
-  )
-  const [work, setWork] = useState<AnimationWork | null>(saved?.work ?? null)
+  const { state, update, generate } = useAnimationGeneration(userId)
+  const {
+    selectedGroup,
+    selectedModel,
+    prompt,
+    effort,
+    work,
+    revision,
+    editorOpen,
+    draft,
+    cancelGeneration,
+    failure,
+    runningModel,
+  } = state
+  const isGenerating = cancelGeneration !== null
   const program = work?.program ?? null
-  const [revision, setRevision] = useState<string | null>(
-    saved?.revision ?? null
-  )
   const editing = revision !== null && work !== null
   const instruction = editing ? revision : prompt
-  const { generate, isGenerating, cancelGeneration, draft } =
-    useAnimationGeneration()
-  const player = useVideoPreview(program, isGenerating)
+  const showFailure = !!failure && !work
+  const player = useVideoPreview(program, isGenerating || showFailure)
   const {
     videoRef,
     sandboxKey,
@@ -110,30 +93,9 @@ export function VideoStudio({
     videoUrl,
     errorMessage,
     setErrorMessage,
-    backToPreview,
   } = player
   const scenes = isGenerating ? draft?.spec.scenes : player.scenes
   const busy = isGenerating || isRendering
-
-  useEffect(() => {
-    client.setQueryData<StudioDraft>(['video-studio-draft', userId], {
-      prompt,
-      selectedGroup,
-      selectedModel,
-      effort,
-      revision,
-      work,
-    })
-  }, [
-    client,
-    userId,
-    prompt,
-    selectedGroup,
-    selectedModel,
-    effort,
-    revision,
-    work,
-  ])
 
   const groupsQuery = useQuery({
     queryKey: ['video-studio-groups', userId],
@@ -170,10 +132,31 @@ export function VideoStudio({
     ? selectedModel
     : (models[0]?.value ?? '')
 
-  const handleGenerate = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
+  const previous = editing ? work : undefined
+  const retry =
+    failure &&
+    failure.request.instruction === instruction.trim() &&
+    failure.request.previous === previous &&
+    failure.request.group === effectiveGroup &&
+    failure.request.model === effectiveModel &&
+    failure.request.reasoning_effort === effort
+      ? failure
+      : null
+  const generationError = failure
+    ? [
+        showFailure && failure.message === 'Animation code generation failed.'
+          ? ''
+          : t(failure.message),
+        failure.status,
+        failure.filename,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : ''
+
+  const handleGenerate = (repairScene?: typeof player.failedScene) => {
     if (
-      !instruction.trim() ||
+      (!repairScene && !instruction.trim()) ||
       !effectiveModel ||
       !effectiveGroup ||
       isGenerating ||
@@ -183,7 +166,6 @@ export function VideoStudio({
     }
 
     if (videoRef.current && !videoRef.current.paused) videoRef.current.pause()
-    setEditorOpen(false)
     setErrorMessage('')
     void generate(
       {
@@ -192,46 +174,30 @@ export function VideoStudio({
         stream: true,
         max_tokens: 8192,
         reasoning_effort: effort,
-        instruction: instruction.trim(),
-        previous: editing ? work : undefined,
+        instruction: repairScene
+          ? 'Fix the failed scene without changing the other files.'
+          : instruction.trim(),
+        previous: repairScene ? (work ?? undefined) : previous,
+        repairScene,
       },
-      (next) => {
-        backToPreview()
-        setWork({
-          group: effectiveGroup,
-          model: effectiveModel,
-          effort,
-          prompt: editing ? work.prompt : instruction.trim(),
-          program: next,
-        })
-        setRevision(null)
-      },
-      (error) => {
-        setEditorOpen(true)
-        const message = error instanceof Error ? error.message : ''
-        if (ANIMATION_CODE_ERROR_MESSAGES.has(message)) {
-          setErrorMessage(t(message))
-        } else {
-          handleServerError(error, t('Animation code generation failed.'))
-          setErrorMessage(t('Animation code generation failed.'))
-        }
-      }
+      repairScene ? undefined : retry?.checkpoint
     )
   }
 
   const handleSubmitExample = () => {
-    setPrompt(
-      t(
+    update({
+      prompt: t(
         'Create a 30-second sci-fi short titled ECLIPSE. Fly past a solar eclipse and a black hole, then through a light tunnel to an alien ocean. A crystal rises and bursts into a supernova. Sync the cuts to an original electronic score.'
-      )
-    )
+      ),
+    })
   }
 
   const loadingModels = groupsQuery.isLoading || modelsQuery.isLoading
   const canGenerate = Boolean(
     instruction.trim() && effectiveModel && effectiveGroup
   )
-  const submitLabel = editing ? t('Apply changes') : t('Generate preview')
+  let submitLabel = editing ? t('Apply changes') : t('Generate preview')
+  if (retry) submitLabel = t('Retry from {{file}}', { file: retry.filename })
   const missingAudio = player.missingAudio
 
   return (
@@ -242,7 +208,7 @@ export function VideoStudio({
           <Button
             size='sm'
             variant='outline'
-            disabled={busy}
+            disabled={isRendering}
             onClick={() => {
               if (player.playing) {
                 player.preview(undefined, player.listening, false)
@@ -251,14 +217,14 @@ export function VideoStudio({
             }}
           >
             <ListChecks aria-hidden />
-            {t('Animation review')}
+            {t('Manage animations')}
           </Button>
         )}
         <Button
           type='button'
           size='sm'
           variant='outline'
-          disabled={busy}
+          disabled={isRendering}
           onClick={() => {
             if (player.playing) {
               player.preview(undefined, player.listening, false)
@@ -278,7 +244,7 @@ export function VideoStudio({
             url={videoUrl}
             onClose={() => player.setPublishOpen(false)}
             onSubmitted={(id) => {
-              setWork({ ...work, publicationId: id })
+              update({ work: { ...work, publicationId: id } })
               player.setPublishOpen(false)
             }}
           />
@@ -292,7 +258,7 @@ export function VideoStudio({
           <div className='grid min-h-0 min-w-0 flex-1 grid-rows-[max-content_minmax(18rem,1fr)] items-stretch gap-3 lg:grid-cols-[minmax(320px,0.72fr)_minmax(0,1.28fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-4 xl:gap-5'>
             <Collapsible
               open={!stacked || editorOpen}
-              onOpenChange={setEditorOpen}
+              onOpenChange={(editorOpen) => update({ editorOpen })}
               render={
                 <Card className='min-w-0 gap-2 max-lg:py-2.5 lg:min-h-0 lg:gap-3 lg:overflow-auto' />
               }
@@ -313,8 +279,10 @@ export function VideoStudio({
                       size='sm'
                       disabled={busy}
                       onClick={() => {
-                        setEditorOpen(true)
-                        setRevision(editing ? null : '')
+                        update({
+                          editorOpen: true,
+                          revision: editing ? null : '',
+                        })
                       }}
                     >
                       {editing ? (
@@ -348,7 +316,10 @@ export function VideoStudio({
               >
                 <form
                   className='flex-1 gap-2 max-lg:grid max-lg:grid-cols-[minmax(0,1fr)] lg:flex lg:flex-col lg:gap-3'
-                  onSubmit={handleGenerate}
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    handleGenerate()
+                  }}
                 >
                   <div className='flex flex-1 flex-col gap-1 max-lg:col-span-full lg:gap-2'>
                     <label
@@ -365,8 +336,10 @@ export function VideoStudio({
                       maxLength={1000}
                       disabled={busy}
                       onChange={(event) => {
-                        if (editing) setRevision(event.currentTarget.value)
-                        else setPrompt(event.currentTarget.value)
+                        const value = event.currentTarget.value
+                        update(
+                          editing ? { revision: value } : { prompt: value }
+                        )
                       }}
                       placeholder={
                         editing
@@ -418,15 +391,19 @@ export function VideoStudio({
                         }
                         groups={groups}
                         models={models}
-                        onGroupChange={setSelectedGroup}
-                        onModelChange={setSelectedModel}
+                        onGroupChange={(selectedGroup) =>
+                          update({ selectedGroup })
+                        }
+                        onModelChange={(selectedModel) =>
+                          update({ selectedModel })
+                        }
                         selectedGroup={effectiveGroup}
                         selectedModel={effectiveModel}
                       />
                     </div>
                     <ReasoningSelect
                       value={effort}
-                      onChange={setEffort}
+                      onChange={(effort) => update({ effort })}
                       disabled={busy}
                     />
                   </div>
@@ -471,6 +448,18 @@ export function VideoStudio({
 
             <Card className='min-h-0 min-w-0 gap-2 overflow-auto pb-3 max-lg:py-2.5'>
               <CardContent className='flex min-h-0 flex-1 flex-col gap-2'>
+                {showFailure && (
+                  <div
+                    role='alert'
+                    className='grid flex-1 place-content-center'
+                  >
+                    <ErrorState
+                      className='min-h-0'
+                      title={t('Animation code generation failed.')}
+                      description={generationError}
+                    />
+                  </div>
+                )}
                 {isGenerating ? (
                   <>
                     <div className='flex min-h-8 items-center gap-2'>
@@ -485,17 +474,14 @@ export function VideoStudio({
                         variant='secondary'
                         className='text-muted-foreground min-w-0 shrink'
                       >
-                        <span className='truncate'>{effectiveModel}</span>
+                        <span className='truncate'>{runningModel}</span>
                       </Badge>
                       <Button
                         className='ml-auto'
                         type='button'
                         variant='outline'
                         size='sm'
-                        onClick={() => {
-                          cancelGeneration()
-                          setEditorOpen(true)
-                        }}
+                        onClick={cancelGeneration}
                       >
                         {t('Cancel')}
                       </Button>
@@ -506,12 +492,24 @@ export function VideoStudio({
                     />
                   </>
                 ) : (
-                  <StudioPlayer
-                    key={videoUrl ?? sandboxKey}
-                    userId={userId}
-                    player={player}
-                    work={work}
-                  />
+                  !showFailure && (
+                    <StudioPlayer
+                      key={videoUrl ?? sandboxKey}
+                      userId={userId}
+                      player={player}
+                      work={work}
+                      onRepairScene={
+                        player.failedScene &&
+                        work &&
+                        !editing &&
+                        work.group === effectiveGroup &&
+                        work.model === effectiveModel &&
+                        work.effort === effort
+                          ? () => handleGenerate(player.failedScene)
+                          : undefined
+                      }
+                    />
+                  )
                 )}
                 {isGenerating && !draft ? (
                   <div aria-hidden className='flex shrink-0 gap-1.5 px-8 py-1'>
@@ -523,7 +521,7 @@ export function VideoStudio({
                     ))}
                   </div>
                 ) : null}
-                {scenes?.length ? (
+                {!showFailure && scenes?.length ? (
                   <StudioStoryboard
                     scenes={scenes}
                     current={
@@ -555,9 +553,10 @@ export function VideoStudio({
                     {t('Sound is unavailable.')}
                   </p>
                 ) : null}
-                {errorMessage ? (
+                {!showFailure &&
+                (generationError || (errorMessage && !player.previewFailed)) ? (
                   <p className='text-destructive text-xs' role='alert'>
-                    {errorMessage}
+                    {generationError || errorMessage}
                   </p>
                 ) : null}
               </CardContent>

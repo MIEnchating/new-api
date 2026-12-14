@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { SSE } from 'sse.js'
 
 import { getFreshAuthHeaders } from '@/lib/api'
@@ -35,7 +35,13 @@ interface StreamEventSource {
   readyState?: number
   addEventListener: (
     type: string,
-    listener: (event: Event & { data?: string; readyState?: number }) => void
+    listener: (
+      event: Event & {
+        data?: string
+        readyState?: number
+        responseCode?: number
+      }
+    ) => void
   ) => void
   close: () => void
   stream: () => void
@@ -121,7 +127,7 @@ export function createStreamRequestController(
       }
 
       try {
-        const updates = parseStreamMessageUpdates(data)
+        const updates = parseStreamMessageUpdates(data, handleError)
 
         for (const update of updates) {
           callbacks.onUpdate(update.type, update.chunk)
@@ -136,8 +142,10 @@ export function createStreamRequestController(
     nextSource.addEventListener('error', (event) => {
       if (!isCurrent() || completed) return
       if (!isStreamClosedReadyState(nextSource.readyState)) {
-        // eslint-disable-next-line no-console
-        console.error('SSE Error:', event)
+        if (event.responseCode === 504 || event.responseCode === 524) {
+          handleError(`HTTP ${event.responseCode}`)
+          return
+        }
         const { errorCode, errorMessage } = parseStreamErrorDetails(event.data)
         handleError(errorMessage, errorCode)
       }
@@ -183,56 +191,38 @@ export function createStreamRequestController(
   return { send, stop, dispose }
 }
 
-/**
- * Hook for handling streaming chat completion requests
- */
+// The caller owns the stream lifetime. Chat disposes on unmount, while a
+// multi-file animation keeps its own stream until completion or cancellation.
+export function createChatStream(setStreaming: (active: boolean) => void) {
+  const controller = createStreamRequestController({
+    getHeaders: getFreshAuthHeaders,
+    createSource: (payload, headers) =>
+      new SSE(API_ENDPOINTS.CHAT_COMPLETIONS, {
+        headers,
+        method: 'POST',
+        payload: JSON.stringify(payload),
+      }) as StreamEventSource,
+    setStreaming,
+  })
+  return {
+    sendStreamRequest: (
+      payload: ChatCompletionRequest,
+      onUpdate: StreamRequestCallbacks['onUpdate'],
+      onComplete: StreamRequestCallbacks['onComplete'],
+      onError: StreamRequestCallbacks['onError']
+    ) => controller.send(payload, { onUpdate, onComplete, onError }),
+    stopStream: controller.stop,
+    dispose: controller.dispose,
+  }
+}
+
 export function useStreamRequest() {
   const [isStreaming, setIsStreaming] = useState(false)
-  const controllerRef = useRef<ReturnType<
-    typeof createStreamRequestController
-  > | null>(null)
-  if (!controllerRef.current) {
-    controllerRef.current = createStreamRequestController({
-      getHeaders: getFreshAuthHeaders,
-      createSource: (payload, headers) =>
-        new SSE(API_ENDPOINTS.CHAT_COMPLETIONS, {
-          headers,
-          method: 'POST',
-          payload: JSON.stringify(payload),
-        }) as StreamEventSource,
-      setStreaming: setIsStreaming,
-    })
-  }
-
-  const sendStreamRequest = useCallback(
-    (
-      payload: ChatCompletionRequest,
-      onUpdate: (type: 'reasoning' | 'content', chunk: string) => void,
-      onComplete: () => void,
-      onError: (error: string, errorCode?: string) => void
-    ) =>
-      controllerRef.current?.send(payload, {
-        onUpdate,
-        onComplete,
-        onError,
-      }),
-    []
-  )
-
-  const stopStream = useCallback(() => {
-    controllerRef.current?.stop()
-  }, [])
-
-  useEffect(
-    () => () => {
-      controllerRef.current?.dispose()
-    },
-    []
-  )
-
+  const [stream] = useState(() => createChatStream(setIsStreaming))
+  useEffect(() => stream.dispose, [stream])
   return {
-    sendStreamRequest,
-    stopStream,
+    sendStreamRequest: stream.sendStreamRequest,
+    stopStream: stream.stopStream,
     isStreaming,
   }
 }

@@ -25,6 +25,7 @@ import {
   type AnimationDraft,
   type AnimationFiles,
   type AnimationProgram,
+  type AnimationSpec,
   type AnimationWork,
 } from '../types'
 import {
@@ -39,6 +40,14 @@ export interface ProjectRequest extends Omit<
 > {
   instruction: string
   previous?: AnimationWork
+  repairScene?: { index: number; time: number; errorType: string }
+}
+
+// Only syntactically complete files are reusable. The current stream can
+// still fail after delivering a partial (or even apparently complete) file.
+export interface ProjectCheckpoint {
+  plan?: { spec: AnimationSpec; shared: string }
+  scenes: string[]
 }
 
 export async function generateProject(
@@ -46,10 +55,17 @@ export async function generateProject(
   writeFile: (
     payload: ChatCompletionRequest,
     draft?: AnimationDraft
-  ) => Promise<string>
+  ) => Promise<string>,
+  checkpoint: ProjectCheckpoint = { scenes: [] }
 ): Promise<AnimationProgram> {
-  const { instruction, previous, ...options } = request
+  const { instruction, previous, repairScene, ...options } = request
   const old = previous?.program
+  if (repairScene) {
+    if (!old?.files || !old.spec.scenes[repairScene.index]) {
+      throw new Error('The generated video specification is invalid.')
+    }
+    checkpoint.plan = { spec: old.spec, shared: old.files.shared }
+  }
   const messages: ChatCompletionRequest['messages'] = [
     { role: 'system', content: ANIMATION_CODE_SYSTEM_PROMPT },
   ]
@@ -66,11 +82,13 @@ export async function generateProject(
     )
   }
   messages.push({ role: 'user', content: instruction })
-  const plan = parseAnimationCode(await writeFile({ ...options, messages }))
-  if (plan.code !== undefined) return plan
-
-  const { spec, shared } = plan
-  const files: AnimationFiles = { shared, scenes: [] }
+  if (!checkpoint.plan) {
+    const plan = parseAnimationCode(await writeFile({ ...options, messages }))
+    if (plan.code !== undefined) return plan
+    checkpoint.plan = plan
+  }
+  const { spec, shared } = checkpoint.plan
+  const files: AnimationFiles = { shared, scenes: checkpoint.scenes }
   const brief = previous
     ? `Original brief: ${previous.prompt}\nRevision: ${instruction}`
     : instruction
@@ -85,6 +103,9 @@ export async function generateProject(
     const composing = index === undefined
     const prior = composing ? old?.files?.audio : old?.files?.scenes[index]
     const revision = prior ? `\nPrevious version of this file:\n${prior}` : ''
+    const repair = repairScene
+      ? `\nThe previous version failed with ${repairScene.errorType} at film time ${repairScene.time}s. Return the complete corrected scene file only. Preserve the visual design and timing. Check variable scope: if using an index inside a for-of loop, declare it with for (const [i, item] of items.entries()). Use only defined shared helpers and deterministic values instead of Math.random().`
+      : ''
     const content = await writeFile(
       {
         ...options,
@@ -97,7 +118,7 @@ export async function generateProject(
           { role: 'assistant', content: context },
           {
             role: 'user',
-            content: `Write ${filename} for ${target}.${revision}`,
+            content: `Write ${filename} for ${target}.${revision}${repair}`,
           },
         ],
       },
@@ -115,7 +136,18 @@ export async function generateProject(
     )
   }
 
-  for (const [index, scene] of spec.scenes.entries()) {
+  if (repairScene && old?.files) {
+    const { index } = repairScene
+    const scenes = [...old.files.scenes]
+    scenes[index] = await writeModule(
+      sceneFilename(index),
+      spec.scenes[index].title,
+      index
+    )
+    return { spec, files: { ...old.files, scenes } }
+  }
+  for (let index = files.scenes.length; index < spec.scenes.length; index++) {
+    const scene = spec.scenes[index]
     const end = spec.scenes[index + 1]?.start ?? spec.durationSeconds
     const target = `scene ${index + 1} from ${scene.start}s to ${end}s`
     files.scenes.push(await writeModule(sceneFilename(index), target, index))

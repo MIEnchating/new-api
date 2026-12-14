@@ -16,14 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { animationProject } from '../lib/animation-project'
 import { SAMPLE_ANIMATION_CODE } from '../lib/eclipse'
+import type { ProjectRequest } from '../lib/generate-project'
 import {
   DEFAULT_VIDEO_SPEC,
+  getVideoBitrate,
   MAX_VIDEO_BLOB_BYTES,
+  sceneFilename,
   type AnimationProgram,
 } from '../types'
 
@@ -40,11 +43,13 @@ function downloadVideo(url: string, extension: string) {
 
 export function useVideoPreview(
   program: AnimationProgram | null,
-  isGenerating: boolean
+  isGenerating: boolean,
+  silent = false
 ) {
   const { t } = useTranslation()
   const canvasFrameRef = useRef<HTMLIFrameElement>(null)
   const exportAbortRef = useRef<AbortController | null>(null)
+  const publishAfterRenderRef = useRef(false)
   const objectUrlRef = useRef<string | null>(null)
   const compileIdRef = useRef(0)
   const renderIdRef = useRef(0)
@@ -83,9 +88,11 @@ export function useVideoPreview(
   const [videoUrl, setVideoUrl] = useState<string | null>(null)
   const [videoBlob, setVideoBlob] = useState<Blob | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
-  const exportTarget = useRef<'download' | 'gallery'>('download')
   const [videoExtension, setVideoExtension] = useState('webm')
   const [errorMessage, setErrorMessage] = useState('')
+  const [previewFailed, setPreviewFailed] = useState(false)
+  const [failedScene, setFailedScene] =
+    useState<ProjectRequest['repairScene']>()
 
   const showVideo = (blob: Blob, audio: boolean) => {
     const url = URL.createObjectURL(blob)
@@ -97,15 +104,19 @@ export function useVideoPreview(
     setPlaying(false)
     setListening(audio)
     setActiveScene(0)
-    setVideoBlob(blob)
     setVideoUrl(url)
+    setVideoBlob(blob)
     const extension = blob.type.includes('mp4') ? 'mp4' : 'webm'
     setVideoExtension(extension)
     setRenderProgress(100)
     setErrorMessage('')
     setIsRendering(false)
-    if (exportTarget.current === 'gallery') setPublishOpen(true)
-    else downloadVideo(url, extension)
+    if (publishAfterRenderRef.current) {
+      publishAfterRenderRef.current = false
+      setPublishOpen(true)
+    } else {
+      downloadVideo(url, extension)
+    }
   }
 
   useEffect(() => {
@@ -113,6 +124,8 @@ export function useVideoPreview(
       // The pending task replaces the iframe. Wait for its replacement to
       // signal readiness before compiling a new or restored project.
       setIsSandboxReady(false)
+      setPreviewFailed(false)
+      setFailedScene(undefined)
       setIsPreviewReady(false)
       setActiveScene(0)
       setPlaying(false)
@@ -123,6 +136,9 @@ export function useVideoPreview(
     if (!isSandboxReady) return
     const compileId = ++compileIdRef.current
     setActiveScene(0)
+    setPreviewFailed(false)
+    setFailedScene(undefined)
+    setErrorMessage('')
     setIsPreviewReady(false)
     setPlaying(false)
     onTimeRef.current?.(0)
@@ -139,13 +155,16 @@ export function useVideoPreview(
         code: program
           ? animationProject(program).worker
           : SAMPLE_ANIMATION_CODE,
-        spec: program?.spec ?? { ...DEFAULT_VIDEO_SPEC, scenes },
+        spec:
+          silent && program
+            ? { ...program.spec, audio: false }
+            : (program?.spec ?? { ...DEFAULT_VIDEO_SPEC, scenes }),
       },
       '*'
     )
-  }, [program, scenes, isSandboxReady, isGenerating])
+  }, [program, scenes, isSandboxReady, isGenerating, silent])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handleSandboxMessage = (event: MessageEvent<unknown>) => {
       if (
         event.source !== canvasFrameRef.current?.contentWindow ||
@@ -164,6 +183,7 @@ export function useVideoPreview(
       }
 
       if (message.type === 'unsupported') {
+        setPreviewFailed(true)
         setErrorMessage(
           t('This browser does not support the isolated animation preview.')
         )
@@ -215,7 +235,67 @@ export function useVideoPreview(
         setPlaying(false)
         setListening(false)
         setIsRendering(false)
-        setErrorMessage(t('Animation preview failed. Try a simpler prompt.'))
+        setPreviewFailed(true)
+        let reason = t('The preview worker stopped. Retry to restart it.')
+        switch (message.reason) {
+          case 'frame-timeout':
+            reason = t('The browser took too long to draw a frame.')
+            break
+          case 'frame-failed':
+            reason = t('The animation code failed while drawing a frame.')
+            break
+          case 'compile-failed':
+            reason = t('The animation code could not start.')
+            break
+          case 'invalid-video-spec':
+            reason = t('The generated video specification is invalid.')
+            break
+          case 'graphics-unavailable':
+            reason = t('The browser could not initialize the graphics context.')
+            break
+          case 'sandbox-unavailable':
+            reason = t(
+              'This browser does not support the isolated animation preview.'
+            )
+            break
+        }
+        const details = [reason]
+        const errorType =
+          message.errorType === 'TypeError' ||
+          message.errorType === 'ReferenceError' ||
+          message.errorType === 'RangeError'
+            ? message.errorType
+            : undefined
+        if (errorType) details.push(errorType)
+        const time = message.time
+        if (
+          typeof time === 'number' &&
+          Number.isFinite(time) &&
+          time >= 0 &&
+          time <=
+            (animationSpec?.durationSeconds ??
+              DEFAULT_VIDEO_SPEC.durationSeconds)
+        ) {
+          let index = (scenes?.length ?? 0) - 1
+          while (scenes && index >= 0 && scenes[index].start > time) index--
+          const scene = scenes?.[index]
+          if (scene) {
+            setActiveScene(scene.start)
+            if (program?.files) details.push(sceneFilename(index))
+            if (program?.files && message.reason === 'frame-failed') {
+              setFailedScene({
+                index,
+                time: Math.round(time * 100) / 100,
+                errorType: errorType ?? 'Error',
+              })
+            }
+            details.push(scene.title)
+          }
+          details.push(
+            t('{{duration}} sec', { duration: Math.round(time * 100) / 100 })
+          )
+        }
+        setErrorMessage(details.join(' · '))
         return
       }
 
@@ -240,6 +320,7 @@ export function useVideoPreview(
 
       if (message.type === 'render-error') {
         if (message.renderId !== renderIdRef.current) return
+        publishAfterRenderRef.current = false
         exportAbortRef.current?.abort()
         setIsRendering(false)
         if (message.reason === 'audio-unavailable') {
@@ -247,11 +328,7 @@ export function useVideoPreview(
         } else if (message.reason === 'recording-unsupported') {
           setErrorMessage(t('This browser does not support video recording.'))
         } else if (message.reason === 'frame-timeout') {
-          setErrorMessage(
-            t(
-              'An animation frame took too long. Simplify the idea and try again.'
-            )
-          )
+          setErrorMessage(t('The browser took too long to draw a frame.'))
         } else if (message.reason === 'output-too-large') {
           setErrorMessage(
             t(
@@ -278,6 +355,7 @@ export function useVideoPreview(
           (!blob.type.startsWith('video/mp4') &&
             !blob.type.startsWith('video/webm'))
         ) {
+          publishAfterRenderRef.current = false
           setErrorMessage(t('Video rendering did not produce a usable file.'))
           return
         }
@@ -288,7 +366,7 @@ export function useVideoPreview(
 
     window.addEventListener('message', handleSandboxMessage)
     return () => window.removeEventListener('message', handleSandboxMessage)
-  }, [t])
+  }, [t, animationSpec, scenes, program])
 
   useEffect(
     () => () => {
@@ -364,14 +442,11 @@ export function useVideoPreview(
     if (!listening) preview(undefined, true, playing)
   }
 
-  const exportVideo = async (target: 'download' | 'gallery') => {
+  const exportVideo = async (publish = false) => {
     if (isRendering || isGenerating) return
-    exportTarget.current = target
     if (videoUrl) {
-      if (target === 'gallery') {
-        videoRef.current?.pause()
-        setPublishOpen(true)
-      } else downloadVideo(videoUrl, videoExtension)
+      if (publish) setPublishOpen(true)
+      else downloadVideo(videoUrl, videoExtension)
       return
     }
     const includeAudio = hasAudio && !exportAudioFailed
@@ -383,6 +458,7 @@ export function useVideoPreview(
       setErrorMessage(t('Wait for the animation preview to finish loading.'))
       return
     }
+    publishAfterRenderRef.current = publish
     const renderId = ++renderIdRef.current
     preview(undefined, false, false)
     setAudioError(false)
@@ -396,6 +472,12 @@ export function useVideoPreview(
       renderId,
       compileId: compileIdRef.current,
       audio: includeAudio,
+      bitrate: getVideoBitrate(
+        animationSpec.width,
+        animationSpec.height,
+        animationSpec.fps,
+        animationSpec.durationSeconds
+      ),
     }
     if (
       typeof VideoEncoder !== 'undefined' &&
@@ -442,6 +524,9 @@ export function useVideoPreview(
   }
 
   const resetPreview = () => {
+    setPreviewFailed(false)
+    setFailedScene(undefined)
+    publishAfterRenderRef.current = false
     setErrorMessage('')
     ++renderIdRef.current
     exportAbortRef.current?.abort()
@@ -454,16 +539,18 @@ export function useVideoPreview(
     setSandboxKey((key) => key + 1)
   }
 
-  const backToPreview = () => {
+  useEffect(() => {
+    if (!objectUrlRef.current) return
+    publishAfterRenderRef.current = false
     setIsPreviewReady(false)
-    if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
+    URL.revokeObjectURL(objectUrlRef.current)
     objectUrlRef.current = null
     setPublishOpen(false)
-    setVideoBlob(null)
     setVideoUrl(null)
+    setVideoBlob(null)
     setRenderProgress(0)
     setErrorMessage('')
-  }
+  }, [program])
 
   return {
     canvasFrameRef,
@@ -486,14 +573,16 @@ export function useVideoPreview(
     isRendering,
     renderProgress,
     videoUrl,
+    videoBlob,
     errorMessage,
     setErrorMessage,
     preview,
     resetPreview,
     exportVideo,
-    videoBlob,
+    requestPublish: () => void exportVideo(true),
     publishOpen,
     setPublishOpen,
-    backToPreview,
+    previewFailed,
+    failedScene,
   }
 }

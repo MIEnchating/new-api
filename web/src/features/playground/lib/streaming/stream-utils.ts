@@ -64,8 +64,18 @@ export function parseStreamErrorDetails(data?: string): StreamErrorDetails {
   }
 }
 
-export function parseStreamMessageUpdates(data: string): StreamMessageUpdate[] {
-  const chunk = JSON.parse(data) as ChatCompletionChunk
+export function parseStreamMessageUpdates(
+  data: string,
+  onError?: (message: string, code?: string) => void
+): StreamMessageUpdate[] {
+  const chunk = JSON.parse(data) as ChatCompletionChunk & StreamErrorPayload
+  // Once a heartbeat has committed HTTP 200, the relay reports failures
+  // as a data event followed by [DONE]. That is not a successful completion.
+  if (chunk.error) {
+    const { errorMessage, errorCode } = parseStreamErrorDetails(data)
+    onError?.(errorMessage, errorCode)
+    return []
+  }
   const delta = chunk.choices?.[0]?.delta
 
   if (!delta) {

@@ -17,8 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { ArrowLeft, Play } from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -30,10 +30,17 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
-import { usePublication, type CollectionScope } from '../hooks/use-publication'
-import type { SharedProject } from '../types'
+import {
+  publicationParams,
+  usePublication,
+  type CollectionScope,
+} from '../hooks/use-publication'
+import { useVideoPreview } from '../hooks/use-video-preview'
+import { animationProgramFromProject } from '../lib/animation-project'
+import type { AnimationProgram, SharedProject } from '../types'
 import { AnimationSettings } from './animation-settings'
 import { SourceFiles } from './project-code'
+import { StudioPlayer } from './studio-player'
 import { AnimationStatus, ReviewActions } from './visibility-action'
 
 interface DetailProps {
@@ -43,36 +50,31 @@ interface DetailProps {
   onClose: () => void
 }
 
+function GalleryPlayer(props: { program: AnimationProgram; userId: number }) {
+  const player = useVideoPreview(props.program, false)
+  return (
+    <StudioPlayer
+      key={player.videoUrl ?? player.sandboxKey}
+      userId={props.userId}
+      work={null}
+      player={player}
+      mode='gallery'
+    />
+  )
+}
+
 export function AnimationDetails(props: DetailProps) {
   const { t } = useTranslation()
   const [tab, setTab] = useState('video')
-  const [url, setUrl] = useState('')
-  const [failed, setFailed] = useState(false)
+  const [runLocal, setRunLocal] = useState(false)
   const item = usePublication(props.userId, props.id, props.scope)
+  const isLocal = item.data?.local_render === true
   const key = ['animation-gallery', props.userId, props.scope, props.id]
   const path = `/api/animation-gallery/${props.id}`
-  const params = {
-    mine: props.scope === 'mine',
-    review: props.scope === 'review',
-  }
-  const video = useQuery({
-    queryKey: [...key, 'video'],
-    queryFn: async ({ signal }) => {
-      const response = await api.get<Blob>(`${path}/video`, {
-        responseType: 'blob',
-        params,
-        signal,
-        disableDuplicate: true,
-      })
-      return response.data
-    },
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
+  const params = publicationParams(props.scope)
   const project = useQuery({
+    enabled: item.isSuccess && ((isLocal && runLocal) || tab !== 'video'),
     queryKey: [...key, 'project'],
-    enabled: tab !== 'video',
     queryFn: async ({ signal }) => {
       const response = await api.get(`${path}/project`, {
         params,
@@ -85,15 +87,52 @@ export function AnimationDetails(props: DetailProps) {
     retry: false,
     staleTime: Infinity,
   })
+  const legacyVideo = useQuery({
+    queryKey: [...key, 'video'],
+    enabled: item.isSuccess && !isLocal && tab === 'video',
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const response = await api.get<Blob>(`${path}/video`, {
+        responseType: 'blob',
+        params,
+        signal,
+        disableDuplicate: true,
+      })
+      return response.data
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  const [legacyVideoUrl, setLegacyVideoUrl] = useState('')
+  const [legacyVideoFailed, setLegacyVideoFailed] = useState(false)
+  const [videoReady, setVideoReady] = useState(false)
   useEffect(() => {
-    if (!video.data) return
-    const src = URL.createObjectURL(video.data)
-    setUrl(src)
-    return () => URL.revokeObjectURL(src)
-  }, [video.data])
+    if (!legacyVideo.data) return
+    const url = URL.createObjectURL(legacyVideo.data)
+    setVideoReady(false)
+    setLegacyVideoFailed(false)
+    setLegacyVideoUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [legacyVideo.data])
+  const program = useMemo(() => {
+    if (!isLocal || !runLocal || !project.data) return null
+    try {
+      return animationProgramFromProject(project.data)
+    } catch {
+      return null
+    }
+  }, [isLocal, runLocal, project.data])
 
   const manage = props.scope !== 'gallery'
   const title = item.data?.title ?? t('Generated video')
+  const playbackFailed =
+    item.isError ||
+    (isLocal
+      ? runLocal && (project.isError || (project.isSuccess && !program))
+      : legacyVideo.isError || legacyVideoFailed)
+  const loadingVideo =
+    item.isPending || (isLocal ? runLocal && project.isPending : !videoReady)
+  const showOverlay = playbackFailed || loadingVideo || (isLocal && !runLocal)
   return (
     <Dialog
       open
@@ -132,16 +171,25 @@ export function AnimationDetails(props: DetailProps) {
         )
       }
       footerClassName='flex-row flex-wrap justify-end py-3 sm:py-4'
-      contentClassName='sm:max-w-[min(60rem,94vw)]'
+      contentClassName='gap-3 sm:max-w-[min(60rem,94vw,max(36rem,calc(55dvh*16/9+3rem)))]'
       footer={
         props.scope === 'review' &&
-        item.data &&
+        item.data?.review_status === 'pending' &&
+        item.data.unpublished_at == null &&
         !item.isError && (
           <ReviewActions item={item.data} onReviewed={props.onClose} />
         )
       }
     >
-      <Tabs value={tab} onValueChange={setTab} className='gap-3'>
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          setTab(value)
+          setVideoReady(false)
+          setRunLocal(false)
+        }}
+        className='gap-3'
+      >
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <TabsList>
             <TabsTrigger value='video'>{t('Video')}</TabsTrigger>
@@ -150,17 +198,28 @@ export function AnimationDetails(props: DetailProps) {
           </TabsList>
           {item.data && <AnimationSettings work={item.data} compact={manage} />}
         </div>
-        <div className='relative h-[min(55dvh,32rem)]'>
+        <div className='relative'>
           <TabsContent
             value='video'
-            className='absolute inset-0 overflow-hidden rounded-lg bg-black text-white'
+            className='data-[local=true]:text-foreground relative h-[min(55dvh,32rem)] overflow-hidden rounded-lg bg-slate-950 text-white data-[fit=true]:h-auto data-[local=true]:bg-transparent'
+            data-local={isLocal && !showOverlay}
+            data-fit={!isLocal && !!item.data?.cover}
           >
-            <div className='grid size-full place-items-center'>
-              {(video.isError || failed) && (
-                <p role='alert'>{t('Could not play the animation.')}</p>
-              )}
-              {video.isPending && <LoadingState inline />}
-              {url && !failed && tab === 'video' && (
+            {item.data?.cover && (!isLocal || showOverlay) && (
+              <img
+                alt=''
+                className='aspect-[auto_16/9] max-h-[min(55dvh,32rem)] min-h-36 w-full object-contain data-[local=true]:absolute data-[local=true]:inset-0 data-[local=true]:h-full'
+                data-local={isLocal}
+                src={item.data.cover}
+              />
+            )}
+            {tab === 'video' && program && runLocal && (
+              <GalleryPlayer userId={props.userId} program={program} />
+            )}
+            {tab === 'video' &&
+              !isLocal &&
+              legacyVideoUrl &&
+              !legacyVideoFailed && (
                 <video
                   className='absolute inset-0 size-full object-contain'
                   controls
@@ -169,16 +228,54 @@ export function AnimationDetails(props: DetailProps) {
                   muted
                   aria-label={item.data?.title ?? t('Generated video')}
                   poster={item.data?.cover}
-                  src={url}
-                  onError={() => setFailed(true)}
+                  src={legacyVideoUrl}
+                  onLoadedData={() => setVideoReady(true)}
+                  onError={() => setLegacyVideoFailed(true)}
                 />
               )}
-            </div>
+            {tab === 'video' && showOverlay && (
+              <div className='absolute inset-0 grid place-items-center bg-slate-950/35 p-4 text-center text-white'>
+                {playbackFailed ? (
+                  <p
+                    role='alert'
+                    className='relative rounded-lg bg-black/65 px-4 py-2'
+                  >
+                    {t('Could not play the animation.')}
+                  </p>
+                ) : loadingVideo ? (
+                  <div
+                    role='status'
+                    className='relative flex rounded-full bg-black/60 px-4 py-2.5 shadow-sm backdrop-blur-sm'
+                  >
+                    <LoadingState
+                      inline
+                      size='sm'
+                      message={t('Loading...')}
+                      className='motion-reduce:[&_svg]:animate-none [&>span]:text-white'
+                    />
+                  </div>
+                ) : (
+                  <Button
+                    className='relative'
+                    onClick={() => setRunLocal(true)}
+                  >
+                    <Play aria-hidden />
+                    {t('Run code locally')}
+                  </Button>
+                )}
+              </div>
+            )}
           </TabsContent>
           {tab !== 'video' && (
-            <TabsContent value={tab} className='absolute inset-0'>
-              {project.isPending && <LoadingState />}
-              {project.isError && <p role='alert'>{t('Failed to load')}</p>}
+            <TabsContent value={tab} className='relative h-[min(55dvh,32rem)]'>
+              {(item.isPending || (item.isSuccess && project.isPending)) && (
+                <LoadingState className='h-full min-h-0' />
+              )}
+              {(item.isError || project.isError) && (
+                <p role='alert' className='grid h-full place-items-center'>
+                  {t('Failed to load')}
+                </p>
+              )}
               {project.isSuccess && !project.data && (
                 <EmptyState
                   className='h-full'

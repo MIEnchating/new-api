@@ -25,6 +25,11 @@ import type { PublishedAnimation } from '../types'
 
 export type CollectionScope = 'gallery' | 'mine' | 'review'
 
+export function publicationParams(scope: CollectionScope) {
+  if (scope === 'review') return { review: true, status: 'all' }
+  return { mine: scope === 'mine', review: false }
+}
+
 export function usePublication(
   userId: number,
   id: number,
@@ -34,13 +39,14 @@ export function usePublication(
     queryKey: ['animation-gallery', userId, scope, 'publication', id],
     queryFn: async ({ signal }) => {
       const response = await api.get(`/api/animation-gallery/${id}`, {
-        params: { mine: scope === 'mine', review: scope === 'review' },
+        params: publicationParams(scope),
         signal,
         disableDuplicate: true,
       })
       return requireServerSuccess(response.data).data as PublishedAnimation
     },
     retry: false,
+    meta: { errorToast: scope !== 'mine' },
     gcTime: 0,
     refetchInterval: (query) =>
       scope === 'mine' &&

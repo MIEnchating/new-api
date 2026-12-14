@@ -50,6 +50,7 @@ func SetApiRouter(router *gin.Engine) {
 		gallery.POST("", middleware.UserCriticalRateLimit("animation-gallery"), controller.PublishAnimation)
 		gallery.POST("/:id/publish", middleware.UserCriticalRateLimit("animation-gallery"), controller.RepublishAnimation)
 		gallery.DELETE("/:id", middleware.UserCriticalRateLimit("animation-gallery"), controller.UnpublishAnimation)
+		gallery.DELETE("/:id/permanent", middleware.UserCriticalRateLimit("animation-gallery"), controller.DeleteAnimation)
 		detection := apiRouter.Group("/model-detection", middleware.DisableCache(), middleware.UserAuth(), middleware.UserCriticalRateLimit("model-detection"))
 		detection.GET("/challenges", controller.GetModelDetectionChallenges)
 		detection.POST("", controller.RunModelDetection(newModelDetectionRelay()))

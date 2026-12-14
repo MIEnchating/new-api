@@ -62,10 +62,14 @@ export function StudioPlayer({
   userId,
   player,
   work,
+  onRepairScene,
+  mode = 'studio',
 }: {
   userId: number
   work: AnimationWork | null
   player: ReturnType<typeof useVideoPreview>
+  onRepairScene?: () => void
+  mode?: 'studio' | 'gallery' | 'cover'
 }) {
   const { t } = useTranslation()
   const program = work?.program
@@ -86,7 +90,7 @@ export function StudioPlayer({
   const spec = player.animationSpec ?? DEFAULT_VIDEO_SPEC
   const duration = spec.durationSeconds
   const disabled = player.isRendering || (!videoUrl && !player.isPreviewReady)
-  const canRetry = !videoUrl && !player.isPreviewReady && !!player.errorMessage
+  const canRetry = !videoUrl && player.previewFailed
   const playLabel = playing ? t('Pause') : t('Play')
   const audioLabel = listening ? t('Mute preview') : t('Listen')
   const screenLabel = fullscreen ? t('Exit fullscreen') : t('Fullscreen')
@@ -135,6 +139,24 @@ export function StudioPlayer({
     player.syncVideoScene(video.currentTime)
   }
 
+  const publishButton = (
+    <Button
+      size='sm'
+      type='button'
+      variant='outline'
+      className='ml-auto'
+      disabled={disabled}
+      onClick={() => {
+        setShowCode(false)
+        preview(undefined, player.listening, false)
+        player.requestPublish()
+      }}
+    >
+      <CloudUpload aria-hidden />
+      {t('Publish to gallery')}
+    </Button>
+  )
+
   const togglePlayback = () =>
     preview(videoRef.current?.ended ? 0 : undefined, listening, !playing)
 
@@ -142,118 +164,136 @@ export function StudioPlayer({
     <div
       role='group'
       aria-label={t('Video player')}
-      className='flex min-h-52 min-w-0 flex-1 flex-col gap-2 lg:min-h-0'
+      className={cn(
+        'flex min-h-0 min-w-0 flex-1 flex-col gap-2',
+        mode === 'studio' ? 'min-h-52 lg:min-h-0' : 'h-full'
+      )}
     >
-      <div className='flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2'>
-        <div className='flex min-w-0 items-center gap-2'>
-          <CardTitle className='flex items-center gap-2'>
-            <Clapperboard aria-hidden className='text-primary size-4' />
-            {videoUrl ? t('Generated video') : t('Preview')}
-          </CardTitle>
-          {program ? (
-            <span className='text-muted-foreground text-xs tabular-nums max-sm:hidden'>
-              {t('{{duration}} sec · {{width}} × {{height}} · {{fps}} fps', {
-                duration,
-                width: spec.width,
-                height: spec.height,
-                fps: spec.fps,
-              })}
-            </span>
+      {mode !== 'cover' && (
+        <div className='flex min-h-8 shrink-0 flex-wrap items-center justify-between gap-2'>
+          {mode === 'studio' && (
+            <div className='flex min-w-0 items-center gap-2'>
+              <CardTitle className='flex items-center gap-2'>
+                <Clapperboard aria-hidden className='text-primary size-4' />
+                {videoUrl ? t('Generated video') : t('Preview')}
+              </CardTitle>
+              {program ? (
+                <span className='text-muted-foreground text-xs tabular-nums max-sm:hidden'>
+                  {t(
+                    '{{duration}} sec · {{width}} × {{height}} · {{fps}} fps',
+                    {
+                      duration,
+                      width: spec.width,
+                      height: spec.height,
+                      fps: spec.fps,
+                    }
+                  )}
+                </span>
+              ) : (
+                <span className='text-muted-foreground text-xs'>
+                  ECLIPSE · {t('{{duration}} sec', { duration })}
+                </span>
+              )}
+            </div>
+          )}
+          {program || mode === 'gallery' ? (
+            <div className='ml-auto flex max-w-full flex-wrap items-center justify-end gap-2'>
+              {player.isRendering ? (
+                <>
+                  <span className='text-muted-foreground text-xs tabular-nums'>
+                    {t('Rendering video locally…')} {player.renderProgress}%
+                  </span>
+                  <Button
+                    type='button'
+                    size='sm'
+                    variant='outline'
+                    onClick={player.resetPreview}
+                  >
+                    {t('Cancel')}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  {program && (
+                    <Button
+                      type='button'
+                      size='sm'
+                      variant='ghost'
+                      aria-pressed={showCode}
+                      onClick={() => {
+                        if (playing) preview(undefined, listening, false)
+                        setShowCode(!showCode)
+                      }}
+                    >
+                      {showCode ? (
+                        <MonitorPlay aria-hidden />
+                      ) : (
+                        <CodeXml aria-hidden />
+                      )}
+                      {showCode
+                        ? t('Back to preview')
+                        : t('Show generated code')}
+                    </Button>
+                  )}
+                  <Button
+                    type='button'
+                    className='gap-1.5 px-3'
+                    disabled={disabled}
+                    onClick={() => {
+                      setShowCode(false)
+                      void player.exportVideo()
+                    }}
+                  >
+                    <ArrowDownToLine aria-hidden />
+                    {player.missingAudio
+                      ? t('Download without audio')
+                      : t('Download')}
+                  </Button>
+                </>
+              )}
+            </div>
           ) : (
-            <span className='text-muted-foreground text-xs'>
-              ECLIPSE · {t('{{duration}} sec', { duration })}
-            </span>
+            <Badge variant='secondary'>{t('Sample animation preview')}</Badge>
           )}
         </div>
-        {program ? (
-          <div className='ml-auto flex items-center gap-2'>
-            {player.isRendering ? (
-              <>
-                <span className='text-muted-foreground text-xs tabular-nums'>
-                  {t('Rendering video locally…')} {player.renderProgress}%
-                </span>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='outline'
-                  onClick={player.resetPreview}
-                >
-                  {t('Cancel')}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button
-                  type='button'
-                  size='sm'
-                  variant='ghost'
-                  aria-pressed={showCode}
-                  onClick={() => {
-                    if (playing) preview(undefined, listening, false)
-                    setShowCode(!showCode)
-                  }}
-                >
-                  {showCode ? (
-                    <MonitorPlay aria-hidden />
-                  ) : (
-                    <CodeXml aria-hidden />
-                  )}
-                  {showCode ? t('Back to preview') : t('Show generated code')}
-                </Button>
-                <Button
-                  type='button'
-                  className='gap-1.5 px-3'
-                  disabled={disabled}
-                  onClick={() => {
-                    setShowCode(false)
-                    void player.exportVideo('download')
-                  }}
-                >
-                  <ArrowDownToLine aria-hidden />
-                  {player.missingAudio
-                    ? t('Download without audio')
-                    : t('Download')}
-                </Button>
-              </>
-            )}
-          </div>
-        ) : (
-          <Badge variant='secondary'>{t('Sample animation preview')}</Badge>
-        )}
-      </div>
-      {work ? (
+      )}
+      {mode !== 'studio' && !canRetry && player.errorMessage && (
+        <p role='alert' className='px-2 text-sm'>
+          {player.errorMessage}
+        </p>
+      )}
+      {mode === 'studio' && work ? (
         <div className='flex shrink-0 flex-wrap items-center gap-1.5'>
-          <AnimationSettings work={work} />
+          <AnimationSettings work={work} compact />
           {work.publicationId ? (
-            <PublicationStatus userId={userId} id={work.publicationId} />
+            <PublicationStatus userId={userId} id={work.publicationId}>
+              {publishButton}
+            </PublicationStatus>
           ) : (
-            <Button
-              size='sm'
-              type='button'
-              variant='outline'
-              className='ml-auto'
-              disabled={disabled}
-              onClick={() => {
-                setShowCode(false)
-                void player.exportVideo('gallery')
-              }}
-            >
-              <CloudUpload aria-hidden />
-              {t('Publish to gallery')}
-            </Button>
+            publishButton
           )}
         </div>
       ) : null}
-      <div className='relative flex min-h-0 flex-1 flex-col'>
-        {showCode && program ? <ProjectCode program={program} /> : null}
+      <div className='[container-type:size] relative flex min-h-0 flex-1 flex-col'>
+        {mode === 'studio' && showCode && program ? (
+          <ProjectCode program={program} />
+        ) : null}
         <div
           ref={wrapper}
+          // Fit wide videos above the single-row controls without cropping the frame.
+          style={
+            mode === 'studio' && !fullscreen && spec.width > spec.height
+              ? {
+                  maxWidth: `max(32rem, (100cqh - 3rem - 1px) * ${spec.width / spec.height})`,
+                }
+              : undefined
+          }
           className={cn(
             showCode && 'invisible',
             '@container/player flex min-w-0 flex-col overflow-hidden bg-slate-950 text-white',
             fullscreen
               ? 'fixed inset-0 z-50 h-dvh w-full'
-              : 'rounded-xl min-h-0 flex-1'
+              : 'mx-auto min-h-0 w-full flex-1 rounded-xl'
           )}
         >
           <div
@@ -301,7 +341,7 @@ export function StudioPlayer({
                 title={t('Animated storyboard preview')}
               />
             )}
-            {!videoUrl && !player.isPreviewReady && !player.errorMessage ? (
+            {!videoUrl && !player.isPreviewReady && !canRetry ? (
               <div
                 role='status'
                 className='absolute inset-0 grid place-items-center bg-slate-950 bg-radial from-blue-500/20 to-transparent'
@@ -314,15 +354,33 @@ export function StudioPlayer({
               </div>
             ) : null}
             {canRetry ? (
-              <div className='absolute inset-0 grid place-items-center'>
-                <Button
-                  type='button'
-                  variant='secondary'
-                  onClick={player.resetPreview}
+              <div className='absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-auto bg-slate-950/90 p-4 text-center text-sm'>
+                <p
+                  role='alert'
+                  className='max-w-md leading-relaxed wrap-anywhere'
                 >
-                  <RotateCcw aria-hidden />
-                  {t('Retry')}
-                </Button>
+                  {player.errorMessage}
+                </p>
+                <p className='max-w-md text-xs text-slate-300'>
+                  {t(
+                    'Retry runs the same code locally without calling the model.'
+                  )}
+                </p>
+                <div className='flex flex-wrap justify-center gap-2'>
+                  <Button
+                    type='button'
+                    variant='secondary'
+                    onClick={player.resetPreview}
+                  >
+                    <RotateCcw aria-hidden />
+                    {t('Retry')}
+                  </Button>
+                  {onRepairScene && (
+                    <Button type='button' onClick={onRepairScene}>
+                      {t('Repair scene (1 model request)')}
+                    </Button>
+                  )}
+                </div>
               </div>
             ) : null}
             {!disabled ? (

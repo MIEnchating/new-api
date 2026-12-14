@@ -17,20 +17,29 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Eye, EyeOff, Undo2, X } from 'lucide-react'
-import { useState } from 'react'
+import { isAxiosError } from 'axios'
+import { Check, Eye, EyeOff, Trash2, Undo2, X } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
 import { api } from '@/lib/api'
+import { formatTimestampToDate } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { cn } from '@/lib/utils'
 
 import { usePublication } from '../hooks/use-publication'
 import type { PublishedAnimation } from '../types'
 
-export function AnimationStatus({ item }: { item?: PublishedAnimation }) {
+export function AnimationStatus({
+  item,
+  className,
+}: {
+  item?: PublishedAnimation
+  className?: string
+}) {
   const { t } = useTranslation()
   const status =
     item?.unpublished_at != null ? 'hidden' : (item?.review_status ?? 'pending')
@@ -56,24 +65,37 @@ export function AnimationStatus({ item }: { item?: PublishedAnimation }) {
       className: 'bg-destructive/10',
     },
   } as const
-  const { label, variant, className } = variants[status]
+  const { label, variant, className: tone } = variants[status]
   return (
     <StatusBadge
       label={label}
       variant={variant}
-      className={`max-w-[60%] shrink-0 gap-1.5 px-2 text-xs ${className}`}
+      className={cn(
+        'max-w-[60%] shrink-0 gap-1.5 px-2 text-xs',
+        tone,
+        className
+      )}
       showDot
       copyable={false}
     />
   )
 }
 
-export function PublicationStatus(props: { userId: number; id: number }) {
+export function PublicationStatus(props: {
+  userId: number
+  id: number
+  children: ReactNode
+}) {
   const publication = usePublication(props.userId, props.id, 'mine')
+  if (
+    isAxiosError(publication.error) &&
+    publication.error.response?.status === 404
+  ) {
+    return props.children
+  }
+  if (publication.isError) return null
   return (
-    <div className='ml-auto'>
-      <AnimationStatus item={publication.data} />
-    </div>
+    <AnimationStatus item={publication.data} className='ml-auto max-w-full' />
   )
 }
 
@@ -107,7 +129,8 @@ export function VisibilityAction({
       })
     },
   })
-  const Icon = hidden ? Eye : pending ? Undo2 : EyeOff
+  let Icon = hidden ? Eye : EyeOff
+  if (!hidden && pending) Icon = Undo2
   return (
     <>
       <Button
@@ -140,13 +163,100 @@ export function VisibilityAction({
             ? t(
                 'An administrator must approve this animation again before it appears in the gallery.'
               )
-            : t('This animation will only be visible to you.')}
+            : t('This animation will no longer appear in the gallery.')}
         </p>
         {visibility.isError && (
           <p role='alert' className='text-destructive text-sm'>
             {hidden
               ? t('Could not publish the animation.')
               : t('Could not unpublish the animation.')}
+          </p>
+        )}
+      </ConfirmDialog>
+    </>
+  )
+}
+
+export function AnimationAttribution({ item }: { item: PublishedAnimation }) {
+  const { t } = useTranslation()
+  return (
+    <div className='text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums'>
+      {item.author_id != null && (
+        <span>
+          {t('User ID')} {item.author_id}
+        </span>
+      )}
+      <span>{formatTimestampToDate(item.created_at).slice(0, 16)}</span>
+    </div>
+  )
+}
+
+export function DeleteAnimationAction(props: { item: PublishedAnimation }) {
+  const { t } = useTranslation()
+  const client = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const deletion = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      const response = await api.delete(
+        `/api/animation-gallery/${props.item.id}/permanent`
+      )
+      requireServerSuccess(response.data)
+    },
+    onSuccess: async () => {
+      setOpen(false)
+      await client.invalidateQueries({ queryKey: ['animation-gallery'] })
+    },
+  })
+  return (
+    <>
+      <Button
+        size='sm'
+        variant='destructive'
+        className='relative z-20 h-8'
+        disabled={deletion.isPending}
+        onClick={() => {
+          deletion.reset()
+          setOpen(true)
+        }}
+      >
+        <Trash2 aria-hidden />
+        {t('Delete')}
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(value) => {
+          if (!deletion.isPending) setOpen(value)
+        }}
+        title={t('Delete animation?')}
+        desc={
+          <div className='bg-muted/50 flex min-w-0 items-center gap-3 rounded-lg border p-2'>
+            <img
+              alt=''
+              src={props.item.cover}
+              className='aspect-video w-24 shrink-0 rounded-md bg-slate-950 object-contain'
+            />
+            <div className='min-w-0 space-y-1'>
+              <div className='text-foreground font-medium wrap-anywhere'>
+                {props.item.title}
+              </div>
+              <AnimationAttribution item={props.item} />
+            </div>
+          </div>
+        }
+        destructive
+        confirmText={t('Delete permanently')}
+        isLoading={deletion.isPending}
+        handleConfirm={() => deletion.mutate()}
+      >
+        <p className='text-muted-foreground text-sm'>
+          {t(
+            'The video, preview, source code and prompt will be permanently deleted from the server. This cannot be undone.'
+          )}
+        </p>
+        {deletion.isError && (
+          <p role='alert' className='text-destructive text-sm'>
+            {t('Could not delete the animation.')}
           </p>
         )}
       </ConfirmDialog>
@@ -175,7 +285,7 @@ export function ReviewActions(props: {
       void client.invalidateQueries({
         queryKey: ['animation-gallery'],
         predicate: ({ queryKey }) =>
-          queryKey[2] !== 'review' || queryKey.length === 4,
+          queryKey[2] !== 'review' || queryKey[3] === 'list',
       })
     },
   })

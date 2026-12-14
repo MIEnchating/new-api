@@ -55,12 +55,14 @@ class FakeStreamSource {
     this.streamed = true
   }
 
-  emit(type: string, data?: string) {
+  emit(type: string, data?: string, responseCode?: number) {
+    const event = Object.assign(new Event(type), {
+      data,
+      readyState: this.readyState,
+      responseCode,
+    })
     for (const listener of this.listeners.get(type) ?? []) {
-      listener({ data, readyState: this.readyState } as Event & {
-        data?: string
-        readyState?: number
-      })
+      listener(event)
     }
   }
 }
@@ -78,6 +80,49 @@ const noopCallbacks = {
 }
 
 describe('latest-wins stream request coordination', () => {
+  test('reports an HTTP timeout even when the gateway returns HTML', async () => {
+    const source = new FakeStreamSource()
+    const errors: string[] = []
+    const controller = createStreamRequestController({
+      getHeaders: async () => ({}),
+      createSource: () => source,
+      setStreaming: () => undefined,
+    })
+    await controller.send(payload, {
+      ...noopCallbacks,
+      onError: (message) => errors.push(message),
+    })
+    source.emit('error', '<html>Gateway timeout</html>', 504)
+    expect(errors).toEqual(['HTTP 504'])
+    expect(source.closed).toBe(true)
+  })
+
+  test('treats an in-stream gateway error followed by [DONE] as one failure', async () => {
+    const source = new FakeStreamSource()
+    const events: string[] = []
+    const controller = createStreamRequestController({
+      getHeaders: async () => ({}),
+      createSource: () => source,
+      setStreaming: () => undefined,
+    })
+    await controller.send(payload, {
+      onUpdate: (_, text) => events.push(text),
+      onComplete: () => events.push('done'),
+      onError: (message, code) => events.push(`${code}: ${message}`),
+    })
+    source.emit('message', '{"choices":[{"delta":{"content":"partial"}}]}')
+    source.emit(
+      'message',
+      '{"error":{"message":"bad response status code 504","code":"bad_response_status_code"}}'
+    )
+    source.emit('message', '[DONE]')
+    expect(source.closed).toBe(true)
+    expect(events).toEqual([
+      'partial',
+      'bad_response_status_code: bad response status code 504',
+    ])
+  })
+
   test('reports a truncated response once when the stream closes before [DONE]', async () => {
     const source = new FakeStreamSource()
     const errors: string[] = []

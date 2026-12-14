@@ -56,7 +56,7 @@ vi.mock('@/lib/api', () => ({ api: galleryApi }))
 
 vi.mock('../../playground/api', () => playgroundApi)
 vi.mock('../../playground/hooks/use-stream-request', () => ({
-  useStreamRequest: () => playgroundApi,
+  createChatStream: () => playgroundApi,
 }))
 vi.mock('@/components/model-group-selector', () => ({
   ModelGroupSelector: () => <div aria-label='Selected model' role='group' />,
@@ -65,6 +65,9 @@ vi.mock('@/components/model-group-selector', () => ({
 afterEach(() => vi.unstubAllGlobals())
 
 beforeEach(() => {
+  galleryApi.get.mockReset()
+  playgroundApi.sendStreamRequest.mockReset()
+  playgroundApi.stopStream.mockReset()
   vi.stubGlobal(
     'IntersectionObserver',
     class {
@@ -96,16 +99,18 @@ function streamCode(content: string) {
   }
 }
 
-function renderStudio(userId = 1) {
+function renderStudio() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
 
-  return render(
+  const studio = (userId = 1) => (
     <QueryClientProvider client={queryClient}>
       <VideoStudio userId={userId} onShowWorks={vi.fn()} />
     </QueryClientProvider>
   )
+  const view = render(studio())
+  return { view, studio, queryClient }
 }
 
 it('previews the 30-second ECLIPSE sample with music and scenes before any model call', async () => {
@@ -346,12 +351,16 @@ it('keeps a long prompt on one line and shows only the two steps for silent anim
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
 })
 
-it('cancels a pending generation and ignores a late response after restoring the sample', async () => {
+it('can cancel after returning to the studio and ignores a late response', async () => {
   const user = userEvent.setup()
   playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
-  renderStudio()
+  const { view, studio } = renderStudio()
   await user.type(screen.getByRole('textbox'), 'Introduce me')
   await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  expect(screen.getByRole('button', { name: 'My animations' })).toBeEnabled()
+  view.rerender(<div>Dashboard</div>)
+  view.rerender(studio())
+  expect(playgroundApi.stopStream).not.toHaveBeenCalled()
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(playgroundApi.stopStream).toHaveBeenCalled()
   const [, update, complete] = playgroundApi.sendStreamRequest.mock.calls[0]
@@ -482,17 +491,11 @@ it('keeps the submitted group, model and reasoning effort on the work when the n
 
 it('sends the source and prompt for review only after the author confirms and shows the pending status', async () => {
   const user = userEvent.setup()
-  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview')
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:gallery-upload')
   vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   const download = vi
     .spyOn(HTMLAnchorElement.prototype, 'click')
     .mockImplementation(() => {})
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
-    drawImage: vi.fn(),
-  } as unknown as CanvasRenderingContext2D)
-  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(
-    (callback) => callback(new Blob(['jpeg'], { type: 'image/jpeg' }))
-  )
   galleryApi.get.mockResolvedValue({
     data: { success: true, data: { id: 5, review_status: 'pending' } },
   })
@@ -520,7 +523,16 @@ it('sends the source and prompt for review only after the author confirms and sh
   send({ type: 'ready' })
   send({ type: 'preview-ready' })
   expect(galleryApi.post).not.toHaveBeenCalled()
+  if (!frame.contentWindow) throw new Error('Missing preview')
+  const studioPost = vi.spyOn(frame.contentWindow, 'postMessage')
   await user.click(screen.getByRole('button', { name: 'Publish to gallery' }))
+  expect(studioPost).toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'render', bitrate: 6_912_000 }),
+    '*'
+  )
+  expect(
+    screen.queryByRole('dialog', { name: 'Publish to gallery' })
+  ).toBeNull()
   send({
     type: 'render-complete',
     renderId: 1,
@@ -534,23 +546,11 @@ it('sends the source and prompt for review only after the author confirms and sh
   const title = dialog.getByRole('textbox')
   expect(title).toHaveValue('')
   await user.type(title, 'Night sky')
-  const video = dialog.getByLabelText('Generated video')
-  Object.defineProperties(video, {
-    videoWidth: { value: 1280 },
-    videoHeight: { value: 720 },
-  })
-  fireEvent.loadedData(video)
-  fireEvent.seeking(video)
-  expect(
-    dialog.getByRole('button', { name: 'Submit for review' })
-  ).toBeDisabled()
-  fireEvent.seeked(video)
   await user.click(dialog.getByRole('button', { name: 'Submit for review' }))
   expect(await screen.findByText('Pending review')).toBeVisible()
   const [url, form] = galleryApi.post.mock.calls[0]
   expect(url).toBe('/api/animation-gallery')
   expect([...form.keys()].sort()).toEqual([
-    'cover',
     'effort',
     'group',
     'model',
@@ -558,6 +558,7 @@ it('sends the source and prompt for review only after the author confirms and sh
     'title',
     'video',
   ])
+  expect(form.get('video')).toBeInstanceOf(Blob)
   expect(JSON.parse(form.get('project'))).toEqual({
     prompt: 'Private description',
     files: [
@@ -585,6 +586,7 @@ it('keeps management in the studio and lets authors hide and restore a work with
     cover: 'data:image/jpeg;base64,YWJj',
     created_at: 10,
     mine: false,
+    local_render: true,
   }
   const response = (items: PublishedAnimation[]) => ({
     data: { success: true, data: { items, total: items.length } },
@@ -592,12 +594,43 @@ it('keeps management in the studio and lets authors hide and restore a work with
   const owned = {
     ...item,
     id: 9,
+    local_render: false,
     title: 'Sea',
     mine: true,
     unpublished_at: null,
   }
+  const project = {
+    prompt: 'Move the light across the scene',
+    files: [
+      {
+        path: 'project.json',
+        code: JSON.stringify({
+          durationSeconds: 2,
+          fps: 24,
+          width: 960,
+          height: 540,
+          audio: false,
+          scenes: [{ start: 0, title: 'Light' }],
+        }),
+      },
+      {
+        path: 'shared.js',
+        code: 'function createShared() { return {} }\nexport { createShared }',
+      },
+      {
+        path: 'scenes/01.js',
+        code: 'function renderScene(ctx, time, width, height) {}\nexport { renderScene }',
+      },
+    ],
+  }
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:hover')
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
   galleryApi.get
     .mockResolvedValueOnce(response([item, owned]))
+    .mockResolvedValueOnce({ data: { success: true, data: project } })
+    .mockResolvedValueOnce({
+      data: new Blob(['preview'], { type: 'video/mp4' }),
+    })
     .mockResolvedValueOnce(response([owned]))
     .mockResolvedValueOnce(response([{ ...owned, unpublished_at: 123 }]))
     .mockResolvedValue(response([{ ...owned, review_status: 'pending' }]))
@@ -634,10 +667,43 @@ it('keeps management in the studio and lets authors hide and restore a work with
   expect(
     screen.queryByRole('link', { name: 'Create animation' })
   ).not.toBeInTheDocument()
-  expect(await screen.findByRole('link', { name: 'Sky' })).toHaveAttribute(
-    'href',
-    '/animation-gallery?work=8'
+  const skyLink = await screen.findByRole('link', { name: 'Sky' })
+  expect(skyLink).toHaveAttribute('href', '/animation-gallery?work=8')
+  await user.hover(skyLink)
+  expect(galleryApi.get).not.toHaveBeenCalledWith(
+    '/api/animation-gallery/8/project',
+    expect.anything()
   )
+  expect(document.querySelector('iframe')).toBeNull()
+  const run = screen.getAllByRole('button', { name: 'Run code locally' })[0]
+  fireEvent.click(run)
+  const preview = await waitFor(() => {
+    const frame = document.querySelector('iframe')
+    expect(frame).toBeInTheDocument()
+    return frame
+  })
+  expect(preview).toHaveAttribute('sandbox', 'allow-scripts')
+  expect(preview).toHaveAttribute('referrerpolicy', 'no-referrer')
+  expect(preview?.getAttribute('srcdoc')).toContain("connect-src 'none'")
+  expect(galleryApi.get.mock.calls[1][0]).toBe(
+    '/api/animation-gallery/8/project'
+  )
+  await user.unhover(skyLink)
+  const seaLink = screen.getByRole('link', { name: 'Sea' })
+  await user.hover(seaLink)
+  await waitFor(() =>
+    expect(document.querySelector('video')).toHaveAttribute('src', 'blob:hover')
+  )
+  expect(galleryApi.get).toHaveBeenCalledWith(
+    '/api/animation-gallery/9/video',
+    expect.objectContaining({
+      params: { mine: false, review: false, preview: true },
+    })
+  )
+  expect(document.querySelector('video')?.muted).toBe(true)
+  await user.unhover(seaLink)
+  expect(revoke).toHaveBeenCalledWith('blob:hover')
+  expect(document.querySelector('iframe')).not.toBeInTheDocument()
   expect(screen.getAllByText('High')).toHaveLength(2)
   expect(screen.queryByRole('tab')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Unpublish' })).toBeNull()
@@ -656,7 +722,7 @@ it('keeps management in the studio and lets authors hide and restore a work with
   expect(row.getByText('Published')).toBeVisible()
   expect(row.getByText('test-model')).toBeVisible()
   expect(row.getByText('High')).toBeVisible()
-  expect(galleryApi.get.mock.calls[1][1].params.mine).toBe(true)
+  expect(galleryApi.get.mock.calls[3][1].params.mine).toBe(true)
   expect(screen.queryByRole('link', { name: 'Sky' })).toBeNull()
   await user.click(screen.getByRole('button', { name: 'Unpublish' }))
   const confirmation = within(await screen.findByRole('alertdialog'))
@@ -673,6 +739,33 @@ it('keeps management in the studio and lets authors hide and restore a work with
   )
   expect(await screen.findByText('Pending review')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Withdraw' })).toBeVisible()
+  await user.click(row.getByRole('button', { name: 'Delete' }))
+  const remove = within(await screen.findByRole('alertdialog'))
+  expect(remove.getByText('Sea')).toBeVisible()
+  await user.click(remove.getByRole('button', { name: 'Cancel' }))
+  expect(galleryApi.delete).not.toHaveBeenCalledWith(
+    '/api/animation-gallery/9/permanent'
+  )
+  await user.click(row.getByRole('button', { name: 'Delete' }))
+  galleryApi.delete.mockResolvedValueOnce({ data: { success: false } })
+  await user.click(
+    within(await screen.findByRole('alertdialog')).getByRole('button', {
+      name: 'Delete permanently',
+    })
+  )
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Could not delete the animation.'
+  )
+  galleryApi.get.mockResolvedValue(response([]))
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: 'Delete permanently',
+    })
+  )
+  expect(await screen.findByText('No animations yet')).toBeVisible()
+  expect(galleryApi.delete).toHaveBeenCalledWith(
+    '/api/animation-gallery/9/permanent'
+  )
   expect(playgroundApi.getUserModels).not.toHaveBeenCalled()
   expect(playgroundApi.sendStreamRequest).not.toHaveBeenCalled()
 })
@@ -759,16 +852,81 @@ it('replaces the preview with one playable file and restores the preview on a ne
   expect(revoke).toHaveBeenCalledWith('blob:studio-file')
 })
 
-it('keeps a generation error visible after the preview reports readiness', async () => {
+it('shows an empty response instead of the sample or a missing spec error', async () => {
   const user = userEvent.setup()
-  playgroundApi.sendStreamRequest.mockRejectedValueOnce(new Error('network'))
+  playgroundApi.sendStreamRequest.mockImplementationOnce(streamCode('  '))
   renderStudio()
+  await user.click(screen.getByRole('button', { name: 'Try an example' }))
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The selected model returned an empty response.'
+  )
+  expect(screen.queryByText('Sample animation preview')).not.toBeInTheDocument()
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledOnce()
+})
+
+it('retries only the unfinished scene and score after a 504 when the request is unchanged', async () => {
+  const user = userEvent.setup()
+  const plan =
+    '// video-spec: {"width":960,"height":540,"durationSeconds":15,"fps":24,"audio":true,"scenes":[{"start":0,"title":"Dawn"},{"start":6,"title":"Sun"}]}\nfunction createShared(){return {}}'
+  playgroundApi.sendStreamRequest
+    .mockImplementationOnce(streamCode(plan))
+    .mockImplementationOnce(streamCode('function renderScene(ctx){}'))
+    .mockResolvedValueOnce(undefined)
+  const { view, studio } = renderStudio()
+  await user.type(screen.getByRole('textbox'), 'Dawn')
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  await screen.findByText('scenes/02.js')
+  const [, update, , fail] = playgroundApi.sendStreamRequest.mock.calls[2]
+  view.rerender(<div>Gallery</div>)
+  await act(async () => {
+    update('content', 'function renderScene(')
+    fail('bad response status code 504', 'bad_response_status_code')
+  })
+  view.rerender(studio())
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Upstream connection timed out · 504 · scenes/02.js'
+  )
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(3)
+  const prompt = screen.getByRole('textbox')
+  await user.type(prompt, '!')
+  expect(screen.getByRole('button', { name: 'Generate preview' })).toBeEnabled()
+  await user.type(prompt, '{Backspace}')
+  playgroundApi.sendStreamRequest
+    .mockImplementationOnce(streamCode('function renderScene(ctx){}'))
+    .mockImplementationOnce(
+      streamCode('function composeAudio(note){ note("bell",0,1,440) }')
+    )
+  await user.click(screen.getByRole('button', { name: /Retry from .*02\.js/ }))
+  expect(
+    await screen.findByRole('button', { name: 'Show generated code' })
+  ).toBeVisible()
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(5)
+  expect(playgroundApi.sendStreamRequest.mock.calls[3][0]).toEqual(
+    playgroundApi.sendStreamRequest.mock.calls[2][0]
+  )
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+it('keeps a background generation error visible after returning and loading the previous work', async () => {
+  const user = userEvent.setup()
+  const { view, studio } = renderStudio()
+  await user.click(screen.getByRole('button', { name: 'Try an example' }))
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  await screen.findByRole('button', { name: 'Show generated code' })
+  playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
+  await user.clear(screen.getByRole('textbox'))
 
   await user.type(
     await screen.findByRole('textbox', { name: 'What should the video show?' }),
     'A short paper-cut animation.'
   )
   await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  view.rerender(<div>Dashboard</div>)
+  const fail = playgroundApi.sendStreamRequest.mock.calls[1][3]
+  await act(async () => fail('network'))
+  view.rerender(studio())
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(2)
 
   const error = await screen.findByRole('alert')
   expect(error).toHaveTextContent('Animation code generation failed.')
@@ -855,6 +1013,10 @@ it('defaults to a single download with sound even when the preview is muted', as
     '*'
   )
   send({ type: 'render-error', renderId: 1, reason: 'recording-unsupported' })
+  send({ type: 'preview-ready', compileId: 1, audio: true })
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'This browser does not support video recording.'
+  )
   await user.click(screen.getByRole('button', { name: 'Download' }))
   send({ type: 'render-error', renderId: 2, reason: 'audio-unavailable' })
   await user.click(
@@ -1076,6 +1238,15 @@ it('opens the video in a dialog and loads code and prompt on demand without runn
   expect(
     dialog.queryByRole('button', { name: 'Approve and publish' })
   ).toBeNull()
+  await waitFor(() =>
+    expect(document.querySelector('video')).toHaveAttribute(
+      'src',
+      'blob:gallery'
+    )
+  )
+  expect(dialog.getByRole('status')).toHaveTextContent('Loading...')
+  fireEvent.loadedData(dialog.getByLabelText('Sunrise', { selector: 'video' }))
+  expect(dialog.queryByRole('status')).toBeNull()
   expect(galleryApi.get).not.toHaveBeenCalledWith(
     '/api/animation-gallery/10/project',
     expect.anything()
@@ -1090,6 +1261,145 @@ it('opens the video in a dialog and loads code and prompt on demand without runn
   await user.keyboard('{Escape}')
   expect(close).toHaveBeenCalled()
 })
+
+it('replaces the loading indicator with an error when a review video cannot play', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:failed')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  galleryApi.get.mockImplementation(async (path: string) =>
+    path.endsWith('/video')
+      ? { data: new Blob(['invalid']) }
+      : {
+          data: {
+            success: true,
+            data: { title: 'Moon', review_status: 'pending', effort: 'high' },
+          },
+        }
+  )
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AnimationDetails userId={99} id={11} scope='review' onClose={vi.fn()} />
+    </QueryClientProvider>
+  )
+  const video = await screen.findByLabelText('Moon', { selector: 'video' })
+  expect(screen.getByRole('status')).toBeVisible()
+  fireEvent.error(video)
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Could not play the animation.'
+  )
+  expect(screen.queryByRole('status')).toBeNull()
+})
+
+it.each(['gallery', 'review', 'mine'] as const)(
+  'requires explicit playback in %s after viewing the prompt, then supports local downloads',
+  async (scope) => {
+    const user = userEvent.setup()
+    const project = {
+      prompt: 'A moving light',
+      files: [
+        {
+          path: 'project.json',
+          code: JSON.stringify({
+            durationSeconds: 2,
+            fps: 24,
+            width: 960,
+            height: 540,
+            audio: false,
+            scenes: [{ start: 0, title: 'Light' }],
+          }),
+        },
+        {
+          path: 'shared.js',
+          code: 'function createShared() { return {} }\nexport { createShared }',
+        },
+        {
+          path: 'scenes/01.js',
+          code: 'function renderScene(ctx, time, width, height) {}\nexport { renderScene }',
+        },
+      ],
+    }
+    galleryApi.get.mockImplementation(async (path: string) => ({
+      data: {
+        success: true,
+        data: path.endsWith('/project')
+          ? project
+          : {
+              id: 12,
+              title: 'Light',
+              local_render: true,
+              model: 'creative',
+              group: 'studio',
+              effort: 'low',
+              review_status: 'approved',
+            },
+      },
+    }))
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AnimationDetails userId={1} id={12} scope={scope} onClose={vi.fn()} />
+      </QueryClientProvider>
+    )
+    const launch = { name: 'Run code locally' }
+    expect(await screen.findByRole('button', launch)).toBeVisible()
+    expect(document.querySelector('iframe')).toBeNull()
+    expect(galleryApi.get).not.toHaveBeenCalledWith(
+      '/api/animation-gallery/12/project',
+      expect.anything()
+    )
+    await user.click(screen.getByRole('tab', { name: 'Animation prompt' }))
+    expect(await screen.findByText('A moving light')).toBeVisible()
+    await user.click(screen.getByRole('tab', { name: 'Video' }))
+    expect(document.querySelector('iframe')).toBeNull()
+    await user.click(screen.getByRole('button', launch))
+    const frame = (await screen.findByTitle(
+      'Animated storyboard preview'
+    )) as HTMLIFrameElement
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts')
+    expect(frame.getAttribute('srcdoc')).toContain("connect-src 'none'")
+    expect(galleryApi.get).not.toHaveBeenCalledWith(
+      '/api/animation-gallery/12/video',
+      expect.anything()
+    )
+    if (!frame.contentWindow) throw new Error('Sandbox did not mount')
+    const post = vi.spyOn(frame.contentWindow, 'postMessage')
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'null',
+          source: frame.contentWindow,
+          data: { source: 'video-studio-sandbox', type: 'ready' },
+        })
+      )
+    })
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          source: 'video-studio',
+          type: 'compile',
+          code: expect.arrayContaining([
+            expect.stringContaining('function createShared'),
+            expect.stringContaining('function renderScene'),
+          ]),
+        }),
+        '*'
+      )
+    )
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent('message', {
+          origin: 'null',
+          source: frame.contentWindow,
+          data: {
+            source: 'video-studio-sandbox',
+            type: 'preview-ready',
+            compileId: 1,
+            audio: false,
+          },
+        })
+      )
+    })
+    expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled()
+  }
+)
 
 it('shows the pending total and keeps review links scoped to the current queue page', async () => {
   const user = userEvent.setup()
@@ -1131,9 +1441,13 @@ it('shows the pending total and keeps review links scoped to the current queue p
     </QueryClientProvider>
   )
   const dialog = within(
-    await screen.findByRole('dialog', { name: 'Animation review' })
+    await screen.findByRole('dialog', { name: 'Manage animations' })
   )
   expect(await dialog.findByText('Pending review 13')).toBeVisible()
+  expect(dialog.getByRole('tab', { name: 'Pending review' })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  )
   expect(dialog.getByRole('link', { name: title })).toHaveAttribute(
     'href',
     '/video-studio?review=true&page=2&work=11'
@@ -1190,3 +1504,215 @@ it('requires explicit confirmation to approve a submission in the review queue',
   )
   expect(close).toHaveBeenCalled()
 })
+
+it('lets admins inspect all authors, filter unpublished works and delete without republishing them', async () => {
+  const user = userEvent.setup()
+  const item = {
+    id: 81,
+    title: 'Lights',
+    author_id: 73,
+    review_status: 'approved',
+    group: 'A',
+    model: 'M',
+    effort: 'high',
+    created_at: 10,
+    cover: 'data:image/jpeg;base64,YWJj',
+    mine: false,
+    unpublished_at: null,
+  }
+  galleryApi.get.mockImplementation(async (_path, { params }) => ({
+    data: {
+      success: true,
+      data: {
+        items: [
+          params.status === 'hidden' ? { ...item, unpublished_at: 15 } : item,
+        ],
+        total: 1,
+      },
+    },
+  }))
+  const root = createRootRoute()
+  const route = createRoute({
+    getParentRoute: () => root,
+    path: '/video-studio',
+    component: function Management() {
+      const { status } = route.useSearch()
+      return <MyAnimations userId={99} review status={status} />
+    },
+    validateSearch: (input): { status?: 'all' | 'hidden' } => ({
+      status: input.status === 'hidden' ? 'hidden' : 'all',
+    }),
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([route]),
+    history: createMemoryHistory({
+      initialEntries: ['/video-studio?review=true&status=all'],
+    }),
+  })
+  await router.load()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
+  )
+  expect(await screen.findByText('User ID 73')).toBeVisible()
+  expect(galleryApi.get).toHaveBeenCalledWith(
+    '/api/animation-gallery',
+    expect.objectContaining({
+      params: expect.objectContaining({ review: true, status: 'all' }),
+    })
+  )
+  expect(screen.getByRole('button', { name: 'Unpublish' })).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Unpublished' }))
+  const row = within(await screen.findByRole('listitem'))
+  expect(await row.findByText('Unpublished')).toBeVisible()
+  expect(row.queryByRole('button', { name: 'Republish' })).toBeNull()
+  expect(
+    row.getByRole('link', { name: 'Lights' }).getAttribute('href')
+  ).toContain('status=hidden')
+  await user.click(row.getByRole('button', { name: 'Delete' }))
+  const confirm = within(await screen.findByRole('alertdialog'))
+  expect(confirm.getByText('Lights')).toBeVisible()
+  expect(confirm.getByText('User ID 73')).toBeVisible()
+  expect(confirm.getByAltText('')).toHaveAttribute('src', item.cover)
+  galleryApi.get.mockResolvedValue({
+    data: { success: true, data: { items: [], total: 0 } },
+  })
+  galleryApi.delete.mockResolvedValue({ data: { success: true } })
+  await user.click(confirm.getByRole('button', { name: 'Delete permanently' }))
+  expect(await screen.findByText('No animations yet')).toBeVisible()
+  expect(galleryApi.delete).toHaveBeenCalledWith(
+    '/api/animation-gallery/81/permanent'
+  )
+})
+
+it('continues writing scenes across menu changes and restores the completed work without repeating requests', async () => {
+  const user = userEvent.setup()
+  playgroundApi.sendStreamRequest
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(undefined)
+  const { view, studio } = renderStudio()
+  await user.type(screen.getByRole('textbox'), 'Dawn on the water')
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const [, writePlan, finishPlan] =
+    playgroundApi.sendStreamRequest.mock.calls[0]
+  view.rerender(<div>Dashboard</div>)
+  await act(async () => {
+    writePlan(
+      'content',
+      '// video-spec: {"width":960,"height":540,"durationSeconds":6,"fps":24,"audio":true,"scenes":[{"start":0,"title":"Dawn"}]}\nfunction createShared(){return {}}'
+    )
+    finishPlan()
+  })
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(2)
+  view.rerender(studio())
+  expect(await screen.findByText('scenes/01.js')).toBeVisible()
+  expect(screen.getByRole('textbox')).toHaveValue('Dawn on the water')
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+  const [, writeScene, finishScene] =
+    playgroundApi.sendStreamRequest.mock.calls[1]
+  view.rerender(<div>Gallery</div>)
+  playgroundApi.sendStreamRequest.mockImplementationOnce(
+    streamCode('function composeAudio(note){note("bell",0,1,440)}')
+  )
+  await act(async () => {
+    writeScene('content', 'function renderScene(ctx) { ctx.fillRect(0,0,2,2) }')
+    finishScene()
+  })
+  view.rerender(studio(2))
+  expect(screen.getByRole('textbox')).toHaveValue('')
+  expect(screen.getByText('Sample animation preview')).toBeVisible()
+  view.rerender(<div>Gallery</div>)
+  view.rerender(studio())
+  expect(
+    await screen.findByRole('button', { name: 'Show generated code' })
+  ).toBeVisible()
+  expect(screen.getByRole('button', { name: /Dawn/ })).toBeVisible()
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(3)
+})
+
+it('stops background generation when the signed-in session cache is cleared', async () => {
+  const user = userEvent.setup()
+  playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
+  const { view, queryClient } = renderStudio()
+  await user.type(screen.getByRole('textbox'), 'Night')
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const [, write, finish] = playgroundApi.sendStreamRequest.mock.calls[0]
+  view.unmount()
+  expect(playgroundApi.stopStream).not.toHaveBeenCalled()
+  queryClient.clear()
+  expect(playgroundApi.stopStream).toHaveBeenCalledOnce()
+  await act(async () => {
+    write(
+      'content',
+      '// video-spec: {"width":960,"height":540,"durationSeconds":6,"fps":24,"scenes":[{"start":0,"title":"Night"}]}\nfunction createShared(){return {}}'
+    )
+    finish()
+  })
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(1)
+  expect(queryClient.getQueryCache().getAll()).toHaveLength(0)
+})
+
+it.each(['Retry', 'Repair scene (1 model request)'])(
+  'identifies a failed scene and only calls the model for explicit repair: %s',
+  async (action) => {
+    const user = userEvent.setup()
+    const plan =
+      '// video-spec: {"width":960,"height":540,"durationSeconds":6,"fps":24,"audio":false,"scenes":[{"start":0,"title":"Dawn"},{"start":2,"title":"Sun"}]}\nfunction createShared(){return {}}'
+    for (const code of [
+      plan,
+      'function renderScene(ctx){}',
+      'function renderScene(ctx){throw Error()}',
+    ]) {
+      playgroundApi.sendStreamRequest.mockImplementationOnce(streamCode(code))
+    }
+    renderStudio()
+    await user.type(screen.getByRole('textbox'), 'Sunrise')
+    await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+    await screen.findByRole('button', { name: 'Show generated code' })
+    const frame = screen.getByTitle(
+      'Animated storyboard preview'
+    ) as HTMLIFrameElement
+    for (const type of ['ready', 'preview-ready', 'preview-error']) {
+      fireEvent(
+        window,
+        new MessageEvent('message', {
+          origin: 'null',
+          source: frame.contentWindow,
+          data: {
+            source: 'video-studio-sandbox',
+            type,
+            compileId: 1,
+            reason: 'frame-failed',
+            errorType: 'ReferenceError',
+            time: 2.25,
+          },
+        })
+      )
+    }
+    const error = screen.getByRole('alert')
+    expect(error).toHaveTextContent('scenes/02.js')
+    expect(error).toHaveTextContent('Sun')
+    expect(error).not.toHaveTextContent('simpler prompt')
+    expect(
+      screen.getByRole('button', { name: 'Repair scene (1 model request)' })
+    ).toBeEnabled()
+    playgroundApi.sendStreamRequest.mockImplementationOnce(
+      streamCode('function renderScene(ctx) { ctx.fillRect(0,0,2,2) }')
+    )
+    await user.click(screen.getByRole('button', { name: action }))
+    if (action !== 'Retry') {
+      await screen.findByRole('button', { name: 'Show generated code' })
+      expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(4)
+      const prompt =
+        playgroundApi.sendStreamRequest.mock.calls[3][0].messages.at(-1).content
+      expect(prompt).toContain('scenes/02.js')
+      expect(prompt).toContain('ReferenceError')
+      expect(prompt).toContain('2.25s')
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      return
+    }
+    expect(screen.getByTitle('Animated storyboard preview')).not.toBe(frame)
+    expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(3)
+  }
+)

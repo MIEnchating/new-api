@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -30,23 +30,6 @@ import { animationProject } from '../lib/animation-project'
 import type { AnimationWork } from '../types'
 import { AnimationSettings } from './animation-settings'
 
-async function captureCover(video: HTMLVideoElement) {
-  const canvas = document.createElement('canvas')
-  const scale = Math.min(1, 360 / Math.max(video.videoWidth, video.videoHeight))
-  canvas.width = Math.round(video.videoWidth * scale)
-  canvas.height = Math.round(video.videoHeight * scale)
-  const context = canvas.getContext('2d')
-  if (!context) throw new Error('Canvas unavailable')
-  context.drawImage(video, 0, 0, canvas.width, canvas.height)
-  return new Promise<Blob>((resolve, reject) => {
-    canvas.toBlob(
-      (blob) => (blob ? resolve(blob) : reject(new Error('Cover unavailable'))),
-      'image/jpeg',
-      0.75
-    )
-  })
-}
-
 export function PublishDialog(props: {
   work: AnimationWork
   video: Blob
@@ -56,16 +39,10 @@ export function PublishDialog(props: {
 }) {
   const { t } = useTranslation()
   const [title, setTitle] = useState('')
-  const [ready, setReady] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const video = useRef<HTMLVideoElement>(null)
   const client = useQueryClient()
   const publish = useMutation({
     retry: false,
     mutationFn: async () => {
-      if (!video.current) throw new Error('No preview')
-      if (!video.current.paused) video.current.pause()
-      const cover = await captureCover(video.current)
       const form = new FormData()
       form.set('title', title.trim())
       form.set('model', props.work.model)
@@ -83,7 +60,6 @@ export function PublishDialog(props: {
           })),
         })
       )
-      form.set('cover', cover, 'cover.jpg')
       form.set(
         'video',
         props.video,
@@ -119,7 +95,7 @@ export function PublishDialog(props: {
             {t('Cancel')}
           </Button>
           <Button
-            disabled={!ready || failed || !title.trim() || publish.isPending}
+            disabled={!title.trim() || publish.isPending}
             onClick={() => publish.mutate()}
           >
             {publish.isPending ? t('Submitting…') : t('Submit for review')}
@@ -139,21 +115,18 @@ export function PublishDialog(props: {
         </label>
         <video
           aria-label={t('Generated video')}
-          ref={video}
-          playsInline
-          controls
-          src={props.url}
-          onLoadedData={() => setReady(true)}
-          onSeeking={() => setReady(false)}
-          onSeeked={() => setReady(true)}
-          onError={() => setFailed(true)}
           className='aspect-video max-h-[38dvh] w-full rounded-lg bg-black object-contain'
+          controls
+          playsInline
+          src={props.url}
         />
         <p className='text-muted-foreground text-xs'>
-          {t('The current frame will be used as the cover.')}
+          {t(
+            'The original high-quality local render is kept at its generated resolution and frame rate. Gallery cards use a separate small silent preview. Maximum size: 250 MiB.'
+          )}
         </p>
         <AnimationSettings work={props.work} />
-        {failed || publish.isError ? (
+        {publish.isError ? (
           <p role='alert' className='text-destructive text-sm'>
             {t('Could not publish the animation.')}
           </p>

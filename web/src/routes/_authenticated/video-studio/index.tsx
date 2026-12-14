@@ -27,6 +27,10 @@ import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/_authenticated/video-studio/')({
   validateSearch: z.object({
+    status: z
+      .enum(['all', 'pending', 'approved', 'hidden', 'rejected'])
+      .optional()
+      .catch(undefined),
     review: z.boolean().optional().catch(undefined),
     works: z.boolean().optional().catch(undefined),
     page: z.number().int().positive().optional().catch(undefined),
@@ -47,7 +51,7 @@ export const Route = createFileRoute('/_authenticated/video-studio/')({
 function VideoStudioRoute() {
   const userId = useAuthStore((state) => state.auth.user?.id)
   const isAdmin = useIsAdmin()
-  const { works, review, page, work } = Route.useSearch()
+  const { works, review, status, page, work } = Route.useSearch()
   const navigate = Route.useNavigate()
   if (!userId) return null
   return (
@@ -58,7 +62,7 @@ function VideoStudioRoute() {
         onShowWorks={() => void navigate({ search: { works: true } })}
         onReview={
           isAdmin
-            ? () => void navigate({ search: { review: true } })
+            ? () => void navigate({ search: { review: true, status: 'all' } })
             : undefined
         }
       />
@@ -68,6 +72,7 @@ function VideoStudioRoute() {
           page={page}
           work={work}
           review={isAdmin && review}
+          status={status}
         />
       )}
     </>

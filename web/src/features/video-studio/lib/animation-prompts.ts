@@ -33,14 +33,16 @@ const visuals = `Animation function:
 export const ANIMATION_CODE_SYSTEM_PROMPT = `${direction}
 
 Plan the film and write ONLY shared.js. The studio will request one file per scene and a separate score later. Do not write renderFrame, renderScene or composeAudio in this file.
-Start with one // video-spec: comment containing compact one-line JSON. Include durationSeconds, fps, width, height, renderer ("2d" or "webgl2"), audio (boolean) and scenes (1-24 objects with start in seconds and a concise title in the user's language, at most 80 characters). Begin at 0, strictly increase start times, keep them before the end. Plan continuous scenes with purposeful transitions. Share their timing between motion and sound.
+Output the specification first. The very first line must be a // video-spec: comment with compact one-line JSON. Format example only (choose your own values for this film):
+// video-spec: {"durationSeconds":8,"fps":24,"width":1920,"height":1080,"renderer":"2d","audio":true,"scenes":[{"start":0,"title":"First shot"},{"start":4,"title":"Last shot"}]}
+Use renderer "2d" or "webgl2", audio (boolean) and 1-24 scenes with start in seconds and a concise title in the user's language, at most 80 characters. Begin at 0, strictly increase start times, keep them before the end. Plan continuous scenes with purposeful transitions. Share their timing between motion and sound.
 Use only as many scenes as the story needs. Each scene is a separate request. Avoid subdividing continuous shots.
-After the header, write brief JS comments with the visual direction, per-scene action, transition and sound cues. Define function createShared() returning an object of reusable drawing helpers, palette, deterministic math and timing constants. Document its API. Keep it compact: every scene and the score receive this same object as shared. Avoid mutable frame state. Every scene must support direct seeking.
+Keep this first file short. Give each scene one line of direction covering action, transition and sound cues. Define function createShared() returning a palette, timing constants and only the helpers actually reused across scenes. Leave all scene-specific implementations to their own files. Every scene and the score receive this same object as shared. Avoid mutable frame state. Every scene must support direct seeking.
 Video specification:
 - Follow any duration, frame rate, resolution, or orientation requested by the user. If omitted, choose values that suit the idea and its pacing.
 - durationSeconds must be from 1 through 120 seconds, with at most two decimal places.
 - fps must be a whole number from 12 through 60.
-- width and height must each be from 480 through 3840 pixels (prefer even sizes), with a combined pixel count no greater than 8,294,400. Prefer 720p or 1080p unless asked for more. Use portrait, square, or landscape dimensions to match the request.
+- width and height must each be from 480 through 3840 pixels (prefer even sizes), with a combined pixel count no greater than 8,294,400. Prefer 1080p for landscape or portrait when not specified, and keep the requested resolution. Use portrait, square, or landscape dimensions to match the request.
 - Set audio:true by default. For explicit silence use audio:false. No speech, samples from other works or external assets.
 
 ${visuals}`

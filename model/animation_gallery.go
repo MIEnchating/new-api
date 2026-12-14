@@ -1,6 +1,10 @@
 package model
 
-import "gorm.io/gorm"
+import (
+	"strings"
+
+	"gorm.io/gorm"
+)
 
 const (
 	AnimationPending  = "pending"
@@ -8,7 +12,7 @@ const (
 	AnimationRejected = "rejected"
 )
 
-// AnimationPublication is list metadata. Video and source files are stored
+// AnimationPublication is list metadata. Project source files are stored
 // outside the web root and served only through the same visibility query.
 type AnimationPublication struct {
 	ID            int    `json:"id" gorm:"primaryKey"`
@@ -23,12 +27,25 @@ type AnimationPublication struct {
 	UnpublishedAt *int64 `json:"unpublished_at"`
 	ReviewStatus  string `json:"review_status" gorm:"size:16;not null;default:pending;index"`
 	Mine          bool   `json:"mine" gorm:"-"`
+	LocalRender   bool   `json:"local_render" gorm:"-"`
+	AuthorID      int    `json:"author_id,omitempty" gorm:"-"`
+}
+
+// Only projects submitted for local playback may be executed. Legacy video
+// sidecars were shared for source viewing only.
+func (work *AnimationPublication) SetViewer(scope AnimationCollection) {
+	work.Mine = work.UserID == scope.UserID
+	if scope.Review {
+		work.AuthorID = work.UserID
+	}
+	work.LocalRender = strings.HasSuffix(work.Filename, ".json")
 }
 
 type AnimationCollection struct {
 	UserID int
 	Mine   bool
 	Review bool
+	Status string
 }
 
 func (a AnimationCollection) Publications() *gorm.DB {
@@ -38,7 +55,16 @@ func (a AnimationCollection) Publications() *gorm.DB {
 	}
 	status := AnimationApproved
 	if a.Review {
-		status = AnimationPending
+		switch a.Status {
+		case "all":
+			return q
+		case "hidden":
+			return q.Where("unpublished_at IS NOT NULL")
+		case AnimationApproved, AnimationRejected:
+			status = a.Status
+		default:
+			status = AnimationPending
+		}
 	}
 	return q.Where("unpublished_at IS NULL AND review_status = ?", status)
 }
@@ -52,7 +78,7 @@ func (a AnimationCollection) List(offset, limit int) ([]AnimationPublication, in
 	var rows []AnimationPublication
 	err := q.Order("id DESC").Offset(offset).Limit(limit).Find(&rows).Error
 	for i := range rows {
-		rows[i].Mine = rows[i].UserID == a.UserID
+		rows[i].SetViewer(a)
 	}
 	return rows, count, err
 }

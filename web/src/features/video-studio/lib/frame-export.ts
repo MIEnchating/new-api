@@ -31,7 +31,7 @@ import {
   WebMOutputFormat,
 } from 'mediabunny'
 
-import { MAX_VIDEO_BLOB_BYTES, type VideoSpec } from '../types'
+import { getVideoBitrate, MAX_VIDEO_BLOB_BYTES, type VideoSpec } from '../types'
 
 interface RenderFrame {
   bitmap: ImageBitmap
@@ -81,13 +81,7 @@ export async function encodeFrames(
   request: ExportRequest
 ): Promise<Blob | null> {
   const { width, height, fps, durationSeconds } = request.spec
-  const bitrate = Math.floor(
-    Math.min(
-      30_000_000,
-      (MAX_VIDEO_BLOB_BYTES * 7) / durationSeconds,
-      Math.max(2_000_000, width * height * fps * 0.19)
-    )
-  )
+  const bitrate = getVideoBitrate(width, height, fps, durationSeconds)
   const settings = { width, height, frameRate: fps, bitrate }
   const audioSettings = {
     numberOfChannels: 2,

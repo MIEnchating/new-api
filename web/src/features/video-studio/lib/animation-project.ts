@@ -16,7 +16,57 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { projectHeader, sceneFilename, type AnimationProgram } from '../types'
+import {
+  parseAnimationCode,
+  parseAnimationModule,
+  projectHeader,
+  sceneFilename,
+  type AnimationFiles,
+  type AnimationProgram,
+  type SharedProject,
+  type VideoSpec,
+} from '../types'
+
+export function animationProgramFromProject(
+  project: SharedProject
+): AnimationProgram {
+  const files = new Map(project.files.map((file) => [file.path, file.code]))
+  const single = files.get('animation.js')
+  if (single && files.size === 1) {
+    const program = parseAnimationCode(single)
+    if (program.code === undefined) throw new Error('Invalid animation project')
+    return program
+  }
+
+  // Strip only the module exports added by animationProject. The worker
+  // links these entry points itself, without importing the submitted main.js.
+  const source = (path: string, entry: string) => {
+    const code = files.get(path)?.trimEnd()
+    const suffix = `\nexport { ${entry} }`
+    if (!code?.endsWith(suffix)) throw new Error('Invalid animation project')
+    return code.slice(0, -suffix.length).trimEnd()
+  }
+  const spec = JSON.parse(files.get('project.json') ?? '') as VideoSpec
+  const parsed = parseAnimationCode(
+    projectHeader(spec, source('shared.js', 'createShared'))
+  )
+  if (parsed.shared === undefined) throw new Error('Invalid animation project')
+
+  const scenes = parsed.spec.scenes.map((_, index) =>
+    parseAnimationModule(
+      source(sceneFilename(index), 'renderScene'),
+      'renderScene'
+    )
+  )
+  const modules: AnimationFiles = { shared: parsed.shared, scenes }
+  if (parsed.spec.audio) {
+    modules.audio = parseAnimationModule(
+      source('audio.js', 'composeAudio'),
+      'composeAudio'
+    )
+  }
+  return { spec: parsed.spec, files: modules }
+}
 
 export function animationProject(program: AnimationProgram): {
   worker: string | string[]

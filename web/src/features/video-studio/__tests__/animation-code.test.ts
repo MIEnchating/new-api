@@ -18,13 +18,18 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, it } from 'vitest'
 
-import { animationProject } from '../lib/animation-project'
+import {
+  animationProject,
+  animationProgramFromProject,
+} from '../lib/animation-project'
 import { ANIMATION_CODE_SYSTEM_PROMPT } from '../lib/animation-prompts'
 import { SAMPLE_ANIMATION_CODE } from '../lib/eclipse'
 import { generateProject } from '../lib/generate-project'
 import { synthesizeSoundtrack } from '../lib/soundtrack'
 import {
   MAX_ANIMATION_CODE_LENGTH,
+  DEFAULT_VIDEO_SPEC,
+  getVideoBitrate,
   parseAnimationCode,
   readAnimationDraft,
 } from '../types'
@@ -37,6 +42,18 @@ const validOutput = `// video-spec: {"durationSeconds":18,"fps":24,"width":1080,
 ${validCode}`
 
 describe('parseAnimationCode', () => {
+  it('defaults to a clear 1080p canvas and targets high-quality video bitrate', () => {
+    expect(DEFAULT_VIDEO_SPEC).toMatchObject({
+      width: 1920,
+      height: 1080,
+      fps: 24,
+    })
+    expect(getVideoBitrate(1920, 1080, 30, 30)).toBe(15_552_000)
+    expect(getVideoBitrate(1920, 1080, 30, 120)).toBeLessThan(
+      getVideoBitrate(1920, 1080, 30, 30)
+    )
+  })
+
   it('accepts prompt-specific video settings and Canvas code in a JavaScript fence', () => {
     expect(
       parseAnimationCode(`\`\`\`javascript\n${validOutput}\n\`\`\``)
@@ -103,6 +120,16 @@ describe('parseAnimationCode', () => {
     expect(() => parseAnimationCode(validCode)).toThrow(
       'The generated animation must start with a valid video specification.'
     )
+  })
+
+  it('reads a commented file name and header spacing consistently while streaming and on completion', () => {
+    const source = `// shared.js\r\n${validOutput
+      .replace('// video-spec:', '//Video-spec ：')
+      .replace('}\n', '}  \r\n')}`
+    expect(readAnimationDraft(source)?.spec).toEqual(
+      parseAnimationCode(validOutput).spec
+    )
+    expect(parseAnimationCode(source)).toEqual(parseAnimationCode(validOutput))
   })
 
   it('accepts fractional durations chosen for the prompt', () => {
@@ -245,6 +272,62 @@ describe('modular animation projects', () => {
   const audio =
     'function composeAudio(note, duration){note("pad",0,duration,220)}'
 
+  it('uses a storyboard-only reply with a missing key quote, without inventing timing or skipping the soundtrack', async () => {
+    const header =
+      '// video-spec: {"durationSeconds":15,"fps":24,"width":1920,"height":1080,"renderer":"2d","audio":true,"scenes":[{"start":0,"title":"Emergence"},{"start":3,"title":"Flow & Form"},{"start:6,"title":"Fracture & Rebirth"},{"start":9,"title":"Harmony in Motion"},{"start":12,"title":"Final Still"}]}'
+    const files = [header, first, first, first, first, last, audio]
+    const program = await generateProject(
+      request,
+      async () => files.shift() ?? ''
+    )
+    expect(program.spec).toEqual(readAnimationDraft(header)?.spec)
+    expect(program.spec.scenes?.map((scene) => scene.start)).toEqual([
+      0, 3, 6, 9, 12,
+    ])
+    expect(program.files?.scenes).toHaveLength(5)
+    expect(program.files?.audio).toEqual(audio)
+    expect(() =>
+      parseAnimationCode(header.replace('"start:6', '"start:18'))
+    ).toThrow(/specification is invalid/)
+    expect(() =>
+      parseAnimationCode(header.replace('"start:6', '"start:'))
+    ).toThrow(/specification is invalid/)
+    expect(() =>
+      parseAnimationCode(`${header}\nfunction createShared(){`)
+    ).toThrow(/incomplete/)
+    expect(() => parseAnimationCode(validOutput.split('\n')[0])).toThrow(
+      /renderFrame/
+    )
+  })
+
+  it('restores the drawing and audio modules from the published files', async () => {
+    const files = [plan, first, last, audio]
+    const program = await generateProject(
+      request,
+      async () => files.shift() ?? ''
+    )
+    const project = {
+      prompt: 'Sunrise',
+      files: animationProject(program).sources,
+    }
+    expect(animationProgramFromProject(project)).toEqual(program)
+    project.files.pop()
+    expect(() => animationProgramFromProject(project)).toThrow()
+  })
+
+  it('restores a single-file animation from its published source', () => {
+    const single = {
+      code: validCode,
+      spec: { durationSeconds: 18, fps: 24, width: 1080, height: 1920 },
+    }
+    expect(
+      animationProgramFromProject({
+        prompt: 'Night',
+        files: animationProject(single).sources,
+      })
+    ).toEqual(single)
+  })
+
   it('writes large projects in isolated requests and sends only the corresponding previous source on revision', async () => {
     const padding = '/* A long scene */\n'.repeat(1400)
     const files = [plan, `${first}\n${padding}`, `${last}\n${padding}`, audio]
@@ -311,6 +394,48 @@ describe('modular animation projects', () => {
     expect(
       animationProject(program).sources.map((file) => file.path)
     ).not.toContain('audio.js')
+  })
+
+  it('repairs only the failing scene, keeping the original work and soundtrack intact', async () => {
+    const replies = [plan, first, last, audio]
+    const program = await generateProject(
+      request,
+      async () => replies.shift() ?? ''
+    )
+    const previous = {
+      program,
+      model: 'test',
+      group: 'default',
+      effort: 'high' as const,
+      prompt: 'A sunrise',
+    }
+    const fixed = 'function renderScene(ctx){ctx.fillStyle="orange"}'
+    const calls: string[] = []
+    const replacement = await generateProject(
+      {
+        ...request,
+        previous,
+        instruction: 'Repair',
+        repairScene: { index: 1, time: 2.25, errorType: 'ReferenceError' },
+      },
+      async (payload, file) => {
+        calls.push(file?.filename ?? 'shared.js')
+        expect(payload).not.toHaveProperty('repairScene')
+        const prompt = payload.messages.at(-1)?.content
+        expect(prompt).toContain(last)
+        expect(prompt).toContain('ReferenceError')
+        expect(prompt).not.toContain(first)
+        expect(prompt).not.toContain(audio)
+        return fixed
+      }
+    )
+    expect(calls).toEqual(['scenes/02.js'])
+    expect(replacement.files).toEqual({
+      ...program.files,
+      scenes: [first, fixed],
+      audio,
+    })
+    expect(program.files?.scenes).toEqual([first, last])
   })
 
   it.each([

@@ -89,6 +89,8 @@ export interface PublishedAnimation extends GenerationSettings {
   title: string
   created_at: number
   mine: boolean
+  author_id?: number
+  local_render?: boolean
   review_status: 'pending' | 'approved' | 'rejected'
   unpublished_at: number | null
   cover: string
@@ -102,8 +104,8 @@ export interface SharedProject {
 export const DEFAULT_VIDEO_SPEC: VideoSpec = {
   durationSeconds: 30,
   fps: 24,
-  width: 960,
-  height: 540,
+  width: 1920,
+  height: 1080,
   audio: true,
 }
 
@@ -117,7 +119,21 @@ export const MAX_VIDEO_PIXEL_COUNT = 3840 * 2160
 export const MAX_ANIMATION_CODE_LENGTH = 48_000
 export const MAX_VIDEO_BLOB_BYTES = 250 * 1024 * 1024
 
-const videoSpecHeader = /^\/\/ video-spec:\s*(\{[^\r\n]*\})\r?\n/u
+export function getVideoBitrate(
+  width: number,
+  height: number,
+  fps: number,
+  durationSeconds: number
+) {
+  const qualityTarget = width * height * fps * 0.25
+  const fileLimit = (MAX_VIDEO_BLOB_BYTES * 8 * 0.85) / durationSeconds
+  return Math.floor(
+    Math.min(30_000_000, Math.max(2_000_000, qualityTarget), fileLimit)
+  )
+}
+
+const videoSpecHeader =
+  /^(?:\/\/[^\r\n]*\r?\n\s*)*?\/\/[ \t]*video-spec[ \t]*[:：]\s*(\{[^\r\n]*\})[ \t]*(?:\r?\n|$)/iu
 
 // The worker passes arguments by position. Only the top-level bindings matter,
 // not parameter spelling or the order of helpers in the generated source.
@@ -169,7 +185,17 @@ function parseVideoSpec(json: string): VideoSpec {
   try {
     rawSpec = JSON.parse(json)
   } catch {
-    throw new Error('The generated video specification is invalid.')
+    // Some models omit the closing quote of a numeric key, e.g. "start:6.
+    // Repair only that delimiter. Never infer missing values or evaluate JS.
+    const repaired = json.replaceAll(
+      /([{,]\s*")(start|durationSeconds|fps|width|height)(?=\s*:\s*\d)/gu,
+      '$1$2"'
+    )
+    try {
+      rawSpec = JSON.parse(repaired)
+    } catch {
+      throw new Error('The generated video specification is invalid.')
+    }
   }
 
   if (!isRecord(rawSpec)) {
@@ -326,6 +352,14 @@ export function parseAnimationCode(
 
   const spec = parseVideoSpec(header[1])
   const code = output.slice(header[0].length).trim()
+  // A complete storyboard may be returned without shared helpers. It can
+  // still drive the scene and score requests with an empty shared object.
+  if (!code && spec.scenes) {
+    return {
+      spec: { ...spec, scenes: spec.scenes, audio: spec.audio ?? true },
+      shared: 'function createShared() { return {} }',
+    }
+  }
   const entries = animationEntryPoints(code)
   if (entries.has('createShared')) {
     if (

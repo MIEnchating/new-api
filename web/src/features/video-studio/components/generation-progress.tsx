@@ -160,6 +160,9 @@ export function GenerationProgress({ draft, prompt }: GenerationProgressProps) {
         <p className='mt-1.5 truncate text-sm text-slate-300'>
           {draft?.scene?.title ?? prompt}
         </p>
+        <p className='mt-1 text-xs text-slate-400'>
+          {t('You can switch menus while this tab stays open.')}
+        </p>
       </div>
       <ol className='mt-[clamp(1rem,7cqh,2.5rem)] flex w-full max-w-sm justify-center'>
         {steps.map(({ icon: Icon, label, name }, index) => (

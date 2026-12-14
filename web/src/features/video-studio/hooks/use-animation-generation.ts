@@ -16,95 +16,219 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { createStore, useStore } from 'zustand'
 
-import { useStreamRequest } from '../../playground/hooks/use-stream-request'
-import { generateProject, type ProjectRequest } from '../lib/generate-project'
+import { handleServerError } from '@/lib/handle-server-error'
+
+import { createChatStream } from '../../playground/hooks/use-stream-request'
+import {
+  generateProject,
+  type ProjectCheckpoint,
+  type ProjectRequest,
+} from '../lib/generate-project'
 import {
   MAX_ANIMATION_CODE_LENGTH,
   readAnimationDraft,
   type AnimationDraft,
-  type AnimationProgram,
+  type ReasoningLevel,
+  type StudioDraft,
 } from '../types'
 
-export function useAnimationGeneration() {
-  const { sendStreamRequest, stopStream } = useStreamRequest()
-  const [draft, setDraft] = useState<AnimationDraft | null>(null)
-  const [isGenerating, setIsGenerating] = useState(false)
-  const active = useRef<AbortController | null>(null)
+const ANIMATION_CODE_ERROR_MESSAGES = new Set([
+  'Upstream connection timed out',
+  'Upstream reported a stream error',
+  'The selected model returned an empty response.',
+  'The generated animation code is too large.',
+  'The model omitted the soundtrack. Try again or request a silent video.',
+  'The generated animation must start with a valid video specification.',
+  'The generated video specification is invalid.',
+  'Video duration must be between 1 and 120 seconds.',
+  'Video frame rate must be between 12 and 60 fps.',
+  'Video dimensions exceed the supported size or pixel count.',
+  'The animation code is incomplete or invalid. Try generating it again.',
+  'The model did not provide a usable renderFrame function. Try generating the animation again.',
+  'The rendered video exceeds the file size limit. Try a shorter duration or a smaller frame size.',
+])
 
-  useEffect(() => () => active.current?.abort(), [])
+interface StudioState extends StudioDraft {
+  editorOpen: boolean
+  draft: AnimationDraft | null
+  cancelGeneration: (() => void) | null
+  runningModel: string
+  failure: {
+    message: string
+    request: GenerationRequest
+    checkpoint: ProjectCheckpoint
+    filename: string
+    status?: string
+  } | null
+}
 
-  const cancelGeneration = () => {
-    active.current?.abort()
-    stopStream()
-    setIsGenerating(false)
-    setDraft(null)
-  }
+type GenerationRequest = ProjectRequest & {
+  group: string
+  reasoning_effort: ReasoningLevel
+}
 
+const idle = { draft: null, cancelGeneration: null, runningModel: '' }
+
+function createStudioWorkspace() {
+  return createStore<StudioState>(() => ({
+    ...idle,
+    prompt: '',
+    selectedGroup: '',
+    selectedModel: '',
+    effort: 'none',
+    work: null,
+    revision: null,
+    editorOpen: true,
+    failure: null,
+  }))
+}
+
+export function useAnimationGeneration(userId: number) {
+  const client = useQueryClient()
+  const { t } = useTranslation()
+  // One in-memory workspace per signed-in user. Removing the session cache
+  // cancels an active job even while the studio route is unmounted.
+  const { data: store } = useQuery({
+    queryKey: ['video-studio-draft', userId],
+    queryFn: createStudioWorkspace,
+    enabled: false,
+    gcTime: Infinity,
+    initialData: createStudioWorkspace,
+  })
+  const state = useStore(store)
+  const update = store.setState
   const generate = async (
-    request: ProjectRequest,
-    onProgram: (program: AnimationProgram) => void,
-    onError: (error: unknown) => void
+    request: GenerationRequest,
+    checkpoint: ProjectCheckpoint = { scenes: [] }
   ) => {
-    active.current?.abort()
+    if (store.getState().cancelGeneration) return
+    const { sendStreamRequest, stopStream } = createChatStream(() => {})
     const controller = new AbortController()
-    active.current = controller
     const { signal } = controller
-    setIsGenerating(true)
-    setDraft(null)
-
+    const cancelGeneration = () => {
+      if (signal.aborted) return
+      controller.abort()
+      stopStream()
+      update({ ...idle, editorOpen: true })
+    }
+    const unsubscribe = client.getQueryCache().subscribe((event) => {
+      if (event.type === 'removed' && event.query.state.data === store) {
+        cancelGeneration()
+      }
+    })
+    update({
+      cancelGeneration,
+      draft: null,
+      editorOpen: false,
+      failure: null,
+      runningModel: request.model,
+    })
+    let filename = 'shared.js'
+    let status: string | undefined
     try {
-      const program = await generateProject(request, async (payload, file) => {
-        signal.throwIfAborted()
-        if (file) setDraft(file)
-        let source = ''
-        let timer: number | undefined
-        // SSE setup finishes before the file. Advance only on [DONE].
-        let abort: () => void
-        const promise = new Promise<string>((resolve, reject) => {
-          abort = () => reject(signal.reason)
-          signal.addEventListener('abort', abort, { once: true })
-          void sendStreamRequest(
-            payload,
-            (type, chunk) => {
-              if (signal.aborted || type !== 'content') return
-              source += chunk
-              if (source.length > MAX_ANIMATION_CODE_LENGTH + 64) {
-                reject(new Error('The generated animation code is too large.'))
-                return
+      const program = await generateProject(
+        request,
+        async (payload, file) => {
+          signal.throwIfAborted()
+          filename = file?.filename ?? 'shared.js'
+          if (file) update({ draft: file })
+          let source = ''
+          let timer: number | undefined
+          // SSE setup finishes before the file. Advance only on [DONE].
+          let abort: () => void
+          const promise = new Promise<string>((resolve, reject) => {
+            abort = () => reject(signal.reason)
+            signal.addEventListener('abort', abort, { once: true })
+            void sendStreamRequest(
+              payload,
+              (type, chunk) => {
+                if (signal.aborted || type !== 'content') return
+                source += chunk
+                if (source.length > MAX_ANIMATION_CODE_LENGTH + 64) {
+                  reject(
+                    new Error('The generated animation code is too large.')
+                  )
+                  return
+                }
+                if (timer !== undefined) return
+                timer = window.setTimeout(() => {
+                  timer = undefined
+                  if (!signal.aborted) {
+                    update({
+                      draft: file
+                        ? { ...file, code: source }
+                        : readAnimationDraft(source),
+                    })
+                  }
+                }, 100)
+              },
+              () => {
+                if (source.trim()) {
+                  resolve(source)
+                } else {
+                  reject(
+                    new Error('The selected model returned an empty response.')
+                  )
+                }
+              },
+              (message, code) => {
+                status = /\b(504|524)\b/u.exec(`${code} ${message}`)?.[1]
+                if (status || /timeout|timed out/iu.test(message)) {
+                  reject(new Error('Upstream connection timed out'))
+                } else if (code) {
+                  reject(new Error('Upstream reported a stream error'))
+                } else {
+                  reject(new Error(message))
+                }
               }
-              if (timer !== undefined) return
-              timer = window.setTimeout(() => {
-                timer = undefined
-                setDraft(
-                  file ? { ...file, code: source } : readAnimationDraft(source)
-                )
-              }, 100)
-            },
-            () => resolve(source),
-            (message) => reject(new Error(message))
-          )?.catch(reject)
-        })
-        return promise.finally(() => {
-          signal.removeEventListener('abort', abort)
-          window.clearTimeout(timer)
-        })
+            )?.catch(reject)
+          })
+          return promise.finally(() => {
+            signal.removeEventListener('abort', abort)
+            window.clearTimeout(timer)
+          })
+        },
+        checkpoint
+      )
+      if (signal.aborted) return
+      update({
+        ...idle,
+        revision: null,
+        work: {
+          model: request.model,
+          group: request.group,
+          effort: request.reasoning_effort,
+          prompt: request.previous?.prompt ?? request.instruction,
+          program,
+        },
       })
-      if (!signal.aborted) onProgram(program)
     } catch (error) {
-      if (!signal.aborted) {
-        stopStream()
-        onError(error)
+      if (signal.aborted) return
+      controller.abort()
+      stopStream()
+      const message = error instanceof Error ? error.message : ''
+      const known = ANIMATION_CODE_ERROR_MESSAGES.has(message)
+      if (!known) {
+        handleServerError(error, t('Animation code generation failed.'))
       }
+      update({
+        ...idle,
+        editorOpen: true,
+        failure: {
+          message: known ? message : 'Animation code generation failed.',
+          request,
+          checkpoint,
+          filename,
+          status,
+        },
+      })
     } finally {
-      if (!signal.aborted) {
-        active.current = null
-        setDraft(null)
-        setIsGenerating(false)
-      }
+      unsubscribe()
     }
   }
-
-  return { generate, isGenerating, draft, cancelGeneration }
+  return { state, update, generate }
 }
