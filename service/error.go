@@ -21,7 +21,7 @@ import (
 func MidjourneyErrorWrapper(code int, desc string) *taskdto.MidjourneyResponse {
 	return &taskdto.MidjourneyResponse{
 		Code:        code,
-		Description: desc,
+		Description: common.PublicErrorText(desc),
 	}
 }
 
@@ -148,10 +148,10 @@ func TaskErrorWrapperLocal(err error, code string, statusCode int) *taskdto.Task
 // TaskErrorWrapper masks the upstream addresses of the task channel in network
 // errors; see common.MaskSensitiveInfo.
 func TaskErrorWrapper(err error, code string, statusCode int, upstreamURLs ...string) *taskdto.TaskError {
-	text := err.Error()
-	lowerText := strings.ToLower(text)
+	text := common.PublicError(err).Error()
+	lowerText := strings.ToLower(err.Error())
 	if strings.Contains(lowerText, "post") || strings.Contains(lowerText, "dial") || strings.Contains(lowerText, "http") {
-		common.SysLog(common.LogText("error: %s", text))
+		common.SysLog(common.LogText("error: %s", common.MaskSensitiveInfo(err.Error(), upstreamURLs...)))
 		text = common.MaskSensitiveInfo(text, upstreamURLs...)
 	}
 	//避免暴露内部错误
@@ -172,7 +172,7 @@ func TaskErrorFromAPIError(apiErr *types.NewAPIError) *taskdto.TaskError {
 	}
 	return &taskdto.TaskError{
 		Code:       string(apiErr.GetErrorCode()),
-		Message:    apiErr.Err.Error(),
+		Message:    common.PublicError(apiErr.Err).Error(),
 		StatusCode: apiErr.StatusCode,
 		Error:      apiErr.Err,
 	}

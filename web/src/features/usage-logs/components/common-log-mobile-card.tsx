@@ -87,7 +87,7 @@ export function CommonLogMobileCard<TData>(props: {
   const timing = isTimingLogType(log.type)
   const model = formatModelName(log)
   const reasoningEffort = other?.reasoning_effort
-  const config = getLogTypeConfig(log.type)
+  const config = getLogTypeConfig(log.type, other)
   const group = log.group || other?.group || ''
   const groupRatio =
     other?.user_group_ratio != null && other.user_group_ratio !== -1

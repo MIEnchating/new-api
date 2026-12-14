@@ -100,7 +100,10 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 }
 
 func RecordRelayErrorLog(c *gin.Context, channelID int, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, adminOnly bool) {
-	if err == nil || !constant.ErrorLogEnabled || !types.IsRecordErrorLog(err) {
+	// A stream the upstream ended without output leaves no consume log once
+	// it is refunded, so it is logged even with error logs off.
+	emptyFailure := relayInfo != nil && relayInfo.StreamStatus.EndedWithoutEvent()
+	if err == nil || (!constant.ErrorLogEnabled && !emptyFailure) || !types.IsRecordErrorLog(err) {
 		return
 	}
 	other := model.NewLogOther()
@@ -110,6 +113,9 @@ func RecordRelayErrorLog(c *gin.Context, channelID int, err *types.NewAPIError, 
 	other.SetPublic("error_type", err.GetErrorType())
 	other.SetPublic("error_code", err.GetErrorCode())
 	other.SetPublic("status_code", err.StatusCode)
+	if emptyFailure {
+		other.SetPublic("empty_failure", true)
+	}
 	AppendRelayLogAdminInfo(c, relayInfo, other)
 	AppendRequestPluginRecord(relayInfo, other)
 	AppendResponseModelLogInfo(relayInfo, other)

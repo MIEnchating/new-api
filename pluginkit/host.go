@@ -40,8 +40,8 @@ var newAPIReservedKeys = []string{
 	"console", "dashboard", "errors", "forbidden", "forgot-password", "invoice-requests", "invoices", "keys",
 	"login", "lottery", "mj", "model-detection", "models", "oauth", "otp", "pages", "pg", "playground", "pricing", "privacy-policy", "profile", "rankings",
 	"redemption-codes", "register", "request-processing", "reset", "security", "setup", "sign-in",
-	"sign-up", "sso", "status-monitor", "subscriptions", "suno", "system-info", "system-settings", "task-plugins", "topup-stats", "usage-logs",
-	"user", "user-agreement", "users", "v1", "v1beta", "wallet",
+	"sign-up", "sso", "status-monitor", "subscriptions", "suno", "system-info", "system-settings", "task-plugins", "teams", "topup-stats", "usage-logs",
+	"user", "user-agreement", "users", "v1", "v1beta", "video-studio", "wallet",
 }
 
 // NewAPIReservedKeys returns, sorted, the plugin keys new-api refuses because

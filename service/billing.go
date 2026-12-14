@@ -107,8 +107,7 @@ func PersistTaskSubmission(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, t
 		return false, err, nil
 	}
 	if err == nil && actualQuota != 0 {
-		preConsumed := session.GetPreConsumedQuota()
-		checkAndSendQuotaNotify(relayInfo, actualQuota-preConsumed, preConsumed)
+		checkAndSendQuotaNotify(relayInfo)
 	}
 	return true, nil, err
 }
@@ -151,7 +150,7 @@ func settleBilling(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, actualQuo
 			if relayInfo.BillingSource == BillingSourceSubscription {
 				checkAndSendSubscriptionQuotaNotify(relayInfo)
 			} else {
-				checkAndSendQuotaNotify(relayInfo, actualQuota-preConsumed, preConsumed)
+				checkAndSendQuotaNotify(relayInfo)
 			}
 		}
 		return nil

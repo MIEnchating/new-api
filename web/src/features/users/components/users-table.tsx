@@ -268,6 +268,7 @@ export function UsersTable() {
             title: t('User Group'),
             options: groupOptions,
             singleSelect: true,
+            translateOptionLabels: false,
           },
         ],
       }}

@@ -107,10 +107,12 @@ func TestStripeRefundSyncOnlyAcceptsFullCompletedRefunds(t *testing.T) {
 	})
 	setting.StripeApiSecret = "sk_test_refund"
 	for _, tc := range []struct {
-		name, refunds string
-		completed     bool
+		name, refunds, tradeNo string
+		completed              bool
 	}{
 		{name: "completed", refunds: `[{"id":"re_1","amount":200,"status":"succeeded"}]`, completed: true},
+		{name: "session-bound order", tradeNo: stripeTradeNo("cs_refund"), refunds: `[{"id":"re_1","amount":200,"status":"succeeded"}]`, completed: true},
+		{name: "unrelated session cannot claim order by reference", tradeNo: stripeTradeNo("cs_other"), refunds: `[{"id":"re_1","amount":200,"status":"succeeded"}]`},
 		{name: "partial", refunds: `[{"id":"re_1","amount":100,"status":"succeeded"}]`},
 		{name: "pending", refunds: `[{"id":"re_1","amount":200,"status":"pending"}]`},
 		{name: "absent", refunds: `[]`},
@@ -121,7 +123,11 @@ func TestStripeRefundSyncOnlyAcceptsFullCompletedRefunds(t *testing.T) {
 				body := ""
 				switch request.URL.Path {
 				case "/v1/checkout/sessions":
-					body = `{"object":"list","data":[{"id":"cs_refund","client_reference_id":"refund-order","payment_status":"paid","amount_total":200,"payment_intent":"pi_refund"}],"has_more":false}`
+					reference := "refund-order"
+					if tc.tradeNo != "" {
+						reference = stripeTradeNo("cs_other")
+					}
+					body = fmt.Sprintf(`{"object":"list","data":[{"id":"cs_refund","client_reference_id":%q,"payment_status":"paid","amount_total":200,"payment_intent":"pi_refund"}],"has_more":false}`, reference)
 				case "/v1/refunds":
 					assert.Equal(t, "pi_refund", request.URL.Query().Get("payment_intent"))
 					body = `{"object":"list","data":` + tc.refunds + `,"has_more":false}`
@@ -135,7 +141,11 @@ func TestStripeRefundSyncOnlyAcceptsFullCompletedRefunds(t *testing.T) {
 			}))
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 			ctx.Request = httptest.NewRequest(http.MethodPost, "/refund?sync=true", nil)
-			err := refundStripeTopUp(ctx, 42, &model.TopUp{Id: 42, TradeNo: "refund-order", Money: 2, CreateTime: 1000})
+			tradeNo := tc.tradeNo
+			if tradeNo == "" {
+				tradeNo = "refund-order"
+			}
+			err := refundStripeTopUp(ctx, 42, &model.TopUp{Id: 42, TradeNo: tradeNo, Money: 2, CreateTime: 1000})
 			if tc.completed {
 				require.NoError(t, err)
 			} else {

@@ -23,7 +23,43 @@ import (
 	"gorm.io/gorm"
 )
 
-// A low-balance reminder goes out once, on the charge that takes a wallet or
+func TestWalletQuotaReminderRearmsOnlyAfterRecovery(t *testing.T) {
+	truncate(t)
+	const ownerID = 1842
+	previousThreshold := common.QuotaRemindThreshold
+	common.QuotaRemindThreshold = 1000
+	t.Cleanup(func() {
+		common.QuotaRemindThreshold = previousThreshold
+		require.NoError(t, model.ClearWalletQuotaReminder(ownerID))
+	})
+	seedUser(t, ownerID, 800)
+	require.NoError(t, model.ClearWalletQuotaReminder(ownerID))
+
+	for _, step := range []struct {
+		credit, charge, balance int
+		due                     bool
+	}{
+		{0, 0, 800, true},
+		{100, 0, 900, false},
+		// Recover exactly to the threshold, then drop again without any
+		// intervening settlement observing the recovered balance.
+		{100, 1, 999, true},
+		{0, 1, 998, false},
+	} {
+		if step.credit > 0 {
+			_, err := model.AdjustUserQuota(ownerID, common.RoleRootUser, "add", step.credit)
+			require.NoError(t, err)
+		}
+		if step.charge > 0 {
+			require.NoError(t, model.DecreaseUserQuota(ownerID, step.charge, true))
+		}
+		balance, due := walletQuotaReminderDue(ownerID, float64(common.QuotaRemindThreshold))
+		assert.Equal(t, step.balance, balance)
+		assert.Equal(t, step.due, due)
+	}
+}
+
+// A low-balance reminder goes out once, on the charge that takes a
 // subscription balance below the threshold. A balance already below it earns
 // nothing more until a top-up lifts it back above the line. The site switch
 // and the user's switch both turn reminders off; a user who never chose gets

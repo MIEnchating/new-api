@@ -44,9 +44,10 @@ func TurnstileCheck() gin.HandlerFunc {
 				token = c.Query("turnstile") // Legacy Cloudflare clients.
 			}
 			message = "Turnstile verification failed, please refresh and try again!"
+			token = strings.TrimSpace(token)
 			if token == "" {
 				message = "Turnstile token is empty"
-			} else if secret != "" {
+			} else if strings.TrimSpace(secret) != "" && len(token) <= 2048 {
 				var result struct{ Success bool }
 				form := url.Values{"secret": {secret}, "response": {token}, "remoteip": {c.ClientIP()}}
 				req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, "https://challenges.cloudflare.com/turnstile/v0/siteverify", strings.NewReader(form.Encode()))

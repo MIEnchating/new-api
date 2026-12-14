@@ -28,10 +28,11 @@ export function getPreviewText(
 ): string {
   if (!content) return ''
   const html = marked.parse(content, { async: false })
-  const plainText = DOMPurify.sanitize(html, {
+  const fragment = DOMPurify.sanitize(html, {
     ALLOWED_TAGS: [],
     RETURN_DOM_FRAGMENT: true,
-  }).textContent.trim()
+  })
+  const plainText = fragment?.textContent.trim() ?? ''
   return plainText.length > maxLength
     ? `${plainText.slice(0, maxLength)}...`
     : plainText

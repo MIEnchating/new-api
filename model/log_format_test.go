@@ -295,8 +295,8 @@ func TestFormatUserLogsMasksTransportDetailsButAdminFormattingKeepsThem(t *testi
 	formatUserLogs(userLogs, 0)
 	sanitizeErrorLogContents(adminLogs)
 
-	require.Contains(t, userLogs[0].Content, "connect: connection refused")
-	require.Contains(t, userLogs[0].Content, "***")
+	require.Equal(t, "Network connection failed or server not responding", userLogs[0].Content)
+	require.NotContains(t, userLogs[0].Content, "connection refused")
 	require.NotContains(t, userLogs[0].Content, "api.x5m5x.com")
 	require.NotContains(t, userLogs[0].Content, "194.147.98.184")
 	require.NotContains(t, userLogs[0].Content, "secret")
@@ -315,6 +315,7 @@ func TestFormatUserLogsKeepsOriginalStreamStatus(t *testing.T) {
 			"admin_info":   map[string]interface{}{"channel_id": 99},
 			"channel_id":   99,
 			"channel_name": "admin-only-channel",
+			"error":        softErrors[1],
 			"stream_status": map[string]interface{}{
 				"status":      "error",
 				"end_reason":  "scanner_error",
@@ -329,6 +330,7 @@ func TestFormatUserLogsKeepsOriginalStreamStatus(t *testing.T) {
 
 	parsed, err := common.StrToMap(logs[0].Other)
 	require.NoError(t, err)
+	assert.Equal(t, "Network connection failed or server not responding", parsed["error"])
 	streamStatus, ok := parsed["stream_status"].(map[string]interface{})
 	require.True(t, ok)
 	assert.Equal(t, "error", streamStatus["status"])
@@ -387,6 +389,12 @@ func TestAuditLogsPreserveHTTPRequestID(t *testing.T) {
 	require.NoError(t, db.Where("category = ?", AuditCategoryOperation).First(&manageLog).Error)
 	require.Equal(t, "http-manage-request-id", manageLog.RequestId)
 	require.NotNil(t, manageLog.Other.AuditInfo)
+}
+
+func TestUserConsumeLogHidesStoredStreamConnectionErrors(t *testing.T) {
+	logs := []*Log{{Type: LogTypeConsume, Other: `{"stream_status":{"status":"error","end_reason":"scanner_error","end_error":"read tcp backend.test:8080: i/o timeout","errors":["dial tcp backend.test:8080: i/o timeout","Overloaded"]}}`}}
+	formatUserLogs(logs, 0)
+	assert.JSONEq(t, `{"stream_status":{"status":"error","end_reason":"scanner_error","end_error":"Network connection failed or server not responding","errors":["Network connection failed or server not responding","Overloaded"]}}`, logs[0].Other)
 }
 
 func TestTaskPluginLogVisibilityIsRoleSeparated(t *testing.T) {
@@ -613,7 +621,7 @@ func TestErrorLogAddressMaskingPreservesHistoryAndPublicLinks(t *testing.T) {
 	require.NoError(t, db.Create(&Log{UserId: 42, TokenId: 7, Type: LogTypeError, Content: legacyContent}).Error)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, "https://private.example.com")
-	content := `Post "https://private.example.com/v1/chat?key=current-secret": EOF; see https://docs.example.org/errors; api.openai.com; Authorization: Bearer auth-secret`
+	content := `Invalid request at https://private.example.com/v1/chat?key=current-secret; see https://docs.example.org/errors; api.openai.com; Authorization: Bearer auth-secret`
 	RecordErrorLog(c, 42, 17, "test-model", "", "test-token", content, 7, 0, false, "default", nil)
 
 	userLogs, total, err := GetUserLogs(42, LogFilter{}, 0, 20)
@@ -629,6 +637,7 @@ func TestErrorLogAddressMaskingPreservesHistoryAndPublicLinks(t *testing.T) {
 	for name, logs := range map[string][]*Log{"user list": userLogs, "token list": tokenLogs, "export": exported} {
 		t.Run(name, func(t *testing.T) {
 			require.Len(t, logs, 2)
+			assert.Equal(t, "Network connection failed or server not responding", logs[1].Content)
 			assert.Contains(t, logs[0].Content, "https://docs.example.org/errors")
 			assert.Contains(t, logs[0].Content, "api.openai.com")
 			for _, log := range logs {

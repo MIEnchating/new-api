@@ -55,11 +55,11 @@ export function useCaptcha() {
     ) : (
       <AliyunCaptchaButton config={aliyun} onVerify={setToken} />
     )
-  } else if (siteKey) {
+  } else if (status?.turnstile_check) {
     widget = (
       <Turnstile
         key={generation}
-        siteKey={siteKey}
+        siteKey={siteKey ?? ''}
         onVerify={setToken}
         onExpire={reset}
       />

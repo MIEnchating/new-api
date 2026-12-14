@@ -138,6 +138,23 @@ func TestRedisBatchReserveKeepsWalletDebitDurableAndTokenQuotaBounded(t *testing
 	assert.Equal(t, 7, reloadedToken.UsedQuota)
 }
 
+func TestSettledTokenDebitBlocksNextRequestBeforeBatchFlush(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	useUserCacheMiniRedis(t)
+	common.BatchUpdateEnabled = true
+
+	token := createReserveTestToken(t, 10)
+	_, err := GetTokenByKey(token.Key, true)
+	require.NoError(t, err)
+	require.NoError(t, DecreaseTokenQuota(token.Id, token.Key, 10))
+	_, err = ValidateUserToken(token.Key)
+	require.ErrorIs(t, err, ErrTokenInvalid)
+	assert.Equal(t, 10, getTokenFromDB(t, token.Id).RemainQuota)
+	batchUpdate()
+	assert.Zero(t, getTokenFromDB(t, token.Id).RemainQuota)
+}
+
 func TestBatchUpdateAccumulatesTwoMaximumRequestCharges(t *testing.T) {
 	truncateTables(t)
 	resetBatchUpdateTestState(t)

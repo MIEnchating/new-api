@@ -90,7 +90,7 @@ func PersistMidjourneyTask(relayInfo *relaycommon.RelayInfo, task *model.Midjour
 		}
 	}
 	if billingErr == nil && task.Quota != 0 {
-		checkAndSendQuotaNotify(relayInfo, task.Quota, 0)
+		checkAndSendQuotaNotify(relayInfo)
 	}
 	if task.TokenId != 0 {
 		billingErr = task.UpdateBillingState()

@@ -273,7 +273,7 @@ func TestWriteRelayErrorResponseMasksOriginalWhenCustomRulePassesThroughMessage(
 
 	assert.NotContains(t, recorder.Body.String(), "upstream.example")
 	assert.NotContains(t, recorder.Body.String(), "diagnostic-key")
-	assert.Contains(t, recorder.Body.String(), "***")
+	assert.Contains(t, recorder.Body.String(), "Network connection failed or server not responding (request id: local-id)")
 }
 
 func TestWriteRelayErrorResponseMasksFinalOriginalTransportErrorForUser(t *testing.T) {
@@ -302,11 +302,11 @@ func TestWriteRelayErrorResponseMasksFinalOriginalTransportErrorForUser(t *testi
 	writeRelayErrorResponse(c, nil, types.RelayFormatOpenAIResponses, apiErr, "local-id")
 
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
-	assert.Contains(t, recorder.Body.String(), "connection reset by peer")
+	assert.NotContains(t, recorder.Body.String(), "connection reset by peer")
 	assert.NotContains(t, recorder.Body.String(), "upstream.example")
 	assert.NotContains(t, recorder.Body.String(), "diagnostic-key")
 	assert.NotContains(t, recorder.Body.String(), "10.0.0.8")
-	assert.Contains(t, recorder.Body.String(), "***")
+	assert.Contains(t, recorder.Body.String(), "Network connection failed or server not responding (request id: local-id)")
 }
 
 func TestWriteRelayErrorResponseUsesSSEAfterHeadersCommitted(t *testing.T) {

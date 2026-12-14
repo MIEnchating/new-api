@@ -32,6 +32,8 @@ func setupTokenGroupRouteTest(t *testing.T) *gorm.DB {
 	t.Helper()
 
 	gin.SetMode(gin.TestMode)
+	oldDB, oldLogDB := model.DB, model.LOG_DB
+	oldMainType, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	oldRedisEnabled := common.RedisEnabled
 	oldRDB := common.RDB
 	oldMemoryCacheEnabled := common.MemoryCacheEnabled
@@ -47,9 +49,10 @@ func setupTokenGroupRouteTest(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	model.DB = db
 	model.LOG_DB = db
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
 
 	t.Cleanup(func() {
+		model.DB, model.LOG_DB = oldDB, oldLogDB
+		common.SetDatabaseTypes(oldMainType, oldLogType)
 		common.RedisEnabled = oldRedisEnabled
 		common.RDB = oldRDB
 		common.MemoryCacheEnabled = oldMemoryCacheEnabled
@@ -63,6 +66,7 @@ func setupTokenGroupRouteTest(t *testing.T) *gorm.DB {
 		}
 	})
 
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
 	return db
 }
 
