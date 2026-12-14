@@ -480,9 +480,14 @@ describe('CC Switch model selection', () => {
     expect(config()).toContain(
       'https://example.com/v1/codex/models?lite=gpt-5.4&direct=gpt-5.4&fast=claude-sonnet-4-6'
     )
+    await user.click(screen.getByRole('button', { name: 'Copy settings' }))
+    expect(await navigator.clipboard.readText()).toBe(
+      'api_key_model_discovery = true'
+    )
     await user.click(
       screen.getByRole('switch', { name: 'Sync available models with Codex' })
     )
+    expect(screen.queryByText('Copy settings')).not.toBeInTheDocument()
     await user.click(submit)
     expect(config()).not.toContain('model_catalog_url')
   })

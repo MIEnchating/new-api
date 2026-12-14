@@ -4039,6 +4039,7 @@
     "If no preceding rule matched: {{condition}}": "前面未命中，且 {{condition}}",
     "If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.": "如果親和到的渠道失敗，重試到其他渠道成功後，將親和更新到成功的渠道。",
     "If the guaranteed win rule triggers, a no-prize result becomes the smallest eligible prize.": "觸發保底時，未中獎的結果會改為獎池中中獎機率大於 0 的最低額度獎品。",
+    "If the model list is empty, add this setting under [features] in Codex config.toml and restart Codex.": "如果模型清單為空，請在 Codex 的 config.toml 檔案的 [features] 下加入此設定，然後重新啟動 Codex。",
     "If this channel fails, retry continues from candidates in the next available priority level": "目前渠道失敗後，將從下一個可用優先級層級的候選渠道中繼續重試。",
     "If this channel fails, routing selects again from these available channels; the displayed order is not the execution order": "目前渠道失敗後，將從這些可用渠道中重新選擇；介面順序不代表實際執行順序。",
     "If this keeps happening, please report it on GitHub Issues.": "如果問題持續出現，請到 GitHub Issues 反饋。",

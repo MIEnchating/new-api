@@ -78,6 +78,7 @@ import { getApiKeyModels } from '../../api'
 import {
   buildCCSwitchURL,
   CC_SWITCH_APP_CONFIGS,
+  CODEX_MODEL_DISCOVERY_SETTING,
   getCCSwitchUsageBaseUrl,
   getDefaultCCSwitchEndpoint,
   isValidCCSwitchEndpoint,
@@ -876,6 +877,23 @@ export function CCSwitchDialog(props: Props) {
                       options={codexOptions}
                       onChange={setCodexOptions}
                     />
+                  )}
+                  {useCatalog && (
+                    <div className='flex w-full min-w-0 flex-wrap items-center gap-2'>
+                      <FieldDescription className='min-w-0 flex-1 basis-60 text-xs'>
+                        {t(
+                          'If the model list is empty, add this setting under [features] in Codex config.toml and restart Codex.'
+                        )}
+                      </FieldDescription>
+                      <CopyButton
+                        size='sm'
+                        variant='outline'
+                        value={CODEX_MODEL_DISCOVERY_SETTING}
+                        aria-label={t('Copy settings')}
+                      >
+                        {t('Copy settings')}
+                      </CopyButton>
+                    </div>
                   )}
                 </div>
               )}

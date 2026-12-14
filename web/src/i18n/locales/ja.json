@@ -4039,6 +4039,7 @@
     "If no preceding rule matched: {{condition}}": "先行するルールに一致せず、{{condition}}",
     "If the affinity channel fails and retry succeeds on another channel, update affinity to the successful channel.": "アフィニティチャネルが失敗し、別のチャネルでリトライが成功した場合、アフィニティを成功したチャネルに更新します。",
     "If the guaranteed win rule triggers, a no-prize result becomes the smallest eligible prize.": "当選保証が適用されると、はずれの代わりに対象賞品のうち最も金額が低いものが付与されます。",
+    "If the model list is empty, add this setting under [features] in Codex config.toml and restart Codex.": "モデル一覧が空の場合は、Codex の config.toml の [features] にこの設定を追加し、Codex を再起動してください。",
     "If this channel fails, retry continues from candidates in the next available priority level": "このチャネルが失敗すると、次に利用可能な優先度レベルの候補から再試行します。",
     "If this channel fails, routing selects again from these available channels; the displayed order is not the execution order": "このチャネルが失敗すると、利用可能な候補から再選択されます。表示順は実行順ではありません。",
     "If this keeps happening, please report it on GitHub Issues.": "この問題が続く場合は、GitHub Issues で報告してください。",

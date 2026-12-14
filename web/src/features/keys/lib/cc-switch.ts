@@ -126,6 +126,7 @@ export const CC_SWITCH_APP_CONFIGS = {
 export type CCSwitchAppType = keyof typeof CC_SWITCH_APP_CONFIGS
 
 export const CC_SWITCH_USAGE_AUTO_INTERVAL = 5
+export const CODEX_MODEL_DISCOVERY_SETTING = 'api_key_model_discovery = true'
 export const CC_SWITCH_LATEST_RELEASE_URL =
   'https://github.com/farion1231/cc-switch/releases/latest'
 
@@ -448,19 +449,23 @@ export function buildCCSwitchURL({
   }
   if (app === 'codex') {
     // Routed Chat/Anthropic cards use CC Switch's local provider instead.
-    const catalog =
+    const useCatalog =
       useCodexCatalog &&
       apiFormat === 'openai_responses' &&
       isValidCCSwitchEndpoint(endpoint)
-        ? `model_catalog_url = ${JSON.stringify(getCodexCatalogURL(endpoint, codexOptions))}\n`
-        : ''
+    const catalog = useCatalog
+      ? `model_catalog_url = ${JSON.stringify(getCodexCatalogURL(endpoint, codexOptions))}\n`
+      : ''
+    const features = useCatalog
+      ? `[features]\n${CODEX_MODEL_DISCOVERY_SETTING}\n\n`
+      : ''
     params.set('configFormat', 'toml')
     params.set(
       'config',
-      encodeBase64Utf8(`model_provider = "custom"
+      encodeBase64Utf8(`model_provider = "yunmian"
 model_reasoning_effort = "high"
 
-[model_providers.custom]
+${features}[model_providers.yunmian]
 requires_openai_auth = false
 ${catalog}http_headers = { "x-openai-actor-authorization" = "new-api" }
 `)

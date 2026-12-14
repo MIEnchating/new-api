@@ -76,8 +76,8 @@ describe('CC Switch provider import', () => {
       const config = Buffer.from(params.get('config') ?? '', 'base64').toString(
         'utf8'
       )
-      expect(config).toContain('model_provider = "custom"')
-      expect(config).toContain('[model_providers.custom]')
+      expect(config).toContain('model_provider = "yunmian"')
+      expect(config).toContain('[model_providers.yunmian]')
       expect(config).toContain('requires_openai_auth = false')
       expect(config).toContain(
         'http_headers = { "x-openai-actor-authorization" = "new-api" }'
@@ -348,15 +348,17 @@ describe('CC Switch provider import', () => {
     expect(config).toContain(
       'model_catalog_url = "https://primary.example/base/v1/codex/models?fast=vendor%2Fcustom+%26+1&code=vendor%2Fcustom+%26+1&lite=gpt-6.2-sol&direct=gpt-6.2-sol"'
     )
+    expect(config).toContain('[features]\napi_key_model_discovery = true')
     expect(config).not.toContain('sk-fixture')
     for (const overrides of [
       { useCodexCatalog: false },
       { apiFormat: 'openai_chat' as const },
+      { apiFormat: 'anthropic' as const },
     ]) {
       const link = new URL(buildCCSwitchURL({ ...props, ...overrides }))
-      expect(atob(link.searchParams.get('config') ?? '')).not.toContain(
-        'model_catalog_url'
-      )
+      const withoutCatalog = atob(link.searchParams.get('config') ?? '')
+      expect(withoutCatalog).not.toContain('model_catalog_url')
+      expect(withoutCatalog).not.toContain('api_key_model_discovery')
     }
   })
 
