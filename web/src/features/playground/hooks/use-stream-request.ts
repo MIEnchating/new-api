@@ -152,6 +152,9 @@ export function createStreamRequestController(
 
       if (errorMessage) {
         handleError(errorMessage)
+      } else if (isStreamClosedReadyState(event.readyState)) {
+        // A clean HTTP close can still truncate a completion before [DONE].
+        handleError(ERROR_MESSAGES.CONNECTION_CLOSED)
       }
     })
 

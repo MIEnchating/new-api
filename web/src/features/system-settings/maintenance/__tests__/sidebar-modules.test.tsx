@@ -87,7 +87,7 @@ it('saves independent invoice switches and restores them with sidebar defaults',
   client.clear()
 })
 
-it('saves the Video Studio visibility switch and restores its default', async () => {
+it('saves the Code Animation visibility switch and restores its default', async () => {
   const put = vi
     .spyOn(api, 'put')
     .mockResolvedValue({ data: { success: true } })
@@ -101,7 +101,7 @@ it('saves the Video Studio visibility switch and restores its default', async ()
     </QueryClientProvider>
   )
 
-  const videoStudio = screen.getByRole('switch', { name: 'Video Studio' })
+  const videoStudio = screen.getByRole('switch', { name: 'Code Animation' })
   expect(videoStudio).toBeChecked()
   await user.click(videoStudio)
   await user.click(screen.getByRole('button', { name: 'Save sidebar modules' }))

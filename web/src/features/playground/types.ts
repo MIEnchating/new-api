@@ -68,6 +68,7 @@ interface ContentPart {
 export interface ChatCompletionRequest {
   model: string
   group?: string
+  reasoning_effort?: string
   messages: ChatCompletionMessage[]
   stream: boolean
   temperature?: number

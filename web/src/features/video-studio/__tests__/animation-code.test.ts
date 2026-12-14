@@ -18,11 +18,15 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, it } from 'vitest'
 
-import { SAMPLE_ANIMATION_CODE } from '../lib/sandbox'
+import { animationProject } from '../lib/animation-project'
+import { ANIMATION_CODE_SYSTEM_PROMPT } from '../lib/animation-prompts'
+import { SAMPLE_ANIMATION_CODE } from '../lib/eclipse'
+import { generateProject } from '../lib/generate-project'
+import { synthesizeSoundtrack } from '../lib/soundtrack'
 import {
-  ANIMATION_CODE_SYSTEM_PROMPT,
   MAX_ANIMATION_CODE_LENGTH,
   parseAnimationCode,
+  readAnimationDraft,
 } from '../types'
 
 const validCode = `function renderFrame(ctx, time, width, height) {
@@ -45,6 +49,54 @@ describe('parseAnimationCode', () => {
         height: 1920,
       },
     })
+  })
+
+  it.each([
+    '// scene 1\nconst color = "#abc";\nfunction renderFrame(c,t,w,h){ c.fillStyle=color; c.fillRect(0,0,w,h) }',
+    'function draw(ctx) { ctx.save(); ctx.restore() }\nconst renderFrame = (ctx, t) => draw(ctx)',
+    'const renderFrame = function (ctx, time, width, height) {}',
+  ])(
+    'accepts a callable frame entry without rewriting the program: %s',
+    (code) => {
+      expect(
+        parseAnimationCode(validOutput.replace(validCode, code)).code
+      ).toBe(code)
+    }
+  )
+
+  it('recognizes a soundtrack declared as an arrow during streaming and on completion', () => {
+    const content = `${validOutput}\nconst composeAudio = (note, duration) => note("pad", 0, duration, 220)`
+    expect(readAnimationDraft(content)?.composing).toBe(true)
+    expect(parseAnimationCode(content).spec.audio).toBe(true)
+  })
+
+  it.each([
+    '// function renderFrame(ctx, time, width, height) {}',
+    'const example = "function renderFrame(ctx, time, width, height) {}"',
+    'function outer(){ function renderFrame(ctx, time, width, height) {} }',
+    'async function renderFrame(ctx,t,w,h){}',
+    'function* renderFrame(ctx,t,w,h){}',
+    'const renderFrame = 42',
+  ])('rejects programs with no synchronous top-level entry: %s', (code) => {
+    expect(() =>
+      parseAnimationCode(validOutput.replace(validCode, code))
+    ).toThrow(/renderFrame/)
+  })
+
+  it('rejects incomplete JavaScript before replacing the current preview', () => {
+    expect(() => parseAnimationCode(validOutput.slice(0, -1))).toThrow(
+      /incomplete/
+    )
+  })
+
+  it('does not treat an example in a comment as a soundtrack', () => {
+    const withAudio = validOutput.replace(
+      '{"duration',
+      '{"audio":true,"duration'
+    )
+    const content = `${withAudio}\n// function composeAudio(note, duration) {}`
+    expect(readAnimationDraft(content)?.composing).toBe(false)
+    expect(() => parseAnimationCode(content)).toThrow(/soundtrack/)
   })
 
   it('requires a video specification in the generated response', () => {
@@ -74,7 +126,7 @@ describe('parseAnimationCode', () => {
       parseAnimationCode(
         validOutput.replace(
           '"width":1080,"height":1920',
-          '"width":1920,"height":1920'
+          '"width":3840,"height":2162'
         )
       )
     ).toThrow('Video dimensions exceed the supported size or pixel count.')
@@ -100,4 +152,180 @@ describe('animation artwork defaults', () => {
       'Do not add playback controls, progress bars, or interface chrome to the artwork unless the user requests them.'
     )
   })
+})
+
+describe('studio project', () => {
+  it('keeps a 4K WebGL composition and its timed chapters together', () => {
+    const spec = {
+      width: 3840,
+      height: 2160,
+      fps: 24,
+      durationSeconds: 6.12,
+      renderer: 'webgl2',
+      audio: true,
+      scenes: [
+        { start: 0, title: 'Sky' },
+        { start: 3, title: 'Sea' },
+      ],
+    }
+    const code = `${
+      validCode
+    }\nfunction composeAudio(note,duration) { note("pad",0,duration,220) }`
+    expect(
+      parseAnimationCode(`// video-spec: ${JSON.stringify(spec)}\n${code}`)
+    ).toEqual({ spec, code })
+  })
+  it.each([
+    { renderer: 'html' },
+    { audio: 'yes' },
+    { scenes: [{ start: 1, title: 'gap' }] },
+    {
+      scenes: [
+        { start: 0, title: 'a' },
+        { start: 18, title: 'b' },
+      ],
+    },
+  ])('rejects unsupported project options %j', (extra) => {
+    expect(() =>
+      parseAnimationCode(
+        validOutput.replace(
+          '{"duration',
+          `${JSON.stringify(extra).slice(0, -1)},"duration`
+        )
+      )
+    ).toThrow()
+  })
+  it('requires an actual composition when sound is declared', () => {
+    expect(() =>
+      parseAnimationCode(
+        validOutput.replace('{"duration', '{"audio":true,"duration')
+      )
+    ).toThrow(/soundtrack/)
+  })
+})
+
+describe('local stereo synthesis', () => {
+  it('aligns notes to the video timeline, pans and limits overlapping voices', () => {
+    const [left, right] = synthesizeSoundtrack((note) => {
+      for (let i = 0; i < 6; i++) note('bell', 0.25, 0.5, 440, 1, -1)
+      note('sweep', 0.8, 1, 110, 1, 1, 880)
+    }, 1)
+    expect(left).toHaveLength(48000)
+    expect(left.slice(0, 12000).every((x) => x === 0)).toBe(true)
+    expect(Math.max(...left)).toBeGreaterThan(0.5)
+    expect(Math.max(...left)).toBeLessThan(1)
+    expect(right.slice(0, 38400).every((x) => x === 0)).toBe(true)
+    expect(right.some((x) => x > 0)).toBe(true)
+    expect(right.at(-1)).toBe(0)
+  })
+  it('rejects silent or invalid compositions', () => {
+    expect(() => synthesizeSoundtrack(() => {}, 1)).toThrow()
+    expect(() =>
+      synthesizeSoundtrack((note) => note('pad', 0, 1, Number.NaN), 1)
+    ).toThrow()
+    expect(() =>
+      synthesizeSoundtrack((note) => note('bell', 0, 1, 400, 0), 1)
+    ).toThrow()
+  })
+})
+
+describe('modular animation projects', () => {
+  const request = {
+    model: 'test',
+    group: 'default',
+    reasoning_effort: 'high',
+    stream: true,
+    instruction: 'A sunrise',
+  }
+  const plan =
+    '// video-spec: {"width":960,"height":540,"durationSeconds":6,"fps":24,"audio":true,"scenes":[{"start":0,"title":"Dawn"},{"start":2,"title":"Sun"}]}\nfunction createShared(){return {sky:"#ffeedd"}}'
+  const first =
+    'function renderScene(ctx,t,w,h,shared){ctx.fillStyle=shared.sky}'
+  const last = 'const renderScene = (ctx) => {ctx.fillStyle="gold"}'
+  const audio =
+    'function composeAudio(note, duration){note("pad",0,duration,220)}'
+
+  it('writes large projects in isolated requests and sends only the corresponding previous source on revision', async () => {
+    const padding = '/* A long scene */\n'.repeat(1400)
+    const files = [plan, `${first}\n${padding}`, `${last}\n${padding}`, audio]
+    const program = await generateProject(
+      request,
+      async () => files.shift() ?? ''
+    )
+    expect(program.files?.scenes.join('').length).toBeGreaterThan(
+      MAX_ANIMATION_CODE_LENGTH
+    )
+    const { sources } = animationProject(program)
+    expect(sources.map((file) => file.path)).toEqual([
+      'main.js',
+      'project.json',
+      'shared.js',
+      'scenes/01.js',
+      'scenes/02.js',
+      'audio.js',
+    ])
+    const revisions = [plan, first, last, audio]
+    const sent: string[] = []
+    await generateProject(
+      {
+        ...request,
+        instruction: 'Darken the sky',
+        previous: {
+          prompt: request.instruction,
+          model: 'test',
+          group: 'default',
+          effort: 'high',
+          program,
+        },
+      },
+      async (payload) => {
+        expect(payload).toMatchObject({
+          model: 'test',
+          group: 'default',
+          reasoning_effort: 'high',
+        })
+        const text = payload.messages
+          .map((message) => message.content)
+          .join('\n')
+        expect(text).toContain('Darken the sky')
+        expect(text).toContain('createShared')
+        sent.push(text)
+        return revisions.shift() ?? ''
+      }
+    )
+    expect(sent).toHaveLength(4)
+    for (const [index, code] of [first, last, audio].entries()) {
+      expect(sent.filter((text) => text.includes(code))).toEqual([
+        sent[index + 1],
+      ])
+    }
+  })
+
+  it('omits the soundtrack request and audio module for a silent project', async () => {
+    const files = [plan.replace('true', 'false'), first, last]
+    const program = await generateProject(
+      request,
+      async () => files.shift() ?? ''
+    )
+    expect(program.files?.scenes).toEqual([first, last])
+    expect(
+      animationProject(program).sources.map((file) => file.path)
+    ).not.toContain('audio.js')
+  })
+
+  it.each([
+    'async function renderScene(){}',
+    'function renderScene(){',
+    'function renderFrame(){}',
+    `function renderScene(){}${' '.repeat(MAX_ANIMATION_CODE_LENGTH)}// end`,
+  ])(
+    'stops at an invalid scene without requesting subsequent files',
+    async (invalid) => {
+      const files = [plan, invalid, last, audio]
+      await expect(
+        generateProject(request, async () => files.shift() ?? '')
+      ).rejects.toThrow()
+      expect(files).toEqual([last, audio])
+    }
+  )
 })

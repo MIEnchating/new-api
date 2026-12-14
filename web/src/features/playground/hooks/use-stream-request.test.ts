@@ -78,6 +78,24 @@ const noopCallbacks = {
 }
 
 describe('latest-wins stream request coordination', () => {
+  test('reports a truncated response once when the stream closes before [DONE]', async () => {
+    const source = new FakeStreamSource()
+    const errors: string[] = []
+    const controller = createStreamRequestController({
+      getHeaders: async () => ({}),
+      createSource: () => source,
+      setStreaming: () => undefined,
+    })
+    await controller.send(payload, {
+      ...noopCallbacks,
+      onError: (message) => errors.push(message),
+    })
+    source.readyState = 2
+    source.emit('readystatechange')
+    source.emit('readystatechange')
+    expect(errors).toEqual(['Connection closed'])
+  })
+
   test('only creates a stream for the latest header request', async () => {
     const firstHeaders = deferred<Record<string, string>>()
     const secondHeaders = deferred<Record<string, string>>()

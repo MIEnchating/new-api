@@ -29,7 +29,7 @@ import { Teams } from '..'
 import type { TeamDetails } from '../api'
 
 const originalAdapter = api.defaults.adapter
-const alpha: TeamDetails = {
+const alpha = {
   id: 8,
   name: 'Alpha',
   quota: 100,
@@ -43,7 +43,7 @@ const alpha: TeamDetails = {
       initial_password_expires_at: 0,
     },
   ],
-}
+} satisfies TeamDetails
 afterEach(() => {
   api.defaults.adapter = originalAdapter
   useAuthStore.getState().auth.reset()
@@ -99,7 +99,86 @@ it('validates team names before creating a team from the empty state', async () 
   await user.clear(name)
   await user.type(name, ' Alpha {Enter}')
   await screen.findByText('Alpha')
-  expect(screen.getByRole('button', { name: 'Disband team' })).toBeEnabled()
+  await user.click(screen.getByRole('button', { name: 'More actions' }))
+  expect(
+    await screen.findByRole('menuitem', { name: 'Disband team' })
+  ).toBeEnabled()
+})
+
+it('keeps the first account form visible with guidance when the team is empty', async () => {
+  const name = 'A'.repeat(64)
+  renderTeams((req) =>
+    req.url === '/api/teams' ? [alpha] : { ...alpha, name, subaccounts: null }
+  )
+  expect(await screen.findByRole('heading', { name })).toHaveClass('break-all')
+  expect(screen.getByText('No subaccounts yet')).toBeVisible()
+  expect(
+    screen.getByText('Enter a username to generate an initial password.')
+  ).toBeVisible()
+  const form = screen.getByRole('form', { name: 'Create subaccount' })
+  expect(form).toHaveClass(
+    'flex-col',
+    '@md/accounts:flex-row',
+    '@2xl/accounts:w-auto'
+  )
+  expect(within(form).getByRole('textbox', { name: 'Username' })).toBeEnabled()
+  expect(
+    within(form).getByRole('button', { name: 'Create subaccount' })
+  ).toBeEnabled()
+})
+
+it('opens the team menu with the keyboard and requires confirmation to disband', async () => {
+  const user = renderTeams((req) =>
+    req.url === '/api/teams' ? [alpha] : alpha
+  )
+  const menu = await screen.findByRole('button', { name: 'More actions' })
+  expect(menu).toHaveAttribute('aria-expanded', 'false')
+  menu.focus()
+  await user.keyboard('{Enter}')
+  expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeEnabled()
+  expect(menu).toHaveAttribute('aria-expanded', 'true')
+  await user.click(screen.getByRole('menuitem', { name: 'Disband team' }))
+  await screen.findByText(
+    'Disband Alpha? All its subaccounts will permanently lose access.'
+  )
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.getByRole('heading', { name: 'Alpha' })).toBeVisible()
+})
+
+it('updates the team heading and account list after switching teams', async () => {
+  const beta = { ...alpha, id: 9, name: 'Beta', subaccounts: null }
+  const user = renderTeams((req) => {
+    if (req.url === '/api/teams') return [alpha, beta]
+    return req.url === '/api/teams/8' ? alpha : beta
+  })
+  await screen.findByRole('listitem', { name: 'bob' })
+  await user.click(screen.getByRole('combobox', { name: 'Switch team' }))
+  await user.click(await screen.findByRole('option', { name: 'Beta' }))
+  expect(await screen.findByRole('heading', { name: 'Beta' })).toBeVisible()
+  expect(screen.getByText('No subaccounts yet')).toBeVisible()
+  expect(screen.queryByRole('listitem', { name: 'bob' })).toBeNull()
+})
+
+it('shows activation controls only for pending accounts that can sign in', async () => {
+  const pending = { ...alpha.subaccounts[0], initial_password_expires_at: 100 }
+  const blocked = { ...pending, username: 'carol', user_id: 3, status: 2 }
+  renderTeams((req) =>
+    req.url === '/api/teams'
+      ? [alpha]
+      : {
+          ...alpha,
+          subaccounts: [pending, blocked],
+        }
+  )
+  const list = within(await screen.findByRole('list', { name: 'Subaccounts' }))
+  const bob = within(list.getByRole('listitem', { name: 'bob' }))
+  expect(bob.getByText('Pending activation')).toBeVisible()
+  expect(
+    bob.getByRole('button', { name: 'Regenerate initial password' })
+  ).toBeEnabled()
+  const carol = within(list.getByRole('listitem', { name: 'carol' }))
+  expect(carol.getByText('Disabled')).toBeVisible()
+  expect(carol.queryByRole('button')).toBeNull()
 })
 
 it('binds verification to the new account and shows its password only once', async () => {

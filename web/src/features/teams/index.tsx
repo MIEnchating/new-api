@@ -53,6 +53,7 @@ export function Teams() {
     refetchOnWindowFocus: true,
   })
   const teams = list.data ?? []
+  const options = teams.map((team) => ({ label: team.name, value: team.id }))
   const current = teams.find((team) => team.id === selected) ?? teams[0]
   const detail = useQuery({
     queryKey: [...key, current?.id],
@@ -77,30 +78,8 @@ export function Teams() {
       />
     )
   } else {
-    const options = teams.map((team) => ({ label: team.name, value: team.id }))
     content = (
-      <div className='flex flex-col gap-4'>
-        {teams.length > 1 && (
-          <Select
-            items={options}
-            value={current.id}
-            onValueChange={(id) => setSelected(id ?? undefined)}
-          >
-            <SelectTrigger
-              aria-label={t('Switch team')}
-              className='sm:max-w-xs'
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {options.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {option.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
+      <div className='@container mx-auto w-full max-w-screen-2xl'>
         {detail.isPending && <LoadingState />}
         {detail.isError && <ErrorState onRetry={() => void refresh()} />}
         {detail.isSuccess && userId && (
@@ -123,11 +102,37 @@ export function Teams() {
   }
   return (
     <>
-      <SectionPageLayout stackActionsOnMobile>
+      <SectionPageLayout stackActionsOnMobile={teams.length > 1}>
         <SectionPageLayout.Title>
           {t('Team management')}
         </SectionPageLayout.Title>
         <SectionPageLayout.Actions>
+          {current && teams.length > 1 && (
+            <Select
+              items={options}
+              value={current.id}
+              onValueChange={(id) => setSelected(id ?? undefined)}
+            >
+              <SelectTrigger
+                size='sm'
+                aria-label={t('Switch team')}
+                className='w-44 max-sm:w-full'
+              >
+                <SelectValue className='min-w-0'>
+                  <span className='truncate'>{current.name}</span>
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                {options.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    <span className='break-all whitespace-normal'>
+                      {option.label}
+                    </span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Button
             aria-label={t('Refresh')}
             variant='outline'
@@ -137,7 +142,11 @@ export function Teams() {
           >
             <RefreshCw />
           </Button>
-          <Button size='sm' onClick={() => setForm({ type: 'create' })}>
+          <Button
+            size='sm'
+            variant={current ? 'outline' : 'default'}
+            onClick={() => setForm({ type: 'create' })}
+          >
             <Plus />
             {t('Create team')}
           </Button>

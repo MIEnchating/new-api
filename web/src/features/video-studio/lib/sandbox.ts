@@ -27,6 +27,7 @@ import {
   MIN_VIDEO_DURATION_SECONDS,
   MIN_VIDEO_FPS,
 } from '../types'
+import { synthesizeSoundtrack } from './soundtrack'
 
 export const VIDEO_SANDBOX_DOCUMENT = `<!doctype html>
 <html lang="en">
@@ -36,8 +37,8 @@ export const VIDEO_SANDBOX_DOCUMENT = `<!doctype html>
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-html,body{width:100%;height:100%;margin:0;background:#03050b;overflow:hidden}
-canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050b}
+html,body{width:100%;height:100%;margin:0;overflow:hidden}
+canvas{display:block;width:100%;height:100%;object-fit:contain}
 </style>
 </head>
 <body>
@@ -47,6 +48,17 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
   'use strict';
 
   const initialSpec = ${JSON.stringify(DEFAULT_VIDEO_SPEC)};
+  let renderer = '2d';
+  let wantsSound = false;
+  let soundtrack = null;
+  let audioContext = null;
+  let source = null;
+  let audioStartedAt = 0;
+  let previewGain = null;
+  let volume = 1;
+  let operation = 0;
+  let recordAudio = false;
+  let exportPort = null;
   let width = initialSpec.width;
   let height = initialSpec.height;
   let duration = initialSpec.durationSeconds;
@@ -54,6 +66,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
   let frameCount = Math.max(1, Math.round(duration * fps));
   let frameInterval = 1000 / fps;
   const frameTimeoutMs = 1500;
+  let firstFrameTimeoutMs = 8000;
   const canvas = document.getElementById('surface');
   const context = canvas.getContext('2d', { alpha: false });
   let worker = null;
@@ -64,7 +77,14 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
   let pendingFrame = null;
   let frameTimeout = 0;
   let previewRequest = 0;
-  let previewStartedAt = 0;
+  let previewStartedAt = null;
+  let playing = true;
+  let position = 0;
+  let queuedSeek = null;
+  let lastTimeUpdate = -1;
+  let lastPreviewFrame = -1;
+  let sceneStarts = [];
+  let activeScene = 0;
   let activeRenderId = 0;
   let renderFrameIndex = 0;
   let capturedFrameCount = 0;
@@ -87,7 +107,8 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
       Number.isFinite(spec.durationSeconds) &&
       spec.durationSeconds >= ${MIN_VIDEO_DURATION_SECONDS} &&
       spec.durationSeconds <= ${MAX_VIDEO_DURATION_SECONDS} &&
-      Number.isInteger(spec.durationSeconds * 100) &&
+      Math.round(spec.durationSeconds * 100) / 100 === spec.durationSeconds &&
+      (!spec.renderer || spec.renderer === '2d' || spec.renderer === 'webgl2') &&
       Number.isInteger(spec.fps) &&
       spec.fps >= ${MIN_VIDEO_FPS} &&
       spec.fps <= ${MAX_VIDEO_FPS} &&
@@ -101,6 +122,11 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
   }
 
   function applyVideoSpec(spec) {
+    renderer = spec.renderer || '2d';
+    sceneStarts = (spec.scenes || []).map(scene => scene.start);
+    activeScene = 0;
+    wantsSound = spec.audio === true;
+    soundtrack = null;
     width = spec.width;
     height = spec.height;
     duration = spec.durationSeconds;
@@ -111,7 +137,72 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
     canvas.height = height;
   }
 
+  function stopSound() {
+    ++operation;
+    previewGain = null;
+    if (source) {
+      // Closing the context also cancels a source that hasn't started yet.
+      source.disconnect();
+      source = null;
+    }
+    if (audioContext) {
+      audioContext.close().catch(() => {});
+      audioContext = null;
+    }
+  }
+
+  async function openAudio() {
+    const id = ++operation;
+    try {
+      if (!soundtrack) throw Error();
+      const ctx = new AudioContext({sampleRate:48000});
+      audioContext = ctx;
+      if (ctx.state !== 'running') {
+        let timer;
+        try {
+          await Promise.race([ctx.resume(), new Promise((_, reject) => {
+            timer = setTimeout(reject, 3000);
+          })]);
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      if (id !== operation) return false;
+      if (ctx.state !== 'running') throw Error();
+      source = ctx.createBufferSource();
+      source.buffer = soundtrack;
+      return true;
+    } catch {
+      if (id !== operation) return false;
+      stopSound();
+      throw Error('audio-unavailable');
+    }
+  }
+
+  async function previewSound(offset, audible) {
+    stopSound();
+    previewStartedAt = performance.now() - offset * 1000;
+    if (playing && audible) {
+      try {
+        if (!await openAudio()) return;
+        source.loop = true;
+        previewGain = audioContext.createGain();
+        previewGain.gain.value = volume;
+        source.connect(previewGain).connect(audioContext.destination);
+        audioStartedAt = audioContext.currentTime - offset;
+        source.start(0, offset);
+      } catch {
+        stopSound();
+        post('audio-error', {compileId});
+        return;
+      }
+    }
+    post('listening', {compileId, audible});
+  }
+
   function stopPreviewLoop() {
+    stopSound();
+    queuedSeek = null;
     if (previewRequest) cancelAnimationFrame(previewRequest);
     previewRequest = 0;
   }
@@ -133,6 +224,9 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
   function cleanupRecording() {
     if (recordingTimer) clearTimeout(recordingTimer);
     recordingTimer = 0;
+    stopSound();
+    if (exportPort) exportPort.close();
+    exportPort = null;
     if (mediaStream) mediaStream.getTracks().forEach((track) => track.stop());
     mediaStream = null;
     captureFrame = null;
@@ -168,11 +262,19 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
   }
 
   function schedulePreviewFrame() {
-    if (disposed || !worker || activeRenderId || pendingFrame || previewRequest) return;
+    if (!playing || disposed || !worker || activeRenderId || pendingFrame || previewRequest) return;
     previewRequest = requestAnimationFrame((now) => {
       previewRequest = 0;
-      if (disposed || !worker || activeRenderId || pendingFrame) return;
-      const time = ((now - previewStartedAt) / 1000) % duration;
+      if (!playing || disposed || !worker || activeRenderId || pendingFrame) return;
+      const elapsed = source ? audioContext.currentTime - audioStartedAt : (now - previewStartedAt)/1000;
+      const time = Math.max(0, elapsed) % duration;
+      // A high refresh rate display should not run the animation above its target FPS.
+      const index = Math.floor(time * fps);
+      if (index === lastPreviewFrame) {
+        schedulePreviewFrame();
+        return;
+      }
+      lastPreviewFrame = index;
       requestWorkerFrame(time, 'preview', 0);
     });
   }
@@ -184,14 +286,19 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
       return;
     }
     if (!worker) return;
+    playing = true;
+    position = 0;
+    lastPreviewFrame = -1;
+    lastTimeUpdate = -1;
     previewStartedAt = performance.now();
+    post('preview-ready', {compileId, audio: !!soundtrack});
     schedulePreviewFrame();
   }
 
   function requestWorkerFrame(time, mode, frameIndex, renderId) {
     if (!worker) return;
     const id = ++nextRequestId;
-    pendingFrame = { id, mode, frameIndex, renderId };
+    pendingFrame = { id, mode, frameIndex, renderId, time };
     frameTimeout = window.setTimeout(() => {
       if (!pendingFrame || pendingFrame.id !== id) return;
       const failedFrame = pendingFrame;
@@ -200,9 +307,9 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
       if (failedFrame.mode === 'render') {
         reportRenderError(failedFrame.renderId, 'frame-timeout');
       } else {
-        post('preview-error', { compileId, reason: 'frame-timeout' });
+        reportPreviewError(compileId, 'frame-timeout');
       }
-    }, frameTimeoutMs);
+    }, mode === 'preview' && previewStartedAt === null ? firstFrameTimeoutMs : frameTimeoutMs);
     try {
       worker.postMessage({ id, time, width, height });
     } catch {
@@ -271,7 +378,6 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
         Math.floor(currentElapsed / frameInterval)
       );
       if (frameIndex >= capturedFrameCount) {
-        if (captureFrame) captureFrame();
         capturedFrameCount = frameIndex + 1;
         post('render-progress', {
           renderId: activeRenderId,
@@ -297,8 +403,38 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
       return;
     }
 
+    // Coalesce scrubs so a slow worker only draws the most recent target.
+    if (currentFrame.mode === 'preview' && queuedSeek !== null) {
+      message.bitmap.close();
+      requestWorkerFrame(queuedSeek, 'preview', 0);
+      queuedSeek = null;
+      return;
+    }
     context.clearRect(0, 0, width, height);
     context.drawImage(message.bitmap, 0, 0, width, height);
+    // Use the displayed frame as the clock. Keep UI updates off the hot path.
+    position = currentFrame.time;
+    if (position < lastTimeUpdate || position - lastTimeUpdate >= 0.1 || (!playing && currentFrame.mode === 'preview')) {
+      lastTimeUpdate = position;
+      post('playback-time', {compileId, time: position});
+    }
+    if (sceneStarts.length) {
+      let index = sceneStarts.length - 1;
+      while (index > 0 && currentFrame.time < sceneStarts[index]) index--;
+      if (sceneStarts[index] !== activeScene) {
+        activeScene = sceneStarts[index];
+        post('scene-change', { compileId, start: activeScene });
+      }
+    }
+    if (exportPort && currentFrame.mode === 'render') {
+      const bitmap = message.bitmap;
+      const channels = [];
+      if (recordAudio && currentFrame.frameIndex === 0) {
+        channels.push(soundtrack.getChannelData(0).slice(), soundtrack.getChannelData(1).slice());
+      }
+      exportPort.postMessage({bitmap,channels}, [bitmap, ...channels.map(channel=>channel.buffer)]);
+      return;
+    }
     message.bitmap.close();
 
     if (workerUrl) {
@@ -307,7 +443,10 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
     }
 
     if (currentFrame.mode === 'preview') {
-      post('preview-ready', { compileId });
+      if (previewStartedAt === null) {
+        previewStartedAt = performance.now();
+        post('preview-ready', { compileId, audio: !!soundtrack });
+      }
       schedulePreviewFrame();
       return;
     }
@@ -316,45 +455,73 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
     if (currentFrame.frameIndex === 0 && recorder && recorder.state === 'inactive') {
       try {
         recorder.start(250);
+        recordingStartedAt = performance.now();
+        if (source) source.start();
+        capturedFrameCount = 1;
+        post('render-started', { renderId: activeRenderId });
+        scheduleCaptureTick();
       } catch {
         reportRenderError(activeRenderId, 'recording-failed');
+        return;
       }
     }
+    if (captureFrame) captureFrame();
   }
 
   function createWorker(code, requestedCompileId) {
     stopWorker();
     currentCode = code;
+    previewStartedAt = null;
+    playing = true;
+    position = 0;
+    lastTimeUpdate = -1;
+    lastPreviewFrame = -1;
     const workerSource = [
       "'use strict';",
-      'const renderFrame = (' + code + ');',
+      'const program = (() => {',
+      ...(Array.isArray(code) ? code : [code]),
+      'return {renderFrame, compose: typeof composeAudio === "function" ? composeAudio : null};',
+      '})();',
+      'const synthesize = ' + ${JSON.stringify(synthesizeSoundtrack.toString())} + ';',
+      'let needsAudio = ' + (wantsSound && !soundtrack) + ';',
+      'const duration = ' + duration + ';',
+      'const kind = ' + JSON.stringify(renderer) + ';',
       'const width = ' + width + ';',
       'const height = ' + height + ';',
       'const canvas = new OffscreenCanvas(width, height);',
-      'const context = canvas.getContext("2d", { alpha: false });',
+      'const context = canvas.getContext(kind, { alpha: false, preserveDrawingBuffer: true });',
       'self.onmessage = (event) => {',
       '  const data = event.data;',
       '  if (!data || !Number.isInteger(data.id) || !Number.isFinite(data.time)) return;',
       '  try {',
       '    if (!context) throw new Error("canvas-unavailable");',
-      '    context.setTransform(1, 0, 0, 1, 0, 0);',
-      '    context.globalAlpha = 1;',
-      '    context.globalCompositeOperation = "source-over";',
-      '    context.clearRect(0, 0, width, height);',
-      '    context.beginPath();',
-      '    context.save();',
-      '    try { renderFrame(context, data.time, width, height); } finally { context.restore(); }',
+      '    if (needsAudio) {',
+      '      needsAudio = false;',
+      '      try {',
+      '        const [left,right] = synthesize(program.compose, duration);',
+      '        self.postMessage({type:"audio",id:data.id,left,right},[left.buffer,right.buffer]);',
+      '      } catch { self.postMessage({type:"audio-error",id:data.id}); }',
+      '    }',
+      '    if (kind === "2d") {',
+      '      context.clearRect(0,0,width,height);',
+      '      context.beginPath();',
+      '      context.save();',
+      '      try { program.renderFrame(context,data.time,width,height); } finally { context.restore(); }',
+      '    } else {',
+      '      program.renderFrame(context,data.time,width,height);',
+      '      if (context.isContextLost()) throw Error("webgl-unavailable");',
+      '    }',
       '    const bitmap = canvas.transferToImageBitmap();',
       '    self.postMessage({ type: "frame", id: data.id, bitmap }, [bitmap]);',
       '  } catch (error) {',
       '    self.postMessage({ type: "error", id: data.id });',
       '  }',
       '};',
-    ].join(String.fromCharCode(10));
+    ].flatMap(line => [line, String.fromCharCode(10)]);
 
     try {
       workerUrl = URL.createObjectURL(
-        new Blob([workerSource], { type: 'text/javascript' })
+        new Blob(workerSource, { type: 'text/javascript' })
       );
       worker = new Worker(workerUrl);
     } catch {
@@ -366,6 +533,20 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
     worker.onmessage = (event) => {
       const message = event.data;
       if (!message || typeof message !== 'object') return;
+      if (message.type === 'audio' && wantsSound && !soundtrack && previewStartedAt === null && pendingFrame && message.id === pendingFrame.id) {
+        const samples = Math.round(duration*48000);
+        try {
+          const buffer = new AudioBuffer({numberOfChannels:2,length:samples,sampleRate:48000});
+          for (const [i, channel] of [message.left,message.right].entries()) {
+            if (!(channel instanceof Float32Array) || channel.length !== samples) throw Error();
+            buffer.copyToChannel(channel,i);
+          }
+          soundtrack = buffer;
+        } catch {
+          post('audio-error',{compileId});
+        }
+        return;
+      }
       if (message.type === 'frame') {
         finishWorkerFrame(message);
         return;
@@ -384,7 +565,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
       if (failedFrame && failedFrame.mode === 'render') {
         reportRenderError(failedFrame.renderId, 'worker-failed');
       } else {
-        post('preview-error', { compileId: requestedCompileId, reason: 'compile-failed' });
+        reportPreviewError(requestedCompileId, 'compile-failed');
       }
     };
 
@@ -408,12 +589,12 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
     cleanupRecording();
   }
 
-  function startRecording(renderId) {
+  async function startRecording(renderId, audio, port) {
     if (!worker || !context || activeRenderId) {
       post('render-error', { renderId, reason: 'preview-unavailable' });
       return;
     }
-    if (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined') {
+    if (!port && (typeof canvas.captureStream !== 'function' || typeof MediaRecorder === 'undefined')) {
       post('render-error', { renderId, reason: 'recording-unsupported' });
       return;
     }
@@ -426,7 +607,35 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
     recordingFailed = false;
     recordingChunks = [];
 
-    const mimeTypes = [
+    recordAudio = audio;
+    if (port) {
+      exportPort = port;
+      if (audio && !soundtrack) {
+        reportRenderError(renderId, 'audio-unavailable');
+        return;
+      }
+      port.onmessage = (event) => {
+        if (exportPort !== port || !Number.isInteger(event.data)) return;
+        requestRenderFrame(event.data);
+      };
+      return;
+    }
+    if (recordAudio) {
+      try {
+        if (!await openAudio()) return;
+      } catch {
+        reportRenderError(renderId, 'audio-unavailable');
+        return;
+      }
+    }
+    const mimeTypes = recordAudio ? [
+      'video/mp4;codecs="avc1.42001F,mp4a.40.2"',
+      'video/mp4;codecs="avc1.42001F,opus"',
+      'video/webm;codecs=vp9,opus',
+      'video/webm;codecs=vp8,opus',
+      'video/mp4',
+      'video/webm',
+    ] : [
       'video/mp4;codecs="avc1.42E01E"',
       'video/mp4',
       'video/webm;codecs=vp9',
@@ -446,6 +655,13 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
         captureFrame = null;
       }
 
+      if (recordAudio) {
+        const mix = audioContext.createMediaStreamDestination();
+        source.connect(mix);
+        const [audioTrack] = mix.stream.getAudioTracks();
+        if (!audioTrack || audioTrack.readyState !== 'live') throw Error('audio-unavailable');
+        mediaStream.addTrack(audioTrack);
+      }
       const targetBitsPerSecond = Math.min(
         30000000,
         Math.max(2000000, Math.round(12000000 * (width * height / 2073600) * (fps / 30)))
@@ -455,6 +671,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
       );
       const videoBitsPerSecond = Math.min(targetBitsPerSecond, sizeLimitedBitrate);
       const recorderOptions = { videoBitsPerSecond };
+      if (recordAudio) recorderOptions.audioBitsPerSecond = 160000;
       if (mimeType) recorderOptions.mimeType = mimeType;
       recorder = new MediaRecorder(mediaStream, recorderOptions);
       recorder.addEventListener('dataavailable', (event) => {
@@ -469,17 +686,6 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
       recorder.addEventListener('error', () => {
         reportRenderError(renderId, 'recording-failed');
       });
-      recorder.addEventListener('start', () => {
-        recordingStartedAt = performance.now();
-        capturedFrameCount = 1;
-        post('render-started', { renderId });
-        if (captureFrame) captureFrame();
-        post('render-progress', {
-          renderId,
-          progress: Math.floor((capturedFrameCount / frameCount) * 100),
-        });
-        scheduleCaptureTick();
-      });
       recorder.addEventListener('stop', () => {
         const completedRecorder = recorder;
         const blobType = completedRecorder && completedRecorder.mimeType;
@@ -491,7 +697,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
 
         if (!failed && chunks.length > 0) {
           const blob = new Blob(chunks, { type: blobType || 'video/webm' });
-          if (blob.size > 0) post('render-complete', { renderId, blob });
+          if (blob.size > 0) post('render-complete', { renderId, blob, audio:recordAudio });
           else post('render-error', { renderId, reason: 'empty-output' });
         } else if (!failed) {
           post('render-error', { renderId, reason: 'empty-output' });
@@ -512,7 +718,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
   function handleParentMessage(event) {
     if (event.source !== parent || !event.data || event.data.source !== 'video-studio') return;
     const message = event.data;
-    if (message.type === 'compile' && typeof message.code === 'string' && Number.isInteger(message.compileId)) {
+    if (message.type === 'compile' && (typeof message.code === 'string' || Array.isArray(message.code)) && Number.isInteger(message.compileId)) {
       if (!isValidVideoSpec(message.spec)) {
         post('preview-error', { compileId: message.compileId, reason: 'invalid-video-spec' });
         return;
@@ -520,13 +726,43 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
       stopPreviewLoop();
       if (activeRenderId) stopActiveRecorder();
       activeRenderId = 0;
+      // The built-in film synthesizes its entire stereo score on the first frame.
+      firstFrameTimeoutMs = message.sample === true ? 20000 : 8000;
       applyVideoSpec(message.spec);
       compileId = message.compileId;
       createWorker(message.code, message.compileId);
       return;
     }
-    if (message.type === 'render' && Number.isInteger(message.renderId)) {
-      startRecording(message.renderId);
+    if (message.type === 'volume' && message.compileId === compileId && Number.isFinite(message.volume)) {
+      volume = Math.max(0, Math.min(1, message.volume));
+      if (previewGain) previewGain.gain.setTargetAtTime(volume, audioContext.currentTime, 0.01);
+      return;
+    }
+    if (message.type === 'preview' && message.compileId === compileId && !activeRenderId && worker && previewStartedAt !== null) {
+      playing = message.playing !== false;
+      const seek = Number.isFinite(message.offset) && message.offset >= 0 && message.offset <= duration;
+      if (seek) {
+        position = Math.min(message.offset, (frameCount - 1) / fps);
+        lastPreviewFrame = -1;
+        lastTimeUpdate = -1;
+        if (pendingFrame) queuedSeek = position;
+        else requestWorkerFrame(position, 'preview', 0);
+      } else if (!playing) {
+        post('playback-time', {compileId, time: position});
+      }
+      previewSound(position, message.audible === true);
+      schedulePreviewFrame();
+      return;
+    }
+    if (message.type === 'render' && message.compileId === compileId && Number.isInteger(message.renderId)) {
+      startRecording(message.renderId, message.audio === true, event.ports[0]);
+      return;
+    }
+    if (message.type === 'cancel-export' && message.renderId === activeRenderId && exportPort) {
+      clearPendingFrame();
+      cleanupRecording();
+      activeRenderId = 0;
+      startPreviewLoop();
       return;
     }
     if (message.type === 'dispose') {
@@ -547,74 +783,3 @@ canvas{display:block;width:100%;height:100%;object-fit:contain;background:#03050
 </script>
 </body>
 </html>`
-
-export const SAMPLE_ANIMATION_CODE = `function renderFrame(ctx, time, width, height) {
-  const tau = Math.PI * 2
-  const centerX = width * 0.73
-  const centerY = height * 0.5
-
-  const background = ctx.createLinearGradient(0, 0, width, height)
-  background.addColorStop(0, '#07111f')
-  background.addColorStop(0.55, '#10142b')
-  background.addColorStop(1, '#03050b')
-  ctx.fillStyle = background
-  ctx.fillRect(0, 0, width, height)
-
-  const glow = ctx.createRadialGradient(centerX, centerY, 12, centerX, centerY, height * 0.62)
-  glow.addColorStop(0, 'rgba(49,214,255,0.22)')
-  glow.addColorStop(0.55, 'rgba(244,91,255,0.05)')
-  glow.addColorStop(1, 'rgba(3,5,11,0)')
-  ctx.fillStyle = glow
-  ctx.fillRect(0, 0, width, height)
-
-  ctx.save()
-  ctx.strokeStyle = 'rgba(112,174,255,0.09)'
-  ctx.lineWidth = 1
-  const drift = (time * 17) % 96
-  for (let x = -height; x < width + height; x += 96) {
-    ctx.beginPath()
-    ctx.moveTo(x + drift, 0)
-    ctx.lineTo(x - height + drift, height)
-    ctx.stroke()
-  }
-  ctx.restore()
-
-  ctx.save()
-  ctx.translate(centerX, centerY)
-  ctx.rotate(time * 0.12)
-  for (let ring = 0; ring < 5; ring += 1) {
-    const scale = 0.42 + ring * 0.135
-    ctx.beginPath()
-    ctx.ellipse(0, 0, height * scale, height * scale * 0.27, ring * 0.42, 0, tau)
-    ctx.strokeStyle = ring % 2 === 0 ? 'rgba(49,214,255,0.68)' : 'rgba(244,91,255,0.48)'
-    ctx.lineWidth = ring === 0 ? 3 : 1.4
-    ctx.stroke()
-  }
-  for (let index = 0; index < 32; index += 1) {
-    const angle = index * 2.399 + time * (0.22 + (index % 5) * 0.035)
-    const radius = height * (0.18 + (index % 7) * 0.047)
-    const x = Math.cos(angle) * radius
-    const y = Math.sin(angle * 1.3) * radius * 0.36
-    const pulse = 2.2 + (Math.sin(time * 2 + index) + 1) * 1.8
-    ctx.fillStyle = index % 4 === 0 ? '#F45BFF' : '#D9F8FF'
-    ctx.beginPath()
-    ctx.arc(x, y, pulse, 0, tau)
-    ctx.fill()
-  }
-  ctx.restore()
-
-  const entrance = Math.min(1, time / 1.2)
-  ctx.globalAlpha = entrance
-  ctx.textAlign = 'left'
-  ctx.fillStyle = '#F45BFF'
-  ctx.font = '600 22px system-ui, sans-serif'
-  ctx.fillText('MOTION STUDY  /  001', width * 0.085, height * 0.31)
-  ctx.fillStyle = '#F4F7FF'
-  ctx.font = '700 84px system-ui, sans-serif'
-  ctx.fillText('IDEAS', width * 0.085, height * 0.47)
-  ctx.fillText('IN MOTION', width * 0.085, height * 0.58)
-  ctx.fillStyle = 'rgba(218,229,246,0.76)'
-  ctx.font = '400 27px system-ui, sans-serif'
-  ctx.fillText('A study in light, rhythm, and form', width * 0.09, height * 0.67)
-  ctx.globalAlpha = 1
-}`

@@ -20,8 +20,8 @@ import {
   Activity,
   BarChart3,
   Box,
-  Clapperboard,
   ClipboardList,
+  CodeXml,
   CreditCard,
   Gift,
   Dices,
@@ -108,9 +108,9 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             icon: FlaskConical,
           },
           {
-            title: t('Video Studio'),
+            title: t('Code Animation'),
             url: '/video-studio',
-            icon: Clapperboard,
+            icon: CodeXml,
           },
           {
             title: t('Chat'),

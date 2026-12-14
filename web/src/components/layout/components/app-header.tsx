@@ -123,8 +123,8 @@ export function AppHeader({
 
       {rightContent ?? (
         <div className='ms-auto flex shrink-0 items-center gap-1 sm:gap-2'>
-          {showTopNav && (
-            <div className='me-1 hidden lg:block'>
+          {showTopNav && links.length > 0 && (
+            <div className='lg:me-1'>
               <TopNav links={links} />
             </div>
           )}

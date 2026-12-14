@@ -17,16 +17,27 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { UserPlus, Users } from 'lucide-react'
+import { Pencil, Trash2, UserPlus, Users, Wallet } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
+import { DataTableRowActionMenu } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+} from '@/components/ui/card'
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu'
 import {
   Form,
   FormControl,
@@ -35,21 +46,14 @@ import {
   FormLabel,
   FormMessage,
 } from '@/components/ui/form'
+import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemGroup,
-  ItemTitle,
-} from '@/components/ui/item'
-import { TitledCard } from '@/components/ui/titled-card'
 import {
   SecureVerificationDialog,
   useSecureVerification,
 } from '@/features/auth/secure-verification'
-import { formatQuota } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber, formatQuota } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -59,6 +63,7 @@ import {
   updateTeam,
 } from './api'
 import { subaccountSchema } from './lib/form'
+import { SubaccountList } from './subaccount-list'
 
 type Confirmation = { title: string; desc: string; change: TeamChange }
 type TeamPanelProps = {
@@ -69,7 +74,8 @@ type TeamPanelProps = {
 }
 
 export function TeamPanel(props: TeamPanelProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const { team } = props
   const accounts = team.subaccounts ?? []
   const verification = useSecureVerification()
@@ -113,180 +119,131 @@ export function TeamPanel(props: TeamPanelProps) {
   }
   return (
     <>
-      <TitledCard
-        disableHoverEffect
-        icon={<Users />}
-        title={team.name}
-        titleClassName='break-all'
-        description={t(
-          'Subaccounts sign in separately and manage their own API keys. All charges come from your balance.'
-        )}
-        action={
-          <Button
-            size='sm'
-            variant='outline'
-            disabled={busy}
-            onClick={props.onRename}
-          >
-            {t('Rename')}
-          </Button>
-        }
-      >
-        <div className='bg-muted/50 mb-5 flex flex-wrap items-end justify-between gap-4 rounded-xl p-4'>
-          <div>
-            <p className='text-muted-foreground text-sm'>
+      <div className='grid min-w-0 grid-cols-1 items-start gap-4 @4xl:grid-cols-[clamp(17rem,30%,22rem)_minmax(0,1fr)]'>
+        <Card data-card-hover='false' className='gap-4 p-4 sm:p-5'>
+          <CardHeader className='flex items-center gap-3 px-0'>
+            <IconBadge tone='primary' size='lg'>
+              <Users />
+            </IconBadge>
+            <h3 className='min-w-0 flex-1 text-lg font-semibold break-all'>
+              {team.name}
+            </h3>
+            <DataTableRowActionMenu ariaLabel={t('More actions')}>
+              <DropdownMenuItem disabled={busy} onClick={props.onRename}>
+                <Pencil />
+                {t('Rename')}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant='destructive'
+                disabled={busy}
+                onClick={() =>
+                  confirm({
+                    title: t('Disband team'),
+                    desc: t(
+                      'Disband {{name}}? All its subaccounts will permanently lose access.',
+                      { name: team.name }
+                    ),
+                    change: { action: 'disband' },
+                  })
+                }
+              >
+                <Trash2 />
+                {t('Disband team')}
+              </DropdownMenuItem>
+            </DataTableRowActionMenu>
+          </CardHeader>
+          <dl className='from-primary/10 to-primary/5 rounded-xl bg-linear-to-br p-4'>
+            <dt className='text-muted-foreground flex items-center gap-2'>
+              <Wallet aria-hidden='true' className='text-primary size-4' />
               {t('Shared balance')}
-            </p>
-            <p className='mt-1 text-2xl font-semibold tabular-nums'>
+            </dt>
+            <dd className='mt-1.5 text-2xl font-semibold tracking-tight break-all tabular-nums'>
               {formatQuota(team.quota)}
-            </p>
-          </div>
-          <Form {...form}>
-            <form
-              className='flex flex-wrap items-start gap-2'
-              onSubmit={form.handleSubmit(({ username }) =>
-                apply({ action: 'create', username }, t('Create subaccount'))
-              )}
-            >
-              <FormField
-                control={form.control}
-                name='username'
-                render={({ field }) => (
-                  <FormItem className='min-w-0 flex-1 sm:w-56'>
-                    <FormLabel className='sr-only'>{t('Username')}</FormLabel>
-                    <FormControl>
-                      <Input
-                        {...field}
-                        className='bg-background'
-                        disabled={busy}
-                        placeholder={t('Username')}
-                        autoComplete='off'
-                        autoCapitalize='none'
-                        spellCheck={false}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
+            </dd>
+          </dl>
+          <CardDescription className='text-sm/relaxed'>
+            {t(
+              'Subaccounts sign in separately and manage their own API keys. All charges come from your balance.'
+            )}
+          </CardDescription>
+        </Card>
+        <Card
+          data-card-hover='false'
+          className='@container/accounts min-w-0 gap-0 self-stretch py-0'
+        >
+          <CardHeader className='flex flex-col gap-3 border-b p-4 sm:px-5 @2xl/accounts:flex-row @2xl/accounts:items-start @2xl/accounts:justify-between'>
+            <div className='flex min-h-8 shrink-0 items-center gap-2'>
+              <h3 className='text-base font-semibold'>{t('Subaccounts')}</h3>
+              <Badge variant='secondary' className='tabular-nums'>
+                {formatNumber(accounts.length, locale)}
+              </Badge>
+            </div>
+            <Form {...form}>
+              <form
+                aria-label={t('Create subaccount')}
+                className='flex w-full flex-col items-stretch gap-2 @md/accounts:flex-row @md/accounts:items-start @2xl/accounts:w-auto'
+                onSubmit={form.handleSubmit(({ username }) =>
+                  apply({ action: 'create', username }, t('Create subaccount'))
                 )}
-              />
-              <Button type='submit' disabled={busy}>
-                <UserPlus />
-                {t('Create subaccount')}
-              </Button>
-            </form>
-          </Form>
-        </div>
-        {accounts.length === 0 ? (
-          <p className='text-muted-foreground py-6 text-center text-sm'>
-            {t('No subaccounts yet')}
-          </p>
-        ) : (
-          <ItemGroup className='gap-2'>
-            {accounts.map((account) => {
-              const blocked = account.status !== 1
-              const pending = account.initial_password_expires_at > 0
-              const state =
-                blocked || account.disabled
-                  ? t('Disabled')
-                  : pending
-                    ? t('Pending activation')
-                    : t('Enabled')
-              return (
-                <Item
-                  key={account.user_id}
-                  role='listitem'
-                  aria-label={account.username}
-                  variant='outline'
-                >
-                  <ItemContent className='min-w-0 basis-40'>
-                    <ItemTitle className='max-w-full'>
-                      <span className='truncate'>{account.username}</span>
-                      <Badge variant='secondary'>{state}</Badge>
-                    </ItemTitle>
-                    <ItemDescription>
-                      {t('Used Quota')} · {formatQuota(account.used_quota)}
-                    </ItemDescription>
-                  </ItemContent>
-                  {!blocked && (
-                    <ItemActions className='flex-wrap'>
-                      {pending && !account.disabled && (
-                        <Button
-                          size='sm'
-                          variant='outline'
+              >
+                <FormField
+                  control={form.control}
+                  name='username'
+                  render={({ field }) => (
+                    <FormItem className='min-w-0 flex-1 @2xl/accounts:w-56 @2xl/accounts:flex-none'>
+                      <FormLabel className='sr-only'>{t('Username')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          {...field}
                           disabled={busy}
-                          onClick={() =>
-                            void apply(
-                              { action: 'reissue', user_id: account.user_id },
-                              t('Regenerate initial password')
-                            )
-                          }
-                        >
-                          {t('Regenerate initial password')}
-                        </Button>
-                      )}
-                      {account.disabled ? (
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          disabled={busy}
-                          onClick={() =>
-                            void apply(
-                              { action: 'enable', user_id: account.user_id },
-                              t('Enable subaccount')
-                            )
-                          }
-                        >
-                          {t('Enable')}
-                        </Button>
-                      ) : (
-                        <Button
-                          size='sm'
-                          variant='outline'
-                          disabled={busy}
-                          onClick={() =>
-                            confirm({
-                              title: t('Disable subaccount'),
-                              desc: t(
-                                'Disable {{name}}? Sign-in and API keys will stop working.',
-                                { name: account.username }
-                              ),
-                              change: {
-                                action: 'disable',
-                                user_id: account.user_id,
-                              },
-                            })
-                          }
-                        >
-                          {t('Disable')}
-                        </Button>
-                      )}
-                    </ItemActions>
+                          placeholder={t('Username')}
+                          autoComplete='off'
+                          autoCapitalize='none'
+                          spellCheck={false}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
                   )}
-                </Item>
-              )
-            })}
-          </ItemGroup>
-        )}
-        <div className='mt-5 flex justify-end border-t pt-4'>
-          <Button
-            size='sm'
-            variant='destructive'
-            disabled={busy}
-            onClick={() =>
-              confirm({
-                title: t('Disband team'),
-                desc: t(
-                  'Disband {{name}}? All its subaccounts will permanently lose access.',
-                  { name: team.name }
-                ),
-                change: { action: 'disband' },
-              })
-            }
-          >
-            {t('Disband team')}
-          </Button>
-        </div>
-      </TitledCard>
+                />
+                <Button type='submit' disabled={busy}>
+                  <UserPlus />
+                  {t('Create subaccount')}
+                </Button>
+              </form>
+            </Form>
+          </CardHeader>
+          <CardContent className='grid min-w-0 flex-1 items-center px-4 sm:px-5'>
+            <SubaccountList
+              accounts={accounts}
+              busy={busy}
+              onDisable={(account) =>
+                confirm({
+                  title: t('Disable subaccount'),
+                  desc: t(
+                    'Disable {{name}}? Sign-in and API keys will stop working.',
+                    { name: account.username }
+                  ),
+                  change: { action: 'disable', user_id: account.user_id },
+                })
+              }
+              onEnable={(account) =>
+                void apply(
+                  { action: 'enable', user_id: account.user_id },
+                  t('Enable subaccount')
+                )
+              }
+              onReissue={(account) =>
+                void apply(
+                  { action: 'reissue', user_id: account.user_id },
+                  t('Regenerate initial password')
+                )
+              }
+            />
+          </CardContent>
+        </Card>
+      </div>
       {confirmation && (
         <ConfirmDialog
           open

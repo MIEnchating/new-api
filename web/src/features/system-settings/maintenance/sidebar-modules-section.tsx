@@ -93,9 +93,9 @@ export function SidebarModulesSection({
         description: t('Experiment with prompts and models in real time.'),
       },
       video_studio: {
-        title: t('Video Studio'),
+        title: t('Code Animation'),
         description: t(
-          'Create short motion-graphics videos from a text prompt.'
+          'Use a text model to write animation code and preview it in your browser.'
         ),
       },
       chat: {

@@ -43,7 +43,7 @@ afterEach(() => {
   useAuthStore.setState(useAuthStore.getInitialState(), true)
 })
 
-function navigationFor(role: number) {
+function navigationFor(role: number, studio = false) {
   if (role > 0) {
     useAuthStore.getState().auth.setUser({ id: 1, username: 'alice', role })
   }
@@ -51,10 +51,11 @@ function navigationFor(role: number) {
     defaultOptions: { queries: { retry: false } },
   })
   client.setQueryData(STATUS_QUERY_KEY, {
+    SidebarModulesAdmin: JSON.stringify({ chat: { video_studio: studio } }),
     HeaderNavModules: JSON.stringify({
       home: false,
       console: false,
-      pricing: false,
+      pricing: studio,
       rankings: false,
       siteStatus: false,
       docs: false,
@@ -107,6 +108,27 @@ function navigationFor(role: number) {
   )
   return { ...hook, client, pages }
 }
+
+test.each([0, 1, 10])(
+  'the animation gallery follows Model Square only for signed-in viewers (role %s)',
+  (role) => {
+    const { result, unmount, client } = navigationFor(role, true)
+    const links = result.current.top
+    expect(links[0].href).toBe('/pricing')
+    if (role) {
+      expect(links[1]).toEqual({
+        title: 'Animation gallery',
+        href: '/animation-gallery',
+      })
+    } else {
+      expect(links.some((link) => link.title === 'Animation gallery')).toBe(
+        false
+      )
+    }
+    unmount()
+    client.clear()
+  }
+)
 
 test.each([1, 10])(
   'top links respect visibility and stay out of the sidebar for role %s',

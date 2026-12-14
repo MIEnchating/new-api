@@ -336,6 +336,7 @@ func migrateDB() error {
 		&LotteryDraw{},
 		&QuotaData{},
 		&Task{},
+		&AnimationPublication{},
 		&TaskPlugin{},
 		&Model{},
 		&Vendor{},

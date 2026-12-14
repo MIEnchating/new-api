@@ -17,15 +17,59 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { createFileRoute, redirect } from '@tanstack/react-router'
+import { z } from 'zod'
 
 import { VideoStudio } from '@/features/video-studio'
+import { MyAnimations } from '@/features/video-studio/components/animation-gallery'
+import { useIsAdmin } from '@/hooks/use-admin'
 import { isSidebarModuleEnabled } from '@/lib/nav-modules'
+import { useAuthStore } from '@/stores/auth-store'
 
 export const Route = createFileRoute('/_authenticated/video-studio/')({
-  beforeLoad: () => {
+  validateSearch: z.object({
+    review: z.boolean().optional().catch(undefined),
+    works: z.boolean().optional().catch(undefined),
+    page: z.number().int().positive().optional().catch(undefined),
+    work: z.number().int().positive().optional().catch(undefined),
+    gallery: z.boolean().optional().catch(undefined),
+  }),
+  beforeLoad: ({ search }) => {
+    if (search.gallery) {
+      throw redirect({ to: '/animation-gallery', replace: true })
+    }
     if (!isSidebarModuleEnabled('chat', 'video_studio')) {
       throw redirect({ to: '/dashboard' })
     }
   },
-  component: VideoStudio,
+  component: VideoStudioRoute,
 })
+
+function VideoStudioRoute() {
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const isAdmin = useIsAdmin()
+  const { works, review, page, work } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  if (!userId) return null
+  return (
+    <>
+      <VideoStudio
+        key={userId}
+        userId={userId}
+        onShowWorks={() => void navigate({ search: { works: true } })}
+        onReview={
+          isAdmin
+            ? () => void navigate({ search: { review: true } })
+            : undefined
+        }
+      />
+      {(works || (review && isAdmin)) && (
+        <MyAnimations
+          userId={userId}
+          page={page}
+          work={work}
+          review={isAdmin && review}
+        />
+      )}
+    </>
+  )
+}

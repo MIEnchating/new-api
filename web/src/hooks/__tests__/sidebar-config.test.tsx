@@ -188,8 +188,8 @@ describe('model detection sidebar visibility', () => {
   )
 })
 
-describe('video studio sidebar visibility', () => {
-  it('adds Video Studio to Chat for existing sidebar configurations', () => {
+describe('code animation sidebar visibility', () => {
+  it('adds Code Animation to Chat for existing sidebar configurations', () => {
     const { result } = sidebarFor(
       { chat: { enabled: true, playground: true } },
       { chat: { enabled: true, playground: true } }
@@ -199,7 +199,7 @@ describe('video studio sidebar visibility', () => {
       result.current.find((group) => group.id === 'chat')?.items
     ).toContainEqual(
       expect.objectContaining({
-        title: 'Video Studio',
+        title: 'Code Animation',
         url: '/video-studio',
       })
     )
@@ -209,7 +209,7 @@ describe('video studio sidebar visibility', () => {
     [{ chat: { enabled: false } }, undefined],
     [{ chat: { enabled: true, video_studio: false } }, undefined],
     [undefined, { chat: { enabled: true, video_studio: false } }],
-  ])('honors Chat and Video Studio settings (%j, %j)', (admin, user) => {
+  ])('honors Chat and Code Animation settings (%j, %j)', (admin, user) => {
     const { result } = sidebarFor(admin, user)
 
     expect(result.current.flatMap((group) => group.items)).not.toContainEqual(

@@ -19,20 +19,16 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import type { TopNavLink } from '@/components/layout/types'
 import { useCustomMenuPages } from '@/hooks/use-custom-menu-pages'
+import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { useStatus } from '@/hooks/use-status'
 import { resolveCustomMenuPageUrl } from '@/lib/custom-menu-pages'
 import { parseHeaderNavModulesFromStatus } from '@/lib/nav-modules'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-export type TopNavLink = {
-  title: string
-  href: string
-  disabled?: boolean
-  requiresAuth?: boolean
-  external?: boolean
-}
+export type { TopNavLink } from '@/components/layout/types'
 
 /**
  * Generate top navigation links based on HeaderNavModules configuration from backend /api/status
@@ -63,6 +59,7 @@ export function useTopNavLinks(): TopNavLink[] {
   const docsLink: string | undefined = status?.docs_link as string | undefined
 
   const isAuthed = !!auth?.user
+  const studioVisible = useIsSidebarModuleVisible('/video-studio')
 
   const links: TopNavLink[] = []
 
@@ -81,6 +78,13 @@ export function useTopNavLinks(): TopNavLink[] {
   if (pricing && typeof pricing === 'object' && pricing.enabled) {
     const requiresAuth = pricing.requireAuth && !isAuthed
     links.push({ title: t('Model Square'), href: '/pricing', requiresAuth })
+  }
+
+  if (isAuthed && studioVisible) {
+    links.push({
+      title: t('Animation gallery'),
+      href: '/animation-gallery',
+    })
   }
 
   // Rankings

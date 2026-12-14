@@ -17,23 +17,94 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 
+import { parse, type Program } from 'acorn'
+
 export interface VideoSpec {
   durationSeconds: number
   fps: number
   width: number
   height: number
+  renderer?: '2d' | 'webgl2'
+  audio?: boolean
+  scenes?: { start: number; title: string }[]
 }
 
-export interface AnimationProgram {
-  code: string
+export interface AnimationFiles {
+  shared: string
+  scenes: string[]
+  audio?: string
+}
+
+export type AnimationSpec = VideoSpec & {
+  scenes: NonNullable<VideoSpec['scenes']>
+  audio: boolean
+}
+
+export type AnimationProgram =
+  | { spec: VideoSpec; code: string; files?: never }
+  | { spec: AnimationSpec; files: AnimationFiles; code?: never }
+
+export interface AnimationDraft {
   spec: VideoSpec
+  filename: string
+  code: string
+  composing: boolean
+  scene?: { start: number; title: string }
+}
+
+export const reasoningLevels = [
+  'default',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+] as const
+export type ReasoningLevel = (typeof reasoningLevels)[number]
+
+export interface GenerationSettings {
+  model: string
+  group: string
+  effort: ReasoningLevel
+}
+export interface AnimationWork extends GenerationSettings {
+  prompt: string
+  program: AnimationProgram
+  publicationId?: number
+}
+
+export interface StudioDraft {
+  prompt: string
+  selectedGroup: string
+  selectedModel: string
+  effort: ReasoningLevel
+  revision: string | null
+  work: AnimationWork | null
+}
+
+export interface PublishedAnimation extends GenerationSettings {
+  id: number
+  title: string
+  created_at: number
+  mine: boolean
+  review_status: 'pending' | 'approved' | 'rejected'
+  unpublished_at: number | null
+  cover: string
+}
+
+export interface SharedProject {
+  prompt: string
+  files: { path: string; title?: string; code: string }[]
 }
 
 export const DEFAULT_VIDEO_SPEC: VideoSpec = {
-  durationSeconds: 8,
-  fps: 30,
-  width: 1280,
-  height: 720,
+  durationSeconds: 30,
+  fps: 24,
+  width: 960,
+  height: 540,
+  audio: true,
 }
 
 export const MIN_VIDEO_DURATION_SECONDS = 1
@@ -41,62 +112,62 @@ export const MAX_VIDEO_DURATION_SECONDS = 120
 export const MIN_VIDEO_FPS = 12
 export const MAX_VIDEO_FPS = 60
 export const MIN_VIDEO_DIMENSION = 480
-export const MAX_VIDEO_DIMENSION = 1920
-export const MAX_VIDEO_PIXEL_COUNT = 1920 * 1080
-export const MAX_ANIMATION_CODE_LENGTH = 24_000
+export const MAX_VIDEO_DIMENSION = 3840
+export const MAX_VIDEO_PIXEL_COUNT = 3840 * 2160
+export const MAX_ANIMATION_CODE_LENGTH = 48_000
 export const MAX_VIDEO_BLOB_BYTES = 250 * 1024 * 1024
 
-export const ANIMATION_CODE_SYSTEM_PROMPT = `You are a skilled animation director and creative coder. Turn the user's description into an original animation. Follow the requested subject, visual style, medium, mood, pacing, transitions, orientation, and duration. Do not assume a motion-graphics portfolio style or any other aesthetic unless the user asks for it.
-
-Return only one video specification comment followed by one JavaScript function, with no markdown or explanation. The first line must start with // video-spec: followed by a JSON object with the numeric keys durationSeconds, fps, width, and height.
-function renderFrame(ctx, time, width, height) {
-  // Draw a complete frame for the supplied time in seconds.
-}
-
-Video specification:
-- Follow any duration, frame rate, resolution, or orientation requested by the user. If omitted, choose values that suit the idea and its pacing.
-- durationSeconds must be from 1 through 120 seconds, with at most two decimal places.
-- fps must be a whole number from 12 through 60.
-- width and height must each be from 480 through 1920 pixels, with a combined pixel count no greater than 2,073,600. Use portrait, square, or landscape dimensions to match the request.
-- The rendered file has no audio. Do not claim to add sound.
-
-Animation function:
-- The function is called with time in seconds from 0 up to durationSeconds, and must be synchronous, deterministic for the same time, and redraw the complete frame on every call.
-- Use Canvas 2D drawing through ctx. You may use its paths, text, gradients, clipping, shadows, filters, compositing, and other supported Canvas 2D operations. Create visuals procedurally without external assets.
-- Match the user's requested aesthetic. Use any suitable visual technique that can be drawn with Canvas 2D, including illustration, typography, diagrams, abstract forms, pixel art, texture, particles, or simulated depth.
-- Do not add playback controls, progress bars, or interface chrome to the artwork unless the user requests them.
-- Keep loops and memory bounded so frames can render smoothly. Do not use browser globals, network access, timers, storage, external assets, libraries, audio, DOM APIs, eval, Function, imports, or dynamic code loading.
-- Do not include copyrighted characters, logos, brand marks, or copied signature artwork. Do not add a watermark or text about being AI-generated.`
-
 const videoSpecHeader = /^\/\/ video-spec:\s*(\{[^\r\n]*\})\r?\n/u
-const functionSignature =
-  /^function\s+renderFrame\s*\(\s*ctx\s*,\s*time\s*,\s*width\s*,\s*height\s*\)\s*\{/u
+
+// The worker passes arguments by position. Only the top-level bindings matter,
+// not parameter spelling or the order of helpers in the generated source.
+function animationEntryPoints(code: string) {
+  let program: Program
+  try {
+    program = parse(code, {
+      ecmaVersion: 'latest',
+      strict: true,
+      allowHashBang: false,
+    })
+  } catch {
+    throw new Error(
+      'The animation code is incomplete or invalid. Try generating it again.'
+    )
+  }
+
+  const entries = new Set<string>()
+  for (const statement of program.body) {
+    if (
+      statement.type === 'FunctionDeclaration' &&
+      !statement.async &&
+      !statement.generator
+    ) {
+      entries.add(statement.id.name)
+    }
+    if (statement.type !== 'VariableDeclaration') continue
+    for (const { id, init } of statement.declarations) {
+      if (
+        id.type === 'Identifier' &&
+        (init?.type === 'FunctionExpression' ||
+          init?.type === 'ArrowFunctionExpression') &&
+        !init.async &&
+        !init.generator
+      ) {
+        entries.add(id.name)
+      }
+    }
+  }
+  return entries
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function parseAnimationCode(content: string): AnimationProgram {
-  const trimmed = content.trim()
-  const fencedCode = trimmed.match(
-    /^```(?:javascript|js)?\s*([\s\S]*?)\s*```$/iu
-  )
-  const output = (fencedCode?.[1] ?? trimmed).trim()
-
-  if (output.length > MAX_ANIMATION_CODE_LENGTH) {
-    throw new Error('The generated animation code is too large.')
-  }
-
-  const header = output.match(videoSpecHeader)
-  if (!header) {
-    throw new Error(
-      'The generated animation must start with a valid video specification.'
-    )
-  }
-
+function parseVideoSpec(json: string): VideoSpec {
   let rawSpec: unknown
   try {
-    rawSpec = JSON.parse(header[1])
+    rawSpec = JSON.parse(json)
   } catch {
     throw new Error('The generated video specification is invalid.')
   }
@@ -111,7 +182,7 @@ export function parseAnimationCode(content: string): AnimationProgram {
     !Number.isFinite(durationSeconds) ||
     durationSeconds < MIN_VIDEO_DURATION_SECONDS ||
     durationSeconds > MAX_VIDEO_DURATION_SECONDS ||
-    !Number.isInteger(durationSeconds * 100)
+    Math.round(durationSeconds * 100) / 100 !== durationSeconds
   ) {
     throw new Error('Video duration must be between 1 and 120 seconds.')
   }
@@ -136,20 +207,162 @@ export function parseAnimationCode(content: string): AnimationProgram {
     )
   }
 
-  const code = output.slice(header[0].length).trim()
-  if (!functionSignature.test(code)) {
+  const { audio, renderer, scenes } = rawSpec
+  if (
+    (renderer !== undefined && renderer !== '2d' && renderer !== 'webgl2') ||
+    (audio !== undefined && typeof audio !== 'boolean')
+  ) {
+    throw new Error('The generated video specification is invalid.')
+  }
+  const spec: VideoSpec = {
+    durationSeconds,
+    fps: fps as number,
+    width: width as number,
+    height: height as number,
+  }
+  if (renderer) spec.renderer = renderer
+  if (scenes !== undefined) {
+    if (!Array.isArray(scenes) || !scenes.length || scenes.length > 24) {
+      throw new Error('The generated video specification is invalid.')
+    }
+    spec.scenes = []
+    let previous = -1
+    for (const scene of scenes) {
+      if (
+        !isRecord(scene) ||
+        typeof scene.title !== 'string' ||
+        !scene.title.trim() ||
+        scene.title.length > 80 ||
+        typeof scene.start !== 'number' ||
+        !Number.isFinite(scene.start) ||
+        (previous < 0 && scene.start !== 0) ||
+        scene.start <= previous ||
+        scene.start >= durationSeconds
+      ) {
+        throw new Error('The generated video specification is invalid.')
+      }
+      previous = scene.start
+      spec.scenes.push({ start: scene.start, title: scene.title.trim() })
+    }
+  }
+
+  if (audio !== undefined) spec.audio = audio
+  return spec
+}
+
+// Inspect only completed metadata and explicit drawing markers. Never run a
+// partial program, or infer progress from elapsed time or response length.
+export function readAnimationDraft(content: string): AnimationDraft | null {
+  const output = content.trimStart().replace(/^```(?:js|javascript)?\s*/iu, '')
+  const header = output.match(videoSpecHeader)
+  if (!header) return null
+  let spec: VideoSpec
+  try {
+    spec = parseVideoSpec(header[1])
+  } catch {
+    return null
+  }
+  const code = output.slice(header[0].length)
+  const composing =
+    /^[ \t]*(?:function\s+composeAudio\s*\(|(?:const|let|var)\s+composeAudio\s*=)/mu.test(
+      code
+    )
+  const marker = [
+    ...code.matchAll(/^[ \t]*\/\/[ \t]*scene[ \t]+(\d{1,2})[ \t]*$/gimu),
+  ].at(-1)
+  const scene =
+    marker && !composing ? spec.scenes?.[Number(marker[1]) - 1] : undefined
+  const filename =
+    scene || composing || /\brenderFrame\b/u.test(code)
+      ? 'animation.js'
+      : 'shared.js'
+  return { spec, code, composing, scene, filename }
+}
+
+function readSource(content: string) {
+  const trimmed = content.trim()
+  const fencedCode = trimmed.match(
+    /^```(?:javascript|js)?\s*([\s\S]*?)\s*```$/iu
+  )
+  const output = (fencedCode?.[1] ?? trimmed).trim()
+
+  if (output.length > MAX_ANIMATION_CODE_LENGTH) {
+    throw new Error('The generated animation code is too large.')
+  }
+
+  return output
+}
+
+export function parseAnimationModule(
+  content: string,
+  entry: 'renderScene' | 'composeAudio'
+) {
+  const code = readSource(content)
+  if (!animationEntryPoints(code).has(entry)) {
+    if (entry === 'composeAudio') {
+      throw new Error(
+        'The model omitted the soundtrack. Try again or request a silent video.'
+      )
+    }
     throw new Error(
-      'The generated animation code must define renderFrame(ctx, time, width, height).'
+      'The animation code is incomplete or invalid. Try generating it again.'
+    )
+  }
+  return code
+}
+
+export function parseAnimationCode(
+  content: string
+):
+  | { spec: VideoSpec; code: string; shared?: never }
+  | { spec: AnimationSpec; shared: string; code?: never } {
+  const output = readSource(content)
+  const header = output.match(videoSpecHeader)
+  if (!header) {
+    throw new Error(
+      'The generated animation must start with a valid video specification.'
     )
   }
 
-  return {
-    code,
-    spec: {
-      durationSeconds: durationSeconds as number,
-      fps: fps as number,
-      width: width as number,
-      height: height as number,
-    },
+  const spec = parseVideoSpec(header[1])
+  const code = output.slice(header[0].length).trim()
+  const entries = animationEntryPoints(code)
+  if (entries.has('createShared')) {
+    if (
+      !spec.scenes ||
+      entries.has('renderFrame') ||
+      entries.has('renderScene') ||
+      entries.has('composeAudio')
+    ) {
+      throw new Error('The generated video specification is invalid.')
+    }
+    return {
+      spec: { ...spec, scenes: spec.scenes, audio: spec.audio ?? true },
+      shared: code,
+    }
   }
+
+  // Older models can return a complete, single-file animation.
+  if (!entries.has('renderFrame')) {
+    throw new Error(
+      'The model did not provide a usable renderFrame function. Try generating the animation again.'
+    )
+  }
+
+  const hasComposer = entries.has('composeAudio')
+  if (spec.audio === true && !hasComposer) {
+    throw new Error(
+      'The model omitted the soundtrack. Try again or request a silent video.'
+    )
+  }
+  if (spec.audio === undefined && hasComposer) spec.audio = true
+  return { code, spec }
+}
+
+export function sceneFilename(index: number) {
+  return `scenes/${String(index + 1).padStart(2, '0')}.js`
+}
+
+export function projectHeader(spec: VideoSpec, source: string) {
+  return `// video-spec: ${JSON.stringify(spec)}\n${source}`
 }

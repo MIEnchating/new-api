@@ -32,7 +32,7 @@ describe('sidebar module configuration', () => {
     assert.equal(config.admin?.topup_stats, true)
   })
 
-  test('adds Video Studio to existing chat sidebar configurations', () => {
+  test('adds Code Animation to existing chat sidebar configurations', () => {
     const config = parseSidebarModulesAdmin(
       JSON.stringify({ chat: { enabled: true, playground: false } })
     )
@@ -41,7 +41,7 @@ describe('sidebar module configuration', () => {
     assert.equal(config.chat?.video_studio, true)
   })
 
-  test('preserves an explicit Video Studio sidebar override', () => {
+  test('preserves an explicit Code Animation sidebar override', () => {
     const config = parseSidebarModulesAdmin(
       JSON.stringify({ chat: { enabled: true, video_studio: false } })
     )
