@@ -59,7 +59,10 @@ function AnimationGalleryRoute() {
   const { page, work } = Route.useSearch()
   if (!userId) return null
   return (
-    <PublicLayout showMainContainer={false}>
+    <PublicLayout
+      showMainContainer={false}
+      headerProps={{ fullWidth: true, className: 'bg-background border-b' }}
+    >
       <AnimationGallery key={userId} userId={userId} page={page} work={work} />
     </PublicLayout>
   )

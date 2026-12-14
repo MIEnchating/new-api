@@ -94,10 +94,7 @@ export function PublishDialog(props: {
           >
             {t('Cancel')}
           </Button>
-          <Button
-            disabled={!title.trim() || publish.isPending}
-            onClick={() => publish.mutate()}
-          >
+          <Button disabled={publish.isPending} onClick={() => publish.mutate()}>
             {publish.isPending ? t('Submitting…') : t('Submit for review')}
           </Button>
         </>
@@ -107,6 +104,7 @@ export function PublishDialog(props: {
         <label className='space-y-1.5 text-sm font-medium'>
           <span>{t('Animation title')}</span>
           <Input
+            placeholder={t('Optional')}
             maxLength={80}
             value={title}
             disabled={publish.isPending}

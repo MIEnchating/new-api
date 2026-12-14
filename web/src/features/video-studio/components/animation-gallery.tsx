@@ -47,7 +47,10 @@ import { formatNumber, formatTimestampToDate } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-import type { CollectionScope } from '../hooks/use-publication'
+import {
+  type CollectionScope,
+  withPublicationTitle,
+} from '../hooks/use-publication'
 import { useVideoPreview } from '../hooks/use-video-preview'
 import { animationProgramFromProject } from '../lib/animation-project'
 import { VIDEO_SANDBOX_DOCUMENT } from '../lib/sandbox'
@@ -80,9 +83,9 @@ export function AnimationGallery(props: CollectionProps) {
   return (
     <main
       aria-label={t('Animation gallery')}
-      className='bg-muted/25 fixed inset-0 overflow-y-auto pt-16'
+      className='bg-muted/35 fixed inset-x-0 top-16 bottom-0 overflow-y-auto'
     >
-      <div className='mx-auto w-full max-w-[1504px] px-4 py-4 sm:px-6 sm:py-5 lg:px-8'>
+      <div className='mx-auto w-full p-4 sm:p-6 md:px-8'>
         <AnimationCollection {...props} manage={false} />
       </div>
     </main>
@@ -105,10 +108,8 @@ function AnimationCover({
   return (
     <div
       className={cn(
-        'relative grid shrink-0 place-items-center overflow-hidden bg-slate-950',
-        compact
-          ? 'aspect-video w-24 rounded-lg @min-[32rem]:w-36'
-          : 'aspect-[4/3]'
+        'relative grid aspect-video shrink-0 place-items-center overflow-hidden bg-slate-950',
+        compact ? 'w-24 rounded-lg @min-[32rem]:w-36' : 'w-full'
       )}
     >
       <img
@@ -128,14 +129,13 @@ function AnimationCover({
       ) : (
         <span
           className={cn(
-            'relative grid place-items-center rounded-full border border-white/40 bg-black/40 text-white transition-transform motion-safe:group-hover:scale-110',
-            compact ? 'size-7 @min-[32rem]:size-8' : 'size-10'
+            'grid place-items-center rounded-full border border-white/40 bg-black/40 text-white transition-transform motion-safe:group-hover:scale-110',
+            compact
+              ? 'relative size-7 @min-[32rem]:size-8'
+              : 'absolute right-3 bottom-3 size-7 bg-black/55 shadow-sm backdrop-blur-sm'
           )}
         >
-          <Play
-            className={cn('fill-current', compact && 'size-3.5')}
-            aria-hidden
-          />
+          <Play className='size-3.5 fill-current' aria-hidden />
         </span>
       )}
     </div>
@@ -223,6 +223,7 @@ function PublicAnimationCard({
 }) {
   const [activePreview, setActivePreview] = useState(false)
   const { t } = useTranslation()
+  const created = formatTimestampToDate(item.created_at)
   return (
     <Card
       data-card-hover='false'
@@ -232,14 +233,14 @@ function PublicAnimationCard({
         }
       }}
       onPointerLeave={() => setActivePreview(false)}
-      className='group hover:border-primary/40 relative min-w-0 gap-0 overflow-hidden rounded-xl border py-0 shadow-xs ring-0 transition-colors'
+      className='group ring-border/80 hover:ring-primary/40 relative min-w-0 gap-0 rounded-lg py-0 shadow-xs transition-shadow hover:shadow-md'
     >
       <Link
         to='/animation-gallery'
         search={{ page, work: item.id }}
         onClick={() => setActivePreview(false)}
         aria-label={item.title}
-        className='focus-visible:ring-ring absolute inset-0 z-10 focus-visible:ring-2 focus-visible:ring-inset'
+        className='focus-visible:ring-ring absolute inset-0 z-10 rounded-lg focus-visible:ring-2 focus-visible:ring-inset'
       />
       {item.local_render && !activePreview && (
         <Button
@@ -255,17 +256,22 @@ function PublicAnimationCard({
         cover={item.cover}
         preview={activePreview ? item : undefined}
       />
-      <CardHeader className='min-w-0 flex-1 grid-cols-1 content-start gap-2 rounded-none border-t px-4 py-3'>
-        <CardTitle
-          title={item.title}
-          className='min-w-0 truncate text-[15px] font-semibold'
-        >
-          {item.title}
-        </CardTitle>
-        <AnimationSettings work={item} />
-        <div className='text-muted-foreground flex min-h-6 flex-wrap items-center justify-between gap-1 border-t pt-2 text-xs tabular-nums'>
-          <span>{formatTimestampToDate(item.created_at)}</span>
+      <CardHeader className='border-border/60 min-w-0 grid-cols-1 gap-2 rounded-none border-t px-3.5 py-3'>
+        <div className='flex min-w-0 items-baseline justify-between gap-3'>
+          <CardTitle
+            title={item.title}
+            className='min-w-0 truncate text-[15px] font-semibold'
+          >
+            {item.title}
+          </CardTitle>
+          <span
+            className='text-muted-foreground shrink-0 text-xs tabular-nums'
+            title={created}
+          >
+            {created.slice(0, 10)}
+          </span>
         </div>
+        <AnimationSettings work={item} compact highlightModel />
       </CardHeader>
     </Card>
   )
@@ -312,7 +318,9 @@ function AnimationCollection(props: CollectionProps & { manage: boolean }) {
       }
     },
   })
-  const items = gallery.data?.items ?? []
+  const items = (gallery.data?.items ?? []).map((item) =>
+    withPublicationTitle(item, t('Untitled'))
+  )
   const totalPages = Math.ceil((gallery.data?.total ?? 0) / PAGE_SIZE)
   useEffect(() => {
     if (
@@ -386,7 +394,7 @@ function AnimationCollection(props: CollectionProps & { manage: boolean }) {
       key={page}
       className={cn(
         '@container flex min-w-0 flex-col gap-4',
-        !props.manage && 'px-1 pt-1 pb-2'
+        !props.manage && 'pb-2'
       )}
     >
       {props.work && (
@@ -475,7 +483,7 @@ function AnimationCollection(props: CollectionProps & { manage: boolean }) {
         </ItemGroup>
       )}
       {!props.manage && (
-        <div className='grid min-w-0 grid-cols-1 gap-4 empty:hidden @min-[36rem]:grid-cols-2 @min-[60rem]:grid-cols-3 @min-[80rem]:grid-cols-4'>
+        <div className='grid min-w-0 grid-cols-1 gap-x-4 gap-y-5 empty:hidden @min-[38rem]:grid-cols-2 @min-[58rem]:grid-cols-3 @min-[77rem]:grid-cols-4 @min-[97rem]:grid-cols-5 @min-[117rem]:grid-cols-6'>
           {items.map((item) => (
             <PublicAnimationCard
               key={[props.userId, item.id].join('-')}

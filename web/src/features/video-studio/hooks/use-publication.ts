@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
 
 import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -24,6 +25,15 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import type { PublishedAnimation } from '../types'
 
 export type CollectionScope = 'gallery' | 'mine' | 'review'
+
+export function withPublicationTitle(
+  item: PublishedAnimation,
+  untitled: string
+) {
+  return item.title?.trim()
+    ? item
+    : { ...item, title: `${untitled} #${item.id}` }
+}
 
 export function publicationParams(scope: CollectionScope) {
   if (scope === 'review') return { review: true, status: 'all' }
@@ -35,7 +45,9 @@ export function usePublication(
   id: number,
   scope: CollectionScope
 ) {
-  return useQuery({
+  const { t } = useTranslation()
+  return useQuery<PublishedAnimation>({
+    select: (item) => withPublicationTitle(item, t('Untitled')),
     queryKey: ['animation-gallery', userId, scope, 'publication', id],
     queryFn: async ({ signal }) => {
       const response = await api.get(`/api/animation-gallery/${id}`, {

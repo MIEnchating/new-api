@@ -196,7 +196,7 @@ export function AnimationDetails(props: DetailProps) {
             <TabsTrigger value='code'>{t('Code')}</TabsTrigger>
             <TabsTrigger value='prompt'>{t('Animation prompt')}</TabsTrigger>
           </TabsList>
-          {item.data && <AnimationSettings work={item.data} compact={manage} />}
+          {item.data && <AnimationSettings work={item.data} compact />}
         </div>
         <div className='relative'>
           <TabsContent

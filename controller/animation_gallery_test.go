@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -117,6 +118,7 @@ func TestAnimationGalleryDatabaseMatrix(t *testing.T) {
 			r.DELETE("/:id/permanent", DeleteAnimation)
 			r.POST("/:id/publish", RepublishAnimation)
 			project := `{"prompt":"Original prompt","files":[{"path":"animation.js","code":"// video-spec: {\"width\":960,\"height\":540,\"fps\":24,\"durationSeconds\":5}\nfunction renderFrame(ctx,time,width,height){const sky = 1}"}]}`
+			title := "星空"
 			send := func(owner, method, path string, data []byte) *httptest.ResponseRecorder {
 				var body bytes.Buffer
 				form := multipart.NewWriter(&body)
@@ -125,7 +127,10 @@ func TestAnimationGalleryDatabaseMatrix(t *testing.T) {
 					if source == "video" {
 						source = project
 					}
-					for key, value := range map[string]string{"title": "星空", "model": "creative", "group": "alpha", "effort": "high", "user_id": "3", "prompt": "private", "review_status": "approved", "project": source} {
+					if title != "" {
+						require.NoError(t, form.WriteField("title", title))
+					}
+					for key, value := range map[string]string{"model": "creative", "group": "alpha", "effort": "high", "user_id": "3", "prompt": "private", "review_status": "approved", "project": source} {
 						require.NoError(t, form.WriteField(key, value))
 					}
 					if string(data) != "invalid" {
@@ -239,9 +244,13 @@ func TestAnimationGalleryDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, int64(1), gjson.Get(visible, "data.total").Int())
 			assert.Equal(t, id, gjson.Get(visible, "data.items.0.id").String())
 			assert.Equal(t, http.StatusOK, send("3", "GET", "/"+id, nil).Code)
+			title = ""
 			second := send("7", "POST", "/", []byte(project))
 			otherID := gjson.Get(second.Body.String(), "data.id").String()
 			require.NotEmpty(t, otherID)
+			otherInfo := send("7", "GET", "/"+otherID+"/info?mine=true", nil).Body.String()
+			assert.Equal(t, model.AnimationPending, gjson.Get(otherInfo, "data.review_status").String())
+			assert.Equal(t, "", gjson.Get(otherInfo, "data.title").Value())
 			require.True(t, gjson.Get(send("99", "POST", "/"+otherID+"/review/rejected", nil).Body.String(), "success").Bool())
 			assert.Equal(t, model.AnimationRejected, gjson.Get(send("7", "GET", "/?mine=true", nil).Body.String(), "data.items.0.review_status").String())
 			assert.False(t, gjson.Get(send("7", "POST", "/"+otherID+"/publish", nil).Body.String(), "success").Bool())
@@ -303,6 +312,18 @@ func TestAnimationGalleryDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, files)
 			assert.Equal(t, int64(0), gjson.Get(send("99", "GET", "/"+adminQuery, nil).Body.String(), "data.total").Int())
+
+			title = strings.Repeat("星", 81)
+			assert.False(t, gjson.Get(send("7", "POST", "/", []byte(project)).Body.String(), "success").Bool())
+			title = "   "
+			untitled := send("7", "POST", "/", []byte(project))
+			untitledID := gjson.Get(untitled.Body.String(), "data.id").String()
+			require.NotEmpty(t, untitledID)
+			require.True(t, gjson.Get(send("99", "POST", "/"+untitledID+"/review/approved", nil).Body.String(), "success").Bool())
+			list = send("3", "GET", "/", nil).Body.String()
+			assert.Equal(t, untitledID, gjson.Get(list, "data.items.0.id").String())
+			assert.Equal(t, "", gjson.Get(list, "data.items.0.title").Value())
+			assert.NotContains(t, list, "Original prompt")
 		})
 	}
 }

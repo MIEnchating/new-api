@@ -49,6 +49,17 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/teams/:id":           accessTokenSessionRule,
 	"POST /api/teams/:id/subaccounts": accessTokenSessionRule,
 
+	// Gallery actions and access to shared projects require a dashboard session.
+	"GET /api/animation-gallery":                       accessTokenSessionRule,
+	"GET /api/animation-gallery/:id":                   accessTokenSessionRule,
+	"GET /api/animation-gallery/:id/video":             accessTokenSessionRule,
+	"GET /api/animation-gallery/:id/project":           accessTokenSessionRule,
+	"POST /api/animation-gallery":                      accessTokenSessionRule,
+	"POST /api/animation-gallery/:id/publish":          accessTokenSessionRule,
+	"POST /api/animation-gallery/:id/review/:decision": accessTokenSessionRule,
+	"DELETE /api/animation-gallery/:id":                accessTokenSessionRule,
+	"DELETE /api/animation-gallery/:id/permanent":      accessTokenSessionRule,
+
 	// router/api-router.go: top level
 	"GET /api/models":                     accessTokenScopeRule("profile:read"),
 	"GET /api/status/test":                accessTokenScopeRule("log:read"),

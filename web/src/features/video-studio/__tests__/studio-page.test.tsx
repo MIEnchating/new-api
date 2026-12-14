@@ -489,89 +489,93 @@ it('keeps the submitted group, model and reasoning effort on the work when the n
   )
 })
 
-it('sends the source and prompt for review only after the author confirms and shows the pending status', async () => {
-  const user = userEvent.setup()
-  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:gallery-upload')
-  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-  const download = vi
-    .spyOn(HTMLAnchorElement.prototype, 'click')
-    .mockImplementation(() => {})
-  galleryApi.get.mockResolvedValue({
-    data: { success: true, data: { id: 5, review_status: 'pending' } },
-  })
-  galleryApi.post.mockResolvedValue({
-    data: { success: true, data: { id: 5 } },
-  })
-  renderStudio()
-  expect(
-    screen.queryByRole('button', { name: 'Publish to gallery' })
-  ).toBeNull()
-  await user.type(screen.getByRole('textbox'), 'Private description')
-  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
-  const frame = screen.getByTitle(
-    'Animated storyboard preview'
-  ) as HTMLIFrameElement
-  const send = (data: Record<string, unknown>) =>
-    fireEvent(
-      window,
-      new MessageEvent('message', {
-        origin: 'null',
-        source: frame.contentWindow,
-        data: { source: 'video-studio-sandbox', compileId: 1, ...data },
-      })
+it.each(['', 'Night sky'])(
+  'sends the source and prompt for review only after confirmation with title %j and shows pending status',
+  async (inputTitle) => {
+    const user = userEvent.setup()
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:gallery-upload')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const download = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {})
+    galleryApi.get.mockResolvedValue({
+      data: { success: true, data: { id: 5, review_status: 'pending' } },
+    })
+    galleryApi.post.mockResolvedValue({
+      data: { success: true, data: { id: 5 } },
+    })
+    renderStudio()
+    expect(
+      screen.queryByRole('button', { name: 'Publish to gallery' })
+    ).toBeNull()
+    await user.type(screen.getByRole('textbox'), 'Private description')
+    await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+    const frame = screen.getByTitle(
+      'Animated storyboard preview'
+    ) as HTMLIFrameElement
+    const send = (data: Record<string, unknown>) =>
+      fireEvent(
+        window,
+        new MessageEvent('message', {
+          origin: 'null',
+          source: frame.contentWindow,
+          data: { source: 'video-studio-sandbox', compileId: 1, ...data },
+        })
+      )
+    send({ type: 'ready' })
+    send({ type: 'preview-ready' })
+    expect(galleryApi.post).not.toHaveBeenCalled()
+    if (!frame.contentWindow) throw new Error('Missing preview')
+    const studioPost = vi.spyOn(frame.contentWindow, 'postMessage')
+    await user.click(screen.getByRole('button', { name: 'Publish to gallery' }))
+    expect(studioPost).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'render', bitrate: 6_912_000 }),
+      '*'
     )
-  send({ type: 'ready' })
-  send({ type: 'preview-ready' })
-  expect(galleryApi.post).not.toHaveBeenCalled()
-  if (!frame.contentWindow) throw new Error('Missing preview')
-  const studioPost = vi.spyOn(frame.contentWindow, 'postMessage')
-  await user.click(screen.getByRole('button', { name: 'Publish to gallery' }))
-  expect(studioPost).toHaveBeenCalledWith(
-    expect.objectContaining({ type: 'render', bitrate: 6_912_000 }),
-    '*'
-  )
-  expect(
-    screen.queryByRole('dialog', { name: 'Publish to gallery' })
-  ).toBeNull()
-  send({
-    type: 'render-complete',
-    renderId: 1,
-    blob: new Blob(['video'], { type: 'video/mp4' }),
-  })
-  const dialog = within(
-    await screen.findByRole('dialog', { name: 'Publish to gallery' })
-  )
-  expect(download).not.toHaveBeenCalled()
-  expect(galleryApi.post).not.toHaveBeenCalled()
-  const title = dialog.getByRole('textbox')
-  expect(title).toHaveValue('')
-  await user.type(title, 'Night sky')
-  await user.click(dialog.getByRole('button', { name: 'Submit for review' }))
-  expect(await screen.findByText('Pending review')).toBeVisible()
-  const [url, form] = galleryApi.post.mock.calls[0]
-  expect(url).toBe('/api/animation-gallery')
-  expect([...form.keys()].sort()).toEqual([
-    'effort',
-    'group',
-    'model',
-    'project',
-    'title',
-    'video',
-  ])
-  expect(form.get('video')).toBeInstanceOf(Blob)
-  expect(JSON.parse(form.get('project'))).toEqual({
-    prompt: 'Private description',
-    files: [
-      {
-        path: 'animation.js',
-        code: expect.stringContaining('function renderFrame'),
-      },
-    ],
-  })
-  expect(form.get('title')).toBe('Night sky')
-  expect(form.get('model')).toBe('claude-opus-5-5')
-  expect(form.get('effort')).toBe('none')
-})
+    expect(
+      screen.queryByRole('dialog', { name: 'Publish to gallery' })
+    ).toBeNull()
+    send({
+      type: 'render-complete',
+      renderId: 1,
+      blob: new Blob(['video'], { type: 'video/mp4' }),
+    })
+    const dialog = within(
+      await screen.findByRole('dialog', { name: 'Publish to gallery' })
+    )
+    expect(download).not.toHaveBeenCalled()
+    expect(galleryApi.post).not.toHaveBeenCalled()
+    const title = dialog.getByRole('textbox')
+    expect(title).toHaveValue('')
+    expect(title).toHaveAttribute('placeholder', 'Optional')
+    if (inputTitle) await user.type(title, inputTitle)
+    await user.click(dialog.getByRole('button', { name: 'Submit for review' }))
+    expect(await screen.findByText('Pending review')).toBeVisible()
+    const [url, form] = galleryApi.post.mock.calls[0]
+    expect(url).toBe('/api/animation-gallery')
+    expect([...form.keys()].sort()).toEqual([
+      'effort',
+      'group',
+      'model',
+      'project',
+      'title',
+      'video',
+    ])
+    expect(form.get('video')).toBeInstanceOf(Blob)
+    expect(JSON.parse(form.get('project'))).toEqual({
+      prompt: 'Private description',
+      files: [
+        {
+          path: 'animation.js',
+          code: expect.stringContaining('function renderFrame'),
+        },
+      ],
+    })
+    expect(form.get('title')).toBe(inputTitle)
+    expect(form.get('model')).toBe('claude-opus-5-5')
+    expect(form.get('effort')).toBe('none')
+  }
+)
 
 it('keeps management in the studio and lets authors hide and restore a work without uploading again', async () => {
   const user = userEvent.setup()
@@ -579,7 +583,7 @@ it('keeps management in the studio and lets authors hide and restore a work with
     review_status: 'approved',
     unpublished_at: null,
     id: 8,
-    title: 'Sky',
+    title: '',
     model: 'test-model',
     group: 'chat',
     effort: 'high',
@@ -667,7 +671,7 @@ it('keeps management in the studio and lets authors hide and restore a work with
   expect(
     screen.queryByRole('link', { name: 'Create animation' })
   ).not.toBeInTheDocument()
-  const skyLink = await screen.findByRole('link', { name: 'Sky' })
+  const skyLink = await screen.findByRole('link', { name: 'Untitled #8' })
   expect(skyLink).toHaveAttribute('href', '/animation-gallery?work=8')
   await user.hover(skyLink)
   expect(galleryApi.get).not.toHaveBeenCalledWith(
@@ -1475,7 +1479,7 @@ it('requires explicit confirmation to approve a submission in the review queue',
           data: {
             success: true,
             data: {
-              title: 'Moon',
+              title: '',
               id: 11,
               model: 'creative',
               group: 'group',
@@ -1491,6 +1495,9 @@ it('requires explicit confirmation to approve a submission in the review queue',
       <AnimationDetails userId={99} id={11} scope='review' onClose={close} />
     </QueryClientProvider>
   )
+  expect(
+    await screen.findByRole('dialog', { name: 'Untitled #11' })
+  ).toBeVisible()
   await user.click(
     await screen.findByRole('button', { name: 'Approve and publish' })
   )

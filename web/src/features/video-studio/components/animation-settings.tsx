@@ -28,6 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { cn } from '@/lib/utils'
 
 import {
   reasoningLevels,
@@ -100,25 +101,42 @@ export function ReasoningSelect(props: {
 export function AnimationSettings({
   work,
   compact,
+  highlightModel,
 }: {
   work: GenerationSettings
   compact?: boolean
+  highlightModel?: boolean
 }) {
   const { t } = useTranslation()
   const labels = useReasoningLabels()
   if (compact) {
     const settings = [
-      { icon: Layers3, name: t('Group'), value: work.group },
-      { icon: Cpu, name: t('Model'), value: work.model },
+      {
+        icon: Layers3,
+        name: t('Group'),
+        value: work.group,
+        className: highlightModel && 'ml-auto',
+      },
+      {
+        icon: Cpu,
+        name: t('Model'),
+        value: work.model,
+        className:
+          highlightModel &&
+          'bg-primary/10 text-foreground order-first rounded-md px-2 py-1 font-medium [&>svg]:text-primary',
+      },
       { icon: Brain, name: t('Reasoning level'), value: labels[work.effort] },
     ]
     return (
       <div className='text-muted-foreground flex min-w-0 items-center gap-2 text-xs sm:gap-3'>
-        {settings.map(({ icon: Icon, name, value }) => (
+        {settings.map(({ icon: Icon, name, value, className }) => (
           <span
             key={name}
             title={`${name} · ${value}`}
-            className='flex min-w-0 items-center gap-1 last:shrink-0'
+            className={cn(
+              'flex min-w-0 items-center gap-1 last:shrink-0',
+              className
+            )}
           >
             <Icon aria-hidden className='size-3.5 shrink-0' />
             <span className='sr-only'>{name}</span>

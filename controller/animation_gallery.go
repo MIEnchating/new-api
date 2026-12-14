@@ -153,7 +153,7 @@ func PublishAnimation(c *gin.Context) {
 		GroupName:    strings.TrimSpace(c.PostForm("group")),
 		Effort:       c.PostForm("effort"),
 	}
-	if work.UserID <= 0 || work.Title == "" || work.ModelName == "" || work.GroupName == "" ||
+	if work.UserID <= 0 || work.ModelName == "" || work.GroupName == "" ||
 		!utf8.ValidString(work.Title) || !utf8.ValidString(work.ModelName) || !utf8.ValidString(work.GroupName) ||
 		utf8.RuneCountInString(work.Title) > 80 || utf8.RuneCountInString(work.ModelName) > 255 || utf8.RuneCountInString(work.GroupName) > 255 ||
 		!slices.Contains([]string{"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}, work.Effort) {
