@@ -30,7 +30,6 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import { useStatus } from '@/hooks/use-status'
 import { toIntlLocale } from '@/i18n/languages'
 import { isLikelyHtml } from '@/lib/content-format'
-import { resolveCustomMenuPageUrl } from '@/lib/custom-menu-pages'
 import { ROLE } from '@/lib/roles'
 import { isPartnershipLink } from '@/lib/system-branding'
 import { useAuthStore } from '@/stores/auth-store'
@@ -39,7 +38,7 @@ import { CTA, Features, Hero, HowItWorks, Stats } from './components'
 import { attachHomeMotion } from './components/home-motion'
 import { TemplatePicker } from './components/template-picker'
 import {
-  MEDIA_WORKSPACE_URL,
+  MEDIA_WORKSPACE_ID,
   isHomeTemplate,
   isSiteTheme,
   type HomeTemplate,
@@ -205,7 +204,7 @@ export function Home() {
                 { text: t('Model Square'), href: '/pricing' },
                 {
                   text: t('Media workspace'),
-                  href: resolveCustomMenuPageUrl(MEDIA_WORKSPACE_URL),
+                  href: `#${MEDIA_WORKSPACE_ID}`,
                 },
               ],
             },

@@ -285,17 +285,9 @@ test('changing personal appearance preserves the original gateway layout and API
 
 test.each([
   ['cobalt', 'Get Started', '/sign-up'],
-  [
-    'papaya',
-    'Start creating',
-    `https://image.yunmian.tech/auth/sso/start?issuer=${window.location.origin}`,
-  ],
+  ['papaya', 'Start creating', '#home-image-services'],
   ['orbit', 'Explore models', '/pricing'],
-  [
-    'studio',
-    'Start creating',
-    `https://image.yunmian.tech/auth/sso/start?issuer=${window.location.origin}`,
-  ],
+  ['studio', 'Start creating', '#home-image-services'],
   ['atlas', 'Get Started', '/sign-up'],
 ] as const)(
   '%s shows gateway messaging and both personal and business entry points',
@@ -378,9 +370,10 @@ test('visitors see the enterprise homepage with working start, model, and config
   const hero = within(
     screen.getByRole('region', { name: /Unified API Gateway for/ })
   )
+  const workspace = main.getByRole('region', { name: 'Media workspace' })
   expect(hero.getByRole('link', { name: 'Media workspace' })).toHaveAttribute(
     'href',
-    `https://image.yunmian.tech/auth/sso/start?issuer=${window.location.origin}`
+    `#${workspace.id}`
   )
   for (const role of ['banner', 'contentinfo']) {
     const nav = within(screen.getByRole(role))
@@ -396,10 +389,9 @@ test('visitors see the enterprise homepage with working start, model, and config
   expect(screen.getByRole('heading', { level: 1 })).not.toHaveTextContent(
     'AI image creation'
   )
-  expect(main.getByRole('link', { name: 'Start creating' })).toHaveAttribute(
-    'href',
-    `https://image.yunmian.tech/auth/sso/start?issuer=${window.location.origin}`
-  )
+  expect(
+    within(workspace).getByRole('link', { name: 'Explore image models' })
+  ).toHaveAttribute('href', '/pricing?endpointType=image-generation')
   expect(main.getByRole('img', { name: 'Alpine lake' })).toHaveAttribute(
     'src',
     '/images/home/lake.webp'
@@ -729,10 +721,10 @@ test('visitors can expand API examples and use the configured footer navigation'
     '/v1beta/models/your-model:generateContent'
   )
   const footer = within(screen.getByRole('contentinfo'))
-  expect(footer.getByRole('link', { name: 'Media workspace' })).toHaveAttribute(
-    'href',
-    `https://image.yunmian.tech/auth/sso/start?issuer=${window.location.origin}`
-  )
+  const mediaLink = footer.getByRole('link', { name: 'Media workspace' })
+  const workspace = screen.getByRole('region', { name: 'Media workspace' })
+  expect(mediaLink).toHaveAttribute('href', `#${workspace.id}`)
+  expect(mediaLink).not.toHaveAttribute('target')
   expect(footer.getByRole('link', { name: 'Model Square' })).toHaveAttribute(
     'href',
     '/pricing'

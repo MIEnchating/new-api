@@ -22,9 +22,8 @@ import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { resolveCustomMenuPageUrl } from '@/lib/custom-menu-pages'
 
-import { MEDIA_WORKSPACE_URL, type HomeTemplate } from '../../constants'
+import { MEDIA_WORKSPACE_ID, type HomeTemplate } from '../../constants'
 import { ProtocolPreview } from '../hero-terminal-demo'
 
 interface HeroProps {
@@ -35,7 +34,7 @@ interface HeroProps {
 
 export function Hero(props: HeroProps) {
   const { t } = useTranslation()
-  const mediaUrl = resolveCustomMenuPageUrl(MEDIA_WORKSPACE_URL)
+  const mediaLink = <a href={`#${MEDIA_WORKSPACE_ID}`} />
   const startLink = (
     <Link to={props.isAuthenticated ? '/dashboard' : '/sign-up'} />
   )
@@ -46,7 +45,7 @@ export function Hero(props: HeroProps) {
   let primaryLink = startLink
   let primaryLabel = startLabel
   if (studio) {
-    primaryLink = <a href={mediaUrl} />
+    primaryLink = mediaLink
     primaryLabel = t('Start creating')
   } else if (orbit) {
     primaryLink = <Link to='/pricing' />
@@ -147,7 +146,7 @@ export function Hero(props: HeroProps) {
                 role='link'
                 variant='link'
                 className='home-shortcut'
-                render={studio ? <Link to='/pricing' /> : <a href={mediaUrl} />}
+                render={studio ? <Link to='/pricing' /> : mediaLink}
               >
                 {studio ? (
                   <LayoutGrid aria-hidden='true' />

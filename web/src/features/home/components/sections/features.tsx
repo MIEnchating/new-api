@@ -24,9 +24,9 @@ import { AnimateInView } from '@/components/animate-in-view'
 import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { resolveCustomMenuPageUrl } from '@/lib/custom-menu-pages'
+import { ENDPOINT_TYPES } from '@/features/pricing/constants'
 
-import { MEDIA_WORKSPACE_URL } from '../../constants'
+import { MEDIA_WORKSPACE_ID } from '../../constants'
 import { HeroTerminalDemo } from '../hero-terminal-demo'
 
 export function Features() {
@@ -93,7 +93,11 @@ export function Features() {
         </section>
       </AnimateInView>
       <AnimateInView delay={100} className='home-workbench min-w-0'>
-        <section id='home-image-services' aria-labelledby='home-media-heading'>
+        <section
+          id={MEDIA_WORKSPACE_ID}
+          className='scroll-mt-20'
+          aria-labelledby='home-media-heading'
+        >
           <div className='flex flex-wrap items-center justify-between gap-2'>
             <h2
               className='flex items-center gap-3 text-2xl font-semibold'
@@ -107,10 +111,13 @@ export function Features() {
               variant='link'
               className='p-0'
               render={
-                <a href={resolveCustomMenuPageUrl(MEDIA_WORKSPACE_URL)} />
+                <Link
+                  to='/pricing'
+                  search={{ endpointType: ENDPOINT_TYPES.IMAGE_GENERATION }}
+                />
               }
             >
-              {t('Start creating')}
+              {t('Explore image models')}
               <ArrowUpRight aria-hidden='true' />
             </Button>
           </div>

@@ -16,8 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-export const MEDIA_WORKSPACE_URL =
-  'https://image.yunmian.tech/auth/sso/start?issuer={origin}'
+export const MEDIA_WORKSPACE_ID = 'home-image-services'
 
 export const siteThemes = ['cobalt', 'papaya', 'orbit'] as const
 export function isSiteTheme(
