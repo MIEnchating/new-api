@@ -41,6 +41,10 @@ describe('system option status refresh', () => {
       shouldRefreshStatusForOption('general_setting.partnership_link'),
       true
     )
+    assert.equal(
+      shouldRefreshStatusForOption('general_setting.media_workspace_link'),
+      true
+    )
   })
 
   test('does not refresh status for unrelated private options', () => {

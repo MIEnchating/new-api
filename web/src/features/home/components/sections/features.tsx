@@ -29,7 +29,7 @@ import { ENDPOINT_TYPES } from '@/features/pricing/constants'
 import { MEDIA_WORKSPACE_ID } from '../../constants'
 import { HeroTerminalDemo } from '../hero-terminal-demo'
 
-export function Features() {
+export function Features(props: { mediaWorkspaceUrl?: string }) {
   const { t } = useTranslation()
   const scenes = [
     {
@@ -111,18 +111,28 @@ export function Features() {
               variant='link'
               className='p-0'
               render={
-                <Link
-                  to='/pricing'
-                  search={{ endpointType: ENDPOINT_TYPES.IMAGE_GENERATION }}
-                />
+                props.mediaWorkspaceUrl ? (
+                  <a href={props.mediaWorkspaceUrl} />
+                ) : (
+                  <Link
+                    to='/pricing'
+                    search={{ endpointType: ENDPOINT_TYPES.IMAGE_GENERATION }}
+                  />
+                )
               }
             >
-              {t('Explore image models')}
+              {props.mediaWorkspaceUrl
+                ? t('Start creating')
+                : t('Explore image models')}
               <ArrowUpRight aria-hidden='true' />
             </Button>
           </div>
           <p className='text-muted-foreground mt-2 mb-5 text-sm leading-6'>
-            {t('Pick a scene and copy its prompt to try in the workspace.')}
+            {props.mediaWorkspaceUrl
+              ? t('Pick a scene and copy its prompt to try in the workspace.')
+              : t(
+                  'Pick a scene and copy its prompt to try with an image model.'
+                )}
           </p>
           <Tabs defaultValue='lake' className='gap-3'>
             <TabsList

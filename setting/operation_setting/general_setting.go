@@ -14,6 +14,7 @@ type GeneralSetting struct {
 	ColorPreset         string `json:"color_preset"`
 	HomepageTemplate    string `json:"homepage_template"`
 	PartnershipLink     string `json:"partnership_link"`
+	MediaWorkspaceLink  string `json:"media_workspace_link"`
 	DocsLink            string `json:"docs_link"`
 	PingIntervalEnabled bool   `json:"ping_interval_enabled"`
 	PingIntervalSeconds int    `json:"ping_interval_seconds"`

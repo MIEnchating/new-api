@@ -69,6 +69,7 @@ func GetStatus(c *gin.Context) {
 		"homepage_template":           operation_setting.GetGeneralSetting().HomepageTemplate,
 		"color_preset":                operation_setting.GetGeneralSetting().ColorPreset,
 		"partnership_link":            operation_setting.GetGeneralSetting().PartnershipLink,
+		"media_workspace_link":        operation_setting.GetGeneralSetting().MediaWorkspaceLink,
 		"system_name":                 common.SystemName,
 		"logo":                        common.Logo,
 		"footer_html":                 common.Footer,

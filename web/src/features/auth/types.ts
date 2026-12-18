@@ -148,6 +148,7 @@ export interface SystemStatus {
   color_preset?: string
   homepage_template?: string
   partnership_link?: string
+  media_workspace_link?: string
   referral_program?: {
     enabled: boolean
     wallet_usage_enabled?: boolean

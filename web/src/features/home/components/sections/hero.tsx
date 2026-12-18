@@ -29,12 +29,15 @@ import { ProtocolPreview } from '../hero-terminal-demo'
 interface HeroProps {
   isAuthenticated: boolean
   docsUrl: string
+  mediaWorkspaceUrl?: string
   template: Exclude<HomeTemplate, 'original'>
 }
 
 export function Hero(props: HeroProps) {
   const { t } = useTranslation()
-  const mediaLink = <a href={`#${MEDIA_WORKSPACE_ID}`} />
+  const mediaLink = (
+    <a href={props.mediaWorkspaceUrl ?? `#${MEDIA_WORKSPACE_ID}`} />
+  )
   const startLink = (
     <Link to={props.isAuthenticated ? '/dashboard' : '/sign-up'} />
   )

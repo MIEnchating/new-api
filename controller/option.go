@@ -499,7 +499,7 @@ func UpdateOption(c *gin.Context) {
 			common.ApiErrorT(c, "Invalid parameters")
 			return
 		}
-	case "general_setting.partnership_link":
+	case "general_setting.partnership_link", "general_setting.media_workspace_link":
 		link := strings.TrimSpace(option.Value.(string))
 		if link != "" {
 			target, parseErr := url.Parse(link)

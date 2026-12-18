@@ -74,6 +74,7 @@ const STATUS_RELATED_KEYS = new Set([
   'general_setting.color_preset',
   'general_setting.homepage_template',
   'general_setting.partnership_link',
+  'general_setting.media_workspace_link',
   'Logo',
   'SystemName',
   'Footer',

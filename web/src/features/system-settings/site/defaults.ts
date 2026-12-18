@@ -34,6 +34,7 @@ export const defaultSiteSettings: SiteSettings = {
   'general_setting.docs_link': '',
   'general_setting.color_preset': 'default',
   'general_setting.partnership_link': '',
+  'general_setting.media_workspace_link': '',
   SidebarModulesAdmin: '',
   CustomMenuPages: '[]',
 }

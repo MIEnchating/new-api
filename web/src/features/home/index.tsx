@@ -30,8 +30,9 @@ import { useMediaQuery } from '@/hooks/use-media-query'
 import { useStatus } from '@/hooks/use-status'
 import { toIntlLocale } from '@/i18n/languages'
 import { isLikelyHtml } from '@/lib/content-format'
+import { resolveCustomMenuPageUrl } from '@/lib/custom-menu-pages'
 import { ROLE } from '@/lib/roles'
-import { isPartnershipLink } from '@/lib/system-branding'
+import { isValidHttpsLink } from '@/lib/system-branding'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { CTA, Features, Hero, HowItWorks, Stats } from './components'
@@ -60,8 +61,11 @@ export function Home() {
     : 'original'
   const template = isRoot && preview ? preview : saved
   const teamsFirst = template === 'atlas' || template === 'cobalt'
-  const inquiryLink = isPartnershipLink(status?.partnership_link)
+  const inquiryLink = isValidHttpsLink(status?.partnership_link)
     ? status.partnership_link
+    : undefined
+  const mediaWorkspaceUrl = isValidHttpsLink(status?.media_workspace_link)
+    ? resolveCustomMenuPageUrl(status.media_workspace_link)
     : undefined
   const teams = <Stats inquiryLink={inquiryLink} />
   const docsUrl =
@@ -182,9 +186,10 @@ export function Home() {
               template={template}
               isAuthenticated={isAuthenticated}
               docsUrl={docsUrl}
+              mediaWorkspaceUrl={mediaWorkspaceUrl}
             />
             {teamsFirst && teams}
-            <Features />
+            <Features mediaWorkspaceUrl={mediaWorkspaceUrl} />
             {!teamsFirst && teams}
             <HowItWorks docsUrl={docsUrl} />
             <CTA isAuthenticated={isAuthenticated} />
@@ -204,7 +209,7 @@ export function Home() {
                 { text: t('Model Square'), href: '/pricing' },
                 {
                   text: t('Media workspace'),
-                  href: `#${MEDIA_WORKSPACE_ID}`,
+                  href: mediaWorkspaceUrl ?? `#${MEDIA_WORKSPACE_ID}`,
                 },
               ],
             },

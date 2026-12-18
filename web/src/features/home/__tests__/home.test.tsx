@@ -56,6 +56,7 @@ async function renderHome(
     docs?: string
     sitePreset?: string
     partnershipLink?: string
+    mediaWorkspaceLink?: string
     waitForContent?: Promise<void>
     refreshedTemplate?: string
     client?: QueryClient
@@ -97,6 +98,7 @@ async function renderHome(
   client.setQueryData(['status'], {
     homepage_template: options.template,
     partnership_link: options.partnershipLink,
+    media_workspace_link: options.mediaWorkspaceLink,
     docs_link: options.docs ?? 'https://example.com/docs',
   })
   const router = createRouter({
@@ -332,17 +334,55 @@ test.each([
   }
 )
 
-test('a configured gateway keeps the selected template under Cloud Peaks and rejects invalid partnership links', async () => {
+test.each([
+  ['studio', 'Start creating'],
+  ['aurora', 'Media workspace'],
+])(
+  '%s uses the configured workspace for all media links',
+  async (template, label) => {
+    const view = await renderHome({
+      template,
+      mediaWorkspaceLink: 'https://media.example.com/create?from={origin}',
+    })
+    const hero = await screen.findByRole('region', {
+      name: /Unified API Gateway for/,
+    })
+    const media = screen.getByRole('region', { name: 'Media workspace' })
+    for (const link of [
+      within(hero).getByRole('link', { name: label }),
+      within(media).getByRole('link', { name: 'Start creating' }),
+      within(screen.getByRole('contentinfo')).getByRole('link', {
+        name: 'Media workspace',
+      }),
+    ]) {
+      expect(link).toHaveAttribute(
+        'href',
+        `https://media.example.com/create?from=${window.location.origin}`
+      )
+    }
+    view.unmount()
+    view.client.clear()
+  }
+)
+
+test('a configured gateway keeps the selected template under Cloud Peaks and rejects invalid links', async () => {
   const view = await renderHome({
     template: 'prism',
     sitePreset: 'cloud-peaks',
     partnershipLink: 'javascript:void(0)',
+    mediaWorkspaceLink: 'javascript:void(0)',
   })
   expect(await screen.findByRole('main', { busy: false })).toHaveAttribute(
     'data-template',
     'prism'
   )
   expect(screen.queryByRole('link', { name: 'Contact our team' })).toBeNull()
+  expect(
+    screen.getByRole('link', { name: 'Explore image models' })
+  ).toHaveAttribute('href', '/pricing?endpointType=image-generation')
+  for (const link of screen.getAllByRole('link', { name: 'Media workspace' })) {
+    expect(link).toHaveAttribute('href', '#home-image-services')
+  }
   view.unmount()
   view.client.clear()
 })

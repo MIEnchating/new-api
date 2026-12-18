@@ -38,6 +38,7 @@ func TestGetStatusAdvertisesDefaultDashboard(t *testing.T) {
 	general.ColorPreset = "cloud-peaks"
 	general.HomepageTemplate = "papaya"
 	general.PartnershipLink = "https://example.com/partners"
+	general.MediaWorkspaceLink = "https://media.example.com/?from={origin}"
 	previousMap := common.OptionMap
 	common.OptionMap = map[string]string{}
 	t.Cleanup(func() { common.OptionMap = previousMap })
@@ -57,6 +58,7 @@ func TestGetStatusAdvertisesDefaultDashboard(t *testing.T) {
 	assert.Equal(t, "cloud-peaks", payload.Data["color_preset"])
 	assert.Equal(t, "papaya", payload.Data["homepage_template"])
 	assert.Equal(t, "https://example.com/partners", payload.Data["partnership_link"])
+	assert.Equal(t, "https://media.example.com/?from={origin}", payload.Data["media_workspace_link"])
 }
 
 func TestUpdateOptionRejectsUnknownHomepageTemplates(t *testing.T) {
@@ -94,9 +96,9 @@ func TestHomepageTemplatePublication(t *testing.T) {
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	common.OptionMap, common.RedisEnabled = map[string]string{}, false
 	general.ColorPreset = "cloud-peaks"
-	for _, template := range []string{"cobalt", "papaya", "orbit", "aurora", "atlas", "studio", "prism", "original"} {
-		const key = "general_setting.homepage_template"
-		body, err := common.Marshal(map[string]string{"key": key, "value": template})
+	save := func(key, value string) {
+		t.Helper()
+		body, err := common.Marshal(map[string]string{"key": key, "value": value})
 		require.NoError(t, err)
 		response := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(response)
@@ -106,26 +108,35 @@ func TestHomepageTemplatePublication(t *testing.T) {
 		require.JSONEq(t, `{"success":true,"message":""}`, response.Body.String())
 		var persisted model.Option
 		require.NoError(t, db.Where(&model.Option{Key: key}).First(&persisted).Error)
-		assert.Equal(t, template, persisted.Value)
+		assert.Equal(t, value, persisted.Value)
+	}
+	for _, template := range []string{"cobalt", "papaya", "orbit", "aurora", "atlas", "studio", "prism", "original"} {
+		save("general_setting.homepage_template", template)
 		assert.Equal(t, template, general.HomepageTemplate)
 		assert.Equal(t, "cloud-peaks", general.ColorPreset)
 	}
+	for _, link := range []string{"https://media.example.com/create?from={origin}", ""} {
+		save("general_setting.media_workspace_link", link)
+		assert.Equal(t, link, general.MediaWorkspaceLink)
+	}
 }
 
-func TestPartnershipLinkRejectsInvalidDestinations(t *testing.T) {
-	for _, link := range []string{"javascript:void(0)", "https://", "https://name@example.com", "http://example.com"} {
-		data, err := common.Marshal(map[string]string{"key": "general_setting.partnership_link", "value": link})
-		require.NoError(t, err)
-		response := httptest.NewRecorder()
-		ctx, _ := gin.CreateTestContext(response)
-		ctx.Request = httptest.NewRequest(http.MethodPut, "/api/option/", strings.NewReader(string(data)))
-		UpdateOption(ctx)
-		var result struct {
-			Success    bool   `json:"success"`
-			MessageKey string `json:"message_key"`
+func TestHomepageLinksRejectInvalidDestinations(t *testing.T) {
+	for _, key := range []string{"general_setting.partnership_link", "general_setting.media_workspace_link"} {
+		for _, link := range []string{"javascript:void(0)", "https://", "https://name@example.com", "http://example.com"} {
+			data, err := common.Marshal(map[string]string{"key": key, "value": link})
+			require.NoError(t, err)
+			response := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(response)
+			ctx.Request = httptest.NewRequest(http.MethodPut, "/api/option/", strings.NewReader(string(data)))
+			UpdateOption(ctx)
+			var result struct {
+				Success    bool   `json:"success"`
+				MessageKey string `json:"message_key"`
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			assert.False(t, result.Success)
+			assert.Equal(t, "Enter a valid HTTPS link", result.MessageKey, "%s: %s", key, link)
 		}
-		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
-		assert.False(t, result.Success)
-		assert.Equal(t, "Enter a valid HTTPS link", result.MessageKey)
 	}
 }

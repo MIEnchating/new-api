@@ -33,7 +33,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import { Textarea } from '@/components/ui/textarea'
-import { isPartnershipLink } from '@/lib/system-branding'
+import { isValidHttpsLink } from '@/lib/system-branding'
 import { THEME_PRESETS } from '@/lib/theme-customization'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
@@ -81,6 +81,7 @@ const _systemInfoSchema = z.object({
     docs_link: z.string().optional(),
     color_preset: z.string().optional(),
     partnership_link: z.string().optional(),
+    media_workspace_link: z.string().optional(),
   }),
   TrustedSiteOrigins: trustedSiteOriginsSchema.optional(),
   TaskPublicAddress: z.string().refine(isValidTaskPublicAddress),
@@ -115,6 +116,9 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     general_setting: {
       docs_link: normalizeValue(defaultValues.general_setting?.docs_link),
       color_preset: defaultValues.general_setting?.color_preset || 'default',
+      media_workspace_link: normalizeValue(
+        defaultValues.general_setting?.media_workspace_link
+      ),
       partnership_link: normalizeValue(
         defaultValues.general_setting?.partnership_link
       ),
@@ -131,6 +135,14 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     },
   }
 
+  const optionalHttpsLink = z
+    .string()
+    .trim()
+    .refine((value) => !value || isValidHttpsLink(value), {
+      error: () => t('Enter a valid HTTPS link'),
+    })
+    .optional()
+
   const systemInfoSchemaWithI18n = z.object({
     SystemName: z.string().min(1, {
       error: () => t('System name is required'),
@@ -139,13 +151,8 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     general_setting: z.object({
       docs_link: z.string().optional(),
       color_preset: z.string().optional(),
-      partnership_link: z
-        .string()
-        .trim()
-        .refine((value) => !value || isPartnershipLink(value), {
-          error: () => t('Enter a valid HTTPS link'),
-        })
-        .optional(),
+      partnership_link: optionalHttpsLink,
+      media_workspace_link: optionalHttpsLink,
     }),
     TrustedSiteOrigins: trustedSiteOriginsSchema.optional(),
     TaskPublicAddress: z.string().refine(isValidTaskPublicAddress, {
@@ -327,6 +334,28 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                     <FormDescription>
                       {t(
                         'Link to your contact page or form from the Cloud Peaks homepage. Leave blank to hide the contact button.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='general_setting.media_workspace_link'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Media workspace URL')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder='https://media.example.com'
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Homepage media links open this HTTPS URL. Use {origin} for the current site address. Leave blank to keep visitors on this site.'
                       )}
                     </FormDescription>
                     <FormMessage />

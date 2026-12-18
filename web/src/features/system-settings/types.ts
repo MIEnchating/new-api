@@ -163,6 +163,7 @@ export type SiteSettings = {
   'general_setting.docs_link': string
   'general_setting.color_preset': string
   'general_setting.partnership_link': string
+  'general_setting.media_workspace_link': string
   'legal.user_agreement': string
   'legal.privacy_policy': string
   HeaderNavModules: string
