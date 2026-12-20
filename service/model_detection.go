@@ -281,6 +281,10 @@ func PrepareModelDetectionChallenges(ctx context.Context) ([]ModelDetectionChall
 }
 
 func modelDetectionCLIPath() (string, error) {
+	// A verified online update takes precedence over the bundled fallback.
+	if executable, err := managedModelDetectionCLIPath(); err == nil {
+		return executable, nil
+	}
 	if path := os.Getenv("MODEL_DETECTION_CLI_PATH"); path != "" {
 		if executable, err := exec.LookPath(path); err == nil {
 			return executable, nil

@@ -377,6 +377,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/custom-menu-pages":                            accessTokenScopeRule("profile:read"),
 	"POST /api/model-detection":                             accessTokenSessionRule,
 	"GET /api/model-detection/challenges":                   accessTokenSessionRule,
+	"GET /api/model-detection/cli":                          accessTokenSessionRule,
+	"POST /api/model-detection/cli":                         accessTokenSessionRule,
 	"GET /api/user/aff/rewards":                             accessTokenScopeRule("wallet:read"),
 	"POST /api/user/aff/backfill/preview":                   accessTokenScopeRule("user:write"),
 	"POST /api/user/aff/backfill":                           accessTokenScopeRule("user:write"),

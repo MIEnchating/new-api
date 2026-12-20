@@ -32,6 +32,7 @@ import {
   runModelDetection,
   type ModelDetectionInput,
 } from './api'
+import { ModelDetectionCLIUpdate } from './cli-update'
 import { DetectionConfetti } from './confetti'
 import { DetectionForm } from './detection-form'
 import { DetectionHistory } from './history'
@@ -228,6 +229,7 @@ export function ModelDetection(props: { userId: number }) {
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Model Detection')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
+        <ModelDetectionCLIUpdate />
         <DetectionHistory records={history} />
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>

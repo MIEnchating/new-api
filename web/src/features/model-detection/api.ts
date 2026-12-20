@@ -139,6 +139,33 @@ export type ModelDetectionChallenge = z.infer<typeof challengeSchema>
 export type ModelDetectionSample = z.infer<typeof sampleSchema>
 export type ModelDetectionResult = z.infer<typeof modelDetectionResultSchema>
 
+const cliVersionSchema = z.object({
+  current_version: z.string(),
+  latest_version: z.string(),
+  update_available: z.boolean(),
+  can_update: z.boolean(),
+})
+
+export async function getDetectionCLIVersion(signal: AbortSignal) {
+  const response = await api.get('/api/model-detection/cli', {
+    signal,
+    timeout: 20_000,
+  })
+  return cliVersionSchema.parse(requireServerSuccess(response.data).data)
+}
+
+export async function updateDetectionCLI(version: string, proofToken: string) {
+  const response = await api.post(
+    '/api/model-detection/cli',
+    { version },
+    {
+      timeout: 250_000,
+      headers: { 'X-Security-Proof': proofToken },
+    }
+  )
+  return requireServerSuccess(response.data)
+}
+
 export async function getDetectionChallenges(signal: AbortSignal) {
   const response = await api.get('/api/model-detection/challenges', {
     signal,

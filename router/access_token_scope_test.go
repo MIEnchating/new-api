@@ -251,6 +251,31 @@ func TestModelDetectionRequiresDashboardSession(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, pat.Code)
 	assert.Contains(t, pat.Header().Get("Cache-Control"), "no-store")
 	assert.NotContains(t, pat.Body.String(), raw)
+
+	// Even a root-owned personal token cannot install executable code.
+	require.NoError(t, model.DB.Model(&user).Update("role", common.RoleRootUser).Error)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}))
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		request := httptest.NewRequest(method, "/api/model-detection/cli", strings.NewReader(`{"version":"0.0.2"}`))
+		request.Header.Set("Authorization", "Bearer "+raw)
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		assert.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+	}
+	for _, role := range []int{common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser} {
+		account := model.User{Username: "cli-role-" + strconv.Itoa(role), AffCode: "cli-role-" + strconv.Itoa(role), Role: role, Group: "default", Status: common.UserStatusEnabled}
+		require.NoError(t, model.DB.Create(&account).Error)
+		bundle, err := service.CreateLoginSession(account.Id, "password", "127.0.0.1", "cli-test")
+		require.NoError(t, err)
+		request := httptest.NewRequest(http.MethodPost, "/api/model-detection/cli", strings.NewReader(`{"version":"0.0.2"}`))
+		request.Header.Set("Authorization", "Bearer "+bundle.AccessToken)
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		assert.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+		if role == common.RoleRootUser {
+			assert.Contains(t, recorder.Body.String(), "SECURITY_PROOF_REQUIRED")
+		}
+	}
 }
 
 func TestModelDetectionUsesAccountRelayAndSessionBoundSamples(t *testing.T) {

@@ -26,6 +26,35 @@ type modelDetectionChallengeSet struct {
 	Challenges []service.ModelDetectionChallenge `json:"challenges"`
 }
 
+func GetModelDetectionCLIVersion(c *gin.Context) {
+	version, err := service.GetModelDetectionCLIVersion(c.Request.Context())
+	if err != nil {
+		writeModelDetectionError(c, err)
+		return
+	}
+	common.ApiSuccess(c, version)
+}
+
+func UpdateModelDetectionCLI(c *gin.Context) {
+	body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 1024))
+	var input struct {
+		Version string `json:"version"`
+	}
+	if err != nil || common.Unmarshal(body, &input) != nil {
+		writeModelDetectionError(c, service.ErrModelDetectionInput)
+		return
+	}
+	operation := service.VerificationOperation{Scope: service.VerificationScopeModelDetectionUpdate, Context: body}
+	if middleware.RequireSecurityProof(c, operation) == nil {
+		return
+	}
+	if err := service.UpdateModelDetectionCLI(c.Request.Context(), input.Version); err != nil {
+		writeModelDetectionError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"version": input.Version})
+}
+
 type modelDetectionRelayKey struct{}
 
 type modelDetectionRelayIdentity struct {
@@ -181,6 +210,10 @@ func writeModelDetectionError(c *gin.Context, err error) {
 		common.ApiErrorStatus(c, http.StatusServiceUnavailable, common.NewMessage("The model detection CLI is unavailable on this server."))
 	case errors.Is(err, service.ErrModelDetectionBusy):
 		common.ApiErrorStatus(c, http.StatusTooManyRequests, common.NewMessage("Model detection is busy. Try again shortly."))
+	case errors.Is(err, service.ErrModelDetectionUpdate):
+		common.ApiErrorStatus(c, http.StatusBadGateway, common.NewMessage("Update failed"))
+	case errors.Is(err, service.ErrModelDetectionVersionCheck):
+		common.ApiErrorStatus(c, http.StatusBadGateway, common.NewMessage("Failed to check for updates"))
 	default:
 		common.ApiErrorStatus(c, http.StatusBadGateway, common.NewMessage("Model detection failed."))
 	}

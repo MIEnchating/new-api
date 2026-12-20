@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,12 +16,217 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestModelDetectionCLIOnlineUpdate(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		install string
+		version string
+		report  string
+		wantErr error
+	}{
+		{name: "activate verified release", version: "0.0.2"},
+		{name: "failed installation preserves active release", install: "exit 1", wantErr: ErrModelDetectionUpdate},
+		{name: "unexpected installed version preserves active release", version: "0.0.3", wantErr: ErrModelDetectionUpdate},
+		{name: "incompatible JSON preserves active release", version: "0.0.2", report: `{}`, wantErr: ErrModelDetectionUpdate},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			t.Setenv("MODEL_DETECTION_UPDATE_DIR", root)
+			old := filepath.Join(root, "release-old", "node_modules", "lmfpd", "bin", "fpd.js")
+			require.NoError(t, os.MkdirAll(filepath.Dir(old), 0700))
+			require.NoError(t, os.WriteFile(old, []byte("#!/bin/sh\nexit 0\n"), 0700))
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "release-old", "node_modules", ".bin"), 0700))
+			require.NoError(t, os.Symlink(old, filepath.Join(root, "release-old", "node_modules", ".bin", "fpd")))
+			require.NoError(t, os.WriteFile(filepath.Join(root, "current"), []byte("release-old"), 0600))
+			bin := t.TempDir()
+			t.Setenv("PATH", bin)
+			t.Setenv("GATEWAY_SECRET", "must-not-reach-npm")
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "node"), []byte("#!/bin/sh\nexit 0\n"), 0700))
+			report := tc.report
+			if report == "" {
+				report = `{"schema":"fpd-detection-v1","rounds":[{"challenges":[{"id":"one","prompt":"First","expected_count":3},{"id":"two","prompt":"Second","expected_count":3},{"id":"three","prompt":"Third","expected_count":3}],"samples":[],"analysis":null}],"tokenizer":null}`
+			}
+			installer := fmt.Sprintf(`#!/bin/sh
+set -eu
+test -z "${GATEWAY_SECRET:-}"
+test "$1" = install
+test "$4" = --registry
+test "$6" = --ignore-scripts
+test "${12}" = lmfpd@0.0.2
+%s
+/bin/mkdir -p "$3/node_modules/lmfpd/bin" "$3/node_modules/.bin"
+/bin/cat > "$3/node_modules/lmfpd/package.json" <<'PACKAGE'
+{"name":"lmfpd","version":"%s"}
+PACKAGE
+/bin/cat > "$3/node_modules/lmfpd/bin/fpd.js" <<'CLI'
+#!/bin/sh
+/bin/cat <<'REPORT'
+%s
+REPORT
+CLI
+/bin/chmod 700 "$3/node_modules/lmfpd/bin/fpd.js"
+/bin/ln -s ../lmfpd/bin/fpd.js "$3/node_modules/.bin/fpd"
+`, tc.install, tc.version, report)
+			require.NoError(t, os.WriteFile(filepath.Join(bin, "npm"), []byte(installer), 0700))
+			registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/lmfpd/latest", r.URL.Path)
+				_, _ = io.WriteString(w, `{"name":"lmfpd","version":"0.0.2"}`)
+			}))
+			defer registry.Close()
+			updater := modelDetectionUpdater{client: registry.Client(), registry: registry.URL}
+			err := updater.update(t.Context(), "0.0.2")
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				active, pathErr := managedModelDetectionCLIPath()
+				require.NoError(t, pathErr)
+				resolved, pathErr := filepath.EvalSymlinks(active)
+				require.NoError(t, pathErr)
+				assert.Equal(t, old, resolved)
+				entries, readErr := os.ReadDir(root)
+				require.NoError(t, readErr)
+				assert.Len(t, entries, 2, "failed updates must remove their staging files")
+				return
+			}
+			require.NoError(t, err)
+			// An explicit bundled fallback stays untouched and the persisted marker
+			// selects the verified release on subsequent calls and process restarts.
+			t.Setenv("MODEL_DETECTION_CLI_PATH", old)
+			active, err := modelDetectionCLIPath()
+			require.NoError(t, err)
+			assert.Equal(t, "0.0.2", modelDetectionPackageVersion(active))
+			assert.FileExists(t, old)
+		})
+	}
+}
+
+func TestModelDetectionCLIUpdateRejectsInvalidRegistryAndRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+	}{
+		{name: "registry failure", status: http.StatusServiceUnavailable},
+		{name: "wrong package", status: http.StatusOK, body: `{"name":"other","version":"1.0.0"}`},
+		{name: "invalid version", status: http.StatusOK, body: `{"name":"lmfpd","version":"--prefix=/tmp"}`},
+		{name: "oversized response", status: http.StatusOK, body: strings.Repeat(" ", (1<<20)+1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer registry.Close()
+			updater := modelDetectionUpdater{client: registry.Client(), registry: registry.URL}
+			_, err := updater.latest(t.Context())
+			require.ErrorIs(t, err, ErrModelDetectionVersionCheck)
+		})
+	}
+	updater := newModelDetectionUpdater()
+	for _, version := range []string{"", "--ignore-scripts=false", "../escape", "1.0.0;id", "https://example.com/pkg.tgz"} {
+		assert.ErrorIs(t, updater.update(t.Context(), version), ErrModelDetectionInput)
+	}
+	modelDetectionUpdateMu.Lock()
+	err := updater.update(t.Context(), "1.0.0")
+	modelDetectionUpdateMu.Unlock()
+	assert.ErrorIs(t, err, ErrModelDetectionBusy)
+}
+
+func TestModelDetectionCLIUpdateVerificationPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		state  model.UserVerificationState
+		method string
+	}{
+		{name: "password without enrolled MFA", state: model.UserVerificationState{HasPassword: true}, method: VerificationMethodPassword},
+		{name: "MFA cannot fall back to password", state: model.UserVerificationState{HasPassword: true, HasTwoFA: true}, method: VerificationMethodTwoFA},
+		{name: "linked identity without password", state: model.UserVerificationState{}, method: VerificationMethodOAuth},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			methods, err := securityVerificationPolicy(VerificationScopeModelDetectionUpdate, tc.state)
+			require.NoError(t, err)
+			require.Len(t, methods, 1)
+			assert.Equal(t, tc.method, methods[0].Method)
+		})
+	}
+	for _, body := range []string{`{}`, `{"version":"--bad"}`, `{"version":"1.0.0","extra":true}`} {
+		_, err := BindVerificationOperation(VerificationOperation{Scope: VerificationScopeModelDetectionUpdate, Context: []byte(body)})
+		assert.ErrorIs(t, err, ErrVerificationContextInvalid)
+	}
+}
+
+func TestModelDetectionCLIProofAuthorization(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  string
+		wantErr error
+	}{
+		{name: "single use authorization"},
+		{name: "different version", change: "version", wantErr: ErrProofContext},
+		{name: "different session", change: "session", wantErr: ErrAuthTokenInvalid},
+		{name: "expired authorization", change: "expired", wantErr: ErrAuthTokenExpired},
+		{name: "wrong scope", change: "scope", wantErr: ErrProofScope},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := setupAuthSessionTestDB(t)
+			useTestSessionSecret(t)
+			require.NoError(t, model.DB.AutoMigrate(&model.TwoFA{}, &model.PasskeyCredential{}))
+			previous := common.PasswordLoginEnabled
+			common.PasswordLoginEnabled = true
+			t.Cleanup(func() { common.PasswordLoginEnabled = previous })
+			require.NoError(t, model.DB.Model(user).Update("role", common.RoleRootUser).Error)
+			bundle, err := CreateLoginSession(user.Id, "password", "127.0.0.1", "cli-update-test")
+			require.NoError(t, err)
+			identity, err := ParseAccessToken(bundle.AccessToken)
+			require.NoError(t, err)
+			operation := VerificationOperation{Scope: VerificationScopeModelDetectionUpdate, Context: []byte(`{"version":"0.0.2"}`)}
+			binding, err := BindVerificationOperation(operation)
+			require.NoError(t, err)
+			proof, err := CompleteSecurityVerification(identity, binding, VerificationMethodPassword)
+			require.NoError(t, err)
+			switch tc.change {
+			case "version":
+				operation.Context = []byte(`{"version":"0.0.3"}`)
+			case "session":
+				identity.SessionID = "another-session"
+			case "expired":
+				require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("user_id = ?", user.Id).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+			case "scope":
+				operation = VerificationOperation{Scope: VerificationScopePasswordChange}
+			}
+			_, err = ConsumeOperationProof(proof.ProofToken, identity, operation)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			_, err = ConsumeOperationProof(proof.ProofToken, identity, operation)
+			require.ErrorIs(t, err, ErrProofConsumed)
+		})
+	}
+}
+
+func TestModelDetectionCLIOnlineUpdateWithNPM(t *testing.T) {
+	version := os.Getenv("MODEL_DETECTION_TEST_UPDATE_VERSION")
+	if version == "" {
+		t.Skip("set MODEL_DETECTION_TEST_UPDATE_VERSION to verify an isolated real npm installation")
+	}
+	t.Setenv("MODEL_DETECTION_UPDATE_DIR", t.TempDir())
+	require.NoError(t, UpdateModelDetectionCLI(t.Context(), version))
+	executable, err := modelDetectionCLIPath()
+	require.NoError(t, err)
+	assert.Equal(t, version, modelDetectionPackageVersion(executable))
+	challenges, err := PrepareModelDetectionChallenges(t.Context())
+	require.NoError(t, err)
+	assert.Len(t, challenges, 3)
+}
 
 func TestModelDetectionSettingsRequireSupportedProtocols(t *testing.T) {
 	input := ModelDetectionRequest{

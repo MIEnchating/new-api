@@ -54,8 +54,11 @@ RUN apt-get update \
     && update-ca-certificates
 
 COPY --from=model-detector /usr/local/bin/node /usr/local/bin/node
+COPY --from=model-detector /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
 COPY --from=model-detector /opt/model-detection/node_modules /opt/model-detection/node_modules
 ENV MODEL_DETECTION_CLI_PATH=/opt/model-detection/node_modules/.bin/fpd
+ENV MODEL_DETECTION_UPDATE_DIR=/data/model-detection
 
 COPY --from=builder2 /build/new-api /
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/

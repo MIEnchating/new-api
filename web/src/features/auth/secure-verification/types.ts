@@ -30,6 +30,7 @@ export type TeamAction =
   | { action: 'disband' }
 
 export type SecurityProofScope =
+  | 'model_detection.cli.update'
   | 'team.manage'
   | 'channel.key.read'
   | 'qq_bot.settings.update'
@@ -59,6 +60,7 @@ export type SecurityProofScope =
 export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
 
 export type VerificationOperation =
+  | { scope: 'model_detection.cli.update'; context: { version: string } }
   | { scope: 'team.manage'; context: TeamAction & { team_id: number } }
   | { scope: 'channel.key.read'; context: { channel_id: number } }
   | {
@@ -102,6 +104,7 @@ export type VerificationOperation =
         SecurityProofScope,
         | 'team.manage'
         | 'channel.key.read'
+        | 'model_detection.cli.update'
         | 'account.binding.bind'
         | 'account.binding.unbind'
         | 'access_token.generate'
