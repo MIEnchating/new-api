@@ -45,7 +45,7 @@ var animationSourcePath = regexp.MustCompile(`^(animation\.js|main\.js|project\.
 func parseAnimationProject(raw string) ([]byte, bool) {
 	var project animationProject
 	if len(raw) > maxAnimationProjectBytes || !utf8.ValidString(raw) || common.UnmarshalJsonStr(raw, &project) != nil ||
-		strings.TrimSpace(project.Prompt) == "" || utf8.RuneCountInString(project.Prompt) > 1000 || len(project.Files) == 0 || len(project.Files) > 28 {
+		strings.TrimSpace(project.Prompt) == "" || len(project.Files) == 0 || len(project.Files) > 28 {
 		return nil, false
 	}
 	seen := make(map[string]bool, len(project.Files))

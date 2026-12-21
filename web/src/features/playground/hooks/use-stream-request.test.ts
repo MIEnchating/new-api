@@ -55,11 +55,17 @@ class FakeStreamSource {
     this.streamed = true
   }
 
-  emit(type: string, data?: string, responseCode?: number) {
+  emit(
+    type: string,
+    data?: string,
+    responseCode?: number,
+    headers?: Record<string, string[]>
+  ) {
     const event = Object.assign(new Event(type), {
       data,
       readyState: this.readyState,
       responseCode,
+      headers,
     })
     for (const listener of this.listeners.get(type) ?? []) {
       listener(event)
@@ -108,8 +114,17 @@ describe('latest-wins stream request coordination', () => {
     await controller.send(payload, {
       onUpdate: (_, text) => events.push(text),
       onComplete: () => events.push('done'),
-      onError: (message, code) => events.push(`${code}: ${message}`),
+      onError: (message, code, requestId) =>
+        events.push(`${requestId} ${code}: ${message}`),
     })
+    source.emit('open', undefined, 200, {
+      'x-oneapi-request-id': ['req-scene-2'],
+      'x-upstream-request-id': ['provider-id'],
+    })
+    source.emit(
+      'message',
+      '{"choices":[{"delta":{"reasoning_content":"thinking"}}]}'
+    )
     source.emit('message', '{"choices":[{"delta":{"content":"partial"}}]}')
     source.emit(
       'message',
@@ -118,8 +133,9 @@ describe('latest-wins stream request coordination', () => {
     source.emit('message', '[DONE]')
     expect(source.closed).toBe(true)
     expect(events).toEqual([
+      'thinking',
       'partial',
-      'bad_response_status_code: bad response status code 504',
+      'req-scene-2 bad_response_status_code: bad response status code 504',
     ])
   })
 

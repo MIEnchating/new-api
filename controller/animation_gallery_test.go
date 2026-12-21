@@ -329,7 +329,13 @@ func TestAnimationGalleryDatabaseMatrix(t *testing.T) {
 }
 
 func TestAnimationProjectValidation(t *testing.T) {
+	prompt := strings.Repeat("镜头缓慢推进，保留环境音。", 100) + "最后淡出。"
+	data, valid := parseAnimationProject(`{"prompt":"` + prompt + `","files":[{"path":"animation.js","code":"// video-spec: {}"}]}`)
+	require.True(t, valid)
+	assert.Equal(t, prompt, gjson.GetBytes(data, "prompt").String())
+
 	for _, raw := range []string{
+		`{"prompt":"   ","files":[{"path":"animation.js","code":"// video-spec: {}"}]}`,
 		`{"prompt":"a","files":[]}`,
 		`{"prompt":"a","files":[{"path":"other.js","code":"foo"}]}`,
 		`{"prompt":"a","files":[{"path":"main.js","code":"one"},{"path":"main.js","code":"two"}]}`,

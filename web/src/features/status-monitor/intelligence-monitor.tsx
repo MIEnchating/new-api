@@ -26,7 +26,7 @@ import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Tabs, TabsContent, TabsList } from '@/components/ui/tabs'
+import { Tabs, TabsContent } from '@/components/ui/tabs'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
@@ -37,7 +37,7 @@ import {
 import { IntelligencePreviewScrollProvider } from './intelligence-preview'
 import { IntelligenceResultCard } from './intelligence-result-card'
 import { buildIntelligenceCards } from './intelligence-results'
-import { MonitorGroupTab, monitorGroupListClass } from './monitor-group-tab'
+import { MonitorGroupList, MonitorGroupTab } from './monitor-group-tab'
 import { RefreshControl } from './refresh-control'
 
 export function IntelligenceMonitor(props: {
@@ -143,11 +143,7 @@ export function IntelligenceMonitor(props: {
         <div className='flex shrink-0 flex-col gap-3'>
           <div className='flex min-w-0 flex-col gap-2 lg:flex-row lg:items-center'>
             {groupOptions.length > 0 && (
-              <TabsList
-                ref={groupTabs}
-                aria-label={t('Group')}
-                className={monitorGroupListClass}
-              >
+              <MonitorGroupList listRef={groupTabs}>
                 {[
                   {
                     key: 'all',
@@ -164,7 +160,7 @@ export function IntelligenceMonitor(props: {
                     accessibleLabel={group.label}
                   />
                 ))}
-              </TabsList>
+              </MonitorGroupList>
             )}
             {props.refreshContainer ? (
               createPortal(refreshControl, props.refreshContainer)

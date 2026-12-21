@@ -67,7 +67,7 @@ import { cn } from '@/lib/utils'
 
 import { getOfficialProviderStatuses } from './api'
 import { MonitorDetailsDrawer } from './monitor-details-drawer'
-import { MonitorGroupTab, monitorGroupListClass } from './monitor-group-tab'
+import { MonitorGroupList, MonitorGroupTab } from './monitor-group-tab'
 import { formatMonitorLatency } from './monitor-health'
 import { getOrderedHeartbeats, getMonitorRequestStats } from './monitor-utils'
 import { OfficialProviderStatuses } from './official-provider-status'
@@ -686,7 +686,7 @@ export function SiteStatus() {
         }}
       >
         <div className='flex min-w-0 shrink-0 flex-col gap-2 md:flex-row md:items-center'>
-          <TabsList className={monitorGroupListClass}>
+          <MonitorGroupList>
             {[
               { key: ALL_GROUP_KEY, label: t('All'), monitorItems },
               ...groupOptions,
@@ -699,7 +699,7 @@ export function SiteStatus() {
                 accessibleLabel={`${group.label} ${group.monitorItems.length}`}
               />
             ))}
-          </TabsList>
+          </MonitorGroupList>
           <InputGroup className='bg-card h-9 w-full shrink-0 md:max-w-64'>
             <InputGroupAddon>
               <Search aria-hidden='true' />

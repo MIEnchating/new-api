@@ -33,6 +33,7 @@ import {
   SCENE_SYSTEM_PROMPT,
   SCORE_SYSTEM_PROMPT,
 } from './animation-prompts'
+import { applyStoryboardTiming } from './storyboard'
 
 export interface ProjectRequest extends Omit<
   ChatCompletionRequest,
@@ -84,6 +85,7 @@ export async function generateProject(
   messages.push({ role: 'user', content: instruction })
   if (!checkpoint.plan) {
     const plan = parseAnimationCode(await writeFile({ ...options, messages }))
+    applyStoryboardTiming(plan.spec, instruction)
     if (plan.code !== undefined) return plan
     checkpoint.plan = plan
   }

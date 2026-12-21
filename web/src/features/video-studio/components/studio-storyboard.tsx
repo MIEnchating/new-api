@@ -28,24 +28,38 @@ import {
   CarouselPrevious,
   type CarouselApi,
 } from '@/components/ui/carousel'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { VideoSpec } from '../types'
 
 interface StoryboardProps {
   scenes: NonNullable<VideoSpec['scenes']>
+  duration: number
   current?: number
   onSeek?: (time: number) => void
 }
 
 export function StudioStoryboard(props: StoryboardProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const [api, setApi] = useState<CarouselApi>()
+  const [overflow, setOverflow] = useState(false)
   const active = props.scenes.findIndex(
     (scene) => scene.start === props.current
   )
   useEffect(() => {
-    if (api && active >= 0) api.scrollTo(active)
+    if (!api) return
+    const sync = () => {
+      setOverflow(api.canScrollPrev() || api.canScrollNext())
+      if (active >= 0) api.scrollTo(active)
+    }
+    sync()
+    api.on('reInit', sync)
+    return () => {
+      api.off('reInit', sync)
+    }
   }, [api, active])
   return (
     <Carousel
@@ -53,14 +67,11 @@ export function StudioStoryboard(props: StoryboardProps) {
       opts={{ align: 'start', containScroll: 'keepSnaps' }}
       role='group'
       aria-label={t('Storyboard')}
-      className='min-w-0 shrink-0 px-8'
+      className={cn('min-w-0 shrink-0', overflow && 'px-8')}
     >
       <CarouselContent className='-ml-1.5'>
         {props.scenes.map((scene, index) => (
-          <CarouselItem
-            key={scene.start}
-            className='max-w-60 grow basis-auto py-1 pl-1.5'
-          >
+          <CarouselItem key={scene.start} className='grow basis-32 py-1 pl-1.5'>
             <Button
               type='button'
               size='sm'
@@ -81,15 +92,27 @@ export function StudioStoryboard(props: StoryboardProps) {
                   active === index && 'text-primary'
                 )}
               >
-                {t('{{duration}} sec', { duration: scene.start })}
+                {t('{{duration}} sec', {
+                  duration: t('{{start}}–{{end}}', {
+                    start: formatNumber(scene.start, locale),
+                    end: formatNumber(
+                      props.scenes[index + 1]?.start ?? props.duration,
+                      locale
+                    ),
+                  }),
+                })}
               </span>
               <span className='max-w-full truncate text-xs'>{scene.title}</span>
             </Button>
           </CarouselItem>
         ))}
       </CarouselContent>
-      <CarouselPrevious variant='ghost' className='left-0' />
-      <CarouselNext variant='ghost' className='right-0' />
+      {overflow && (
+        <>
+          <CarouselPrevious variant='ghost' className='left-0' />
+          <CarouselNext variant='ghost' className='right-0' />
+        </>
+      )}
     </Carousel>
   )
 }

@@ -264,12 +264,17 @@ it('replaces the sample with the submitted task until its first local frame is r
     screen.queryByRole('group', { name: 'Storyboard' })
   ).not.toBeInTheDocument()
   const [, update, complete] = playgroundApi.sendStreamRequest.mock.calls[0]
+  act(() => update('reasoning', 'internal text'))
+  expect(await screen.findByText('Thinking...')).toBeVisible()
+  expect(screen.getByText('13 characters received')).toBeVisible()
+  expect(screen.queryByText(/internal text/)).not.toBeInTheDocument()
+  const header = '// video-spec: {"durationSeconds":15,"fps":24,"width":1280,'
+  act(() => update('content', header))
+  expect(
+    await screen.findByText(`${header.length} characters received`)
+  ).toBeVisible()
+  expect(screen.queryByText('Thinking...')).not.toBeInTheDocument()
   act(() => {
-    update('reasoning', 'internal text')
-    update(
-      'content',
-      '// video-spec: {"durationSeconds":15,"fps":24,"width":1280,'
-    )
     update(
       'content',
       '"height":720,"audio":true,"scenes":[{"start":0,"title":"Opening"},{"start":5,"title":"Reveal"}]}\nfunction renderFrame(ctx,time,width,height){\n// scene 2\nctx.save()'
@@ -508,8 +513,15 @@ it.each(['', 'Night sky'])(
     expect(
       screen.queryByRole('button', { name: 'Publish to gallery' })
     ).toBeNull()
-    await user.type(screen.getByRole('textbox'), 'Private description')
+    const prompt = `${'镜头缓慢推进，保留环境音。\n'.repeat(100)}最后淡出。`
+    const input = screen.getByRole('textbox')
+    await user.click(input)
+    await user.paste(prompt)
+    expect(input).toHaveValue(prompt)
     await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+    expect(
+      playgroundApi.sendStreamRequest.mock.calls[0][0].messages
+    ).toContainEqual(expect.objectContaining({ role: 'user', content: prompt }))
     const frame = screen.getByTitle(
       'Animated storyboard preview'
     ) as HTMLIFrameElement
@@ -563,7 +575,7 @@ it.each(['', 'Night sky'])(
     ])
     expect(form.get('video')).toBeInstanceOf(Blob)
     expect(JSON.parse(form.get('project'))).toEqual({
-      prompt: 'Private description',
+      prompt,
       files: [
         {
           path: 'animation.js',
@@ -869,6 +881,78 @@ it('shows an empty response instead of the sample or a missing spec error', asyn
   expect(playgroundApi.sendStreamRequest).toHaveBeenCalledOnce()
 })
 
+it('keeps split leading think tags out of generated code and preserves literal tags in JavaScript', async () => {
+  const user = userEvent.setup()
+  playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
+  renderStudio()
+  await user.click(screen.getByRole('button', { name: 'Try an example' }))
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const [, update, complete] = playgroundApi.sendStreamRequest.mock.calls[0]
+  act(() => {
+    update('content', '<thi')
+    update('content', 'nk>secret</th')
+  })
+  expect(await screen.findByText('6 characters received')).toBeVisible()
+  act(() => {
+    update(
+      'content',
+      'ink>\n// video-spec: {"durationSeconds":8,"fps":30,"width":1280,"height":720}\n'
+    )
+    update(
+      'content',
+      'function renderFrame(ctx){ctx.fillText("<think>literal</think>",0,0)}'
+    )
+  })
+  expect(await screen.findByText(/<think>literal/)).toBeInTheDocument()
+  expect(screen.queryByText(/secret/)).not.toBeInTheDocument()
+  await act(async () => complete())
+  expect(
+    await screen.findByRole('button', { name: 'Show generated code' })
+  ).toBeVisible()
+})
+
+it('does not infer a timeout from an unrelated number in a stream error', async () => {
+  const user = userEvent.setup()
+  playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
+  renderStudio()
+  await user.click(screen.getByRole('button', { name: 'Try an example' }))
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const fail = playgroundApi.sendStreamRequest.mock.calls[0][3]
+  await act(async () =>
+    fail('Input exceeds 504 tokens', 'invalid_request_error')
+  )
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Upstream reported a stream error'
+  )
+})
+
+it('distinguishes a thinking-only timeout from a retry without any model output', async () => {
+  const user = userEvent.setup()
+  playgroundApi.sendStreamRequest.mockResolvedValue(undefined)
+  renderStudio()
+  await user.click(screen.getByRole('button', { name: 'Try an example' }))
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const [, update, , fail] = playgroundApi.sendStreamRequest.mock.calls[0]
+  await act(async () => {
+    update('reasoning', 'secret')
+    fail('HTTP 504', undefined, 'req-plan')
+  })
+  const error = await screen.findByRole('alert')
+  expect(error).toHaveTextContent('Reasoning 6 characters · Code 0 characters')
+  expect(error).not.toHaveTextContent('secret')
+  await user.click(
+    screen.getByRole('button', { name: /Retry from .*shared.js/ })
+  )
+  const retryFail = playgroundApi.sendStreamRequest.mock.calls[1][3]
+  await act(async () => retryFail('HTTP 524'))
+  const retryError = await screen.findByRole('alert')
+  expect(retryError).toHaveTextContent('Upstream connection timed out · 524')
+  expect(retryError).toHaveTextContent(
+    'Reasoning 0 characters · Code 0 characters'
+  )
+  expect(retryError).not.toHaveTextContent('req-plan')
+})
+
 it('retries only the unfinished scene and score after a 504 when the request is unchanged', async () => {
   const user = userEvent.setup()
   const plan =
@@ -884,13 +968,22 @@ it('retries only the unfinished scene and score after a 504 when the request is 
   const [, update, , fail] = playgroundApi.sendStreamRequest.mock.calls[2]
   view.rerender(<div>Gallery</div>)
   await act(async () => {
+    update('reasoning', 'private')
     update('content', 'function renderScene(')
-    fail('bad response status code 504', 'bad_response_status_code')
+    fail(
+      'bad response status code 504',
+      'bad_response_status_code',
+      'req-scene-2'
+    )
   })
   view.rerender(studio())
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Upstream connection timed out · 504 · scenes/02.js'
+  const error = await screen.findByRole('alert')
+  expect(error).toHaveTextContent(
+    'Upstream stream timed out while waiting for data · 504 · scenes/02.js'
   )
+  expect(error).toHaveTextContent('Reasoning 7 characters · Code 21 characters')
+  expect(error).toHaveTextContent('Request ID req-scene-2')
+  expect(error).not.toHaveTextContent('private')
   expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(3)
   const prompt = screen.getByRole('textbox')
   await user.type(prompt, '!')
@@ -1041,10 +1134,9 @@ it('sends the current source only on an explicit revision and keeps it on failur
   await user.click(
     await screen.findByRole('button', { name: 'Revise animation' })
   )
-  await user.type(
-    screen.getByRole('textbox', { name: 'What should change?' }),
-    'Add drums'
-  )
+  const revision = screen.getByRole('textbox', { name: 'What should change?' })
+  expect(revision).not.toHaveAttribute('maxlength')
+  await user.type(revision, 'Add drums')
   playgroundApi.sendStreamRequest.mockRejectedValueOnce(new Error('offline'))
   await user.click(screen.getByRole('button', { name: 'Apply changes' }))
   expect(await screen.findByRole('alert')).toBeVisible()
@@ -1144,6 +1236,61 @@ it('offers silent download only after an empty score', async () => {
   ).toBeEnabled()
 })
 
+it('shows the requested ranges during planning and follows the third beat at eight seconds', async () => {
+  const user = userEvent.setup()
+  playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
+  renderStudio()
+  await user.click(screen.getByRole('textbox'))
+  await user.paste(
+    '前3秒破茧，3—7秒展翅，7—11秒飞舞，11—13秒环绕，最后2秒归位。'
+  )
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const [, update, complete] = playgroundApi.sendStreamRequest.mock.calls[0]
+  act(() =>
+    update(
+      'content',
+      '// video-spec: {"durationSeconds":15,"fps":60,"width":1920,"height":1080,"scenes":[{"start":0,"title":"蝶蚀"}]}\n'
+    )
+  )
+  const third = await screen.findByRole('button', { name: /飞舞/ })
+  expect(third).toHaveTextContent('7–11 sec')
+  expect(third).toBeDisabled()
+  await act(async () => {
+    update('content', 'function renderFrame(ctx,time,width,height){}')
+    complete()
+  })
+  const frame = (await screen.findByTitle(
+    'Animated storyboard preview'
+  )) as HTMLIFrameElement
+  if (!frame.contentWindow) throw new Error('Sandbox did not mount')
+  const post = vi.spyOn(frame.contentWindow, 'postMessage')
+  for (const event of [
+    { type: 'ready' },
+    { type: 'preview-ready' },
+    { type: 'playback-time', time: 8 },
+    { type: 'scene-change', start: 7 },
+  ]) {
+    fireEvent(
+      window,
+      new MessageEvent('message', {
+        origin: 'null',
+        source: frame.contentWindow,
+        data: { source: 'video-studio-sandbox', compileId: 1, ...event },
+      })
+    )
+  }
+  expect(screen.getByText('00:08')).toBeVisible()
+  expect(screen.getByRole('button', { name: /飞舞/ })).toHaveAttribute(
+    'aria-current',
+    'step'
+  )
+  await user.click(screen.getByRole('button', { name: /归位/ }))
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({ type: 'preview', offset: 13 }),
+    '*'
+  )
+})
+
 it('tracks a live scene file and does not start the next request after cancellation', async () => {
   const user = userEvent.setup()
   const plan =
@@ -1156,6 +1303,13 @@ it('tracks a live scene file and does not start the next request after cancellat
   await user.click(screen.getByRole('button', { name: 'Generate preview' }))
   expect(await screen.findByText('scenes/01.js')).toBeVisible()
   expect(screen.getByRole('status')).toHaveTextContent('Dawn')
+  const storyboard = within(screen.getByRole('group', { name: 'Storyboard' }))
+  expect(storyboard.getByRole('button', { name: /Dawn/ })).toHaveTextContent(
+    '0–2 sec'
+  )
+  expect(storyboard.getByRole('button', { name: /Sun/ })).toHaveTextContent(
+    '2–6 sec'
+  )
   const [, update, complete] = playgroundApi.sendStreamRequest.mock.calls[1]
   act(() => update('content', 'function renderScene(){}'))
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -1634,7 +1788,14 @@ it('continues writing scenes across menu changes and restores the completed work
   expect(
     await screen.findByRole('button', { name: 'Show generated code' })
   ).toBeVisible()
-  expect(screen.getByRole('button', { name: /Dawn/ })).toBeVisible()
+  const storyboard = within(screen.getByRole('group', { name: 'Storyboard' }))
+  expect(storyboard.getByRole('button', { name: /Dawn/ })).toHaveTextContent(
+    '0–6 sec'
+  )
+  expect(
+    storyboard.queryByRole('button', { name: 'Previous slide' })
+  ).toBeNull()
+  expect(storyboard.queryByRole('button', { name: 'Next slide' })).toBeNull()
   expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(3)
 })
 

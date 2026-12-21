@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
+import { CopyButton } from '@/components/copy-button'
 import { ErrorState } from '@/components/error-state'
 import { SectionPageLayout } from '@/components/layout'
 import { ModelGroupSelector } from '@/components/model-group-selector'
@@ -45,6 +46,8 @@ import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
 import { useMediaQuery } from '@/hooks/use-media-query'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 
 import { getUserGroups, getUserModels } from '../playground/api'
 import { ReasoningSelect } from './components/animation-settings'
@@ -54,6 +57,7 @@ import { StudioPlayer } from './components/studio-player'
 import { StudioStoryboard } from './components/studio-storyboard'
 import { useAnimationGeneration } from './hooks/use-animation-generation'
 import { useVideoPreview } from './hooks/use-video-preview'
+import { DEFAULT_VIDEO_SPEC } from './types'
 
 export function VideoStudio({
   userId,
@@ -64,7 +68,7 @@ export function VideoStudio({
   onShowWorks: () => void
   onReview?: () => void
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const stacked = useMediaQuery('(width < 64rem)')
   const { state, update, generate } = useAnimationGeneration(userId)
   const {
@@ -76,6 +80,7 @@ export function VideoStudio({
     revision,
     editorOpen,
     draft,
+    received,
     cancelGeneration,
     failure,
     runningModel,
@@ -153,6 +158,24 @@ export function VideoStudio({
         .filter(Boolean)
         .join(' · ')
     : ''
+
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const failureDetails = failure && (
+    <span className='text-muted-foreground flex min-w-0 flex-col gap-1 text-xs tabular-nums'>
+      <span>
+        {t('Reasoning')} {formatNumber(received.reasoning, locale)}{' '}
+        {t('characters')} · {t('Code')} {formatNumber(received.content, locale)}{' '}
+        {t('characters')}
+      </span>
+      {failure.requestId && (
+        <span className='inline-flex min-w-0 flex-wrap items-center gap-1'>
+          {t('Request ID')}{' '}
+          <span className='font-mono break-all'>{failure.requestId}</span>
+          <CopyButton value={failure.requestId} className='size-6' />
+        </span>
+      )}
+    </span>
+  )
 
   const handleGenerate = (repairScene?: typeof player.failedScene) => {
     if (
@@ -333,7 +356,6 @@ export function VideoStudio({
                     <Textarea
                       className='bg-muted/20 field-sizing-fixed h-20 min-h-16 resize-y px-3 py-2 leading-relaxed lg:min-h-20 lg:flex-1 lg:resize-none'
                       id='video-studio-prompt'
-                      maxLength={1000}
                       disabled={busy}
                       onChange={(event) => {
                         const value = event.currentTarget.value
@@ -351,7 +373,7 @@ export function VideoStudio({
                       rows={3}
                       value={instruction}
                     />
-                    <div className='text-muted-foreground flex items-center justify-between text-xs'>
+                    <div className='text-muted-foreground text-xs'>
                       {editing ? (
                         <span>
                           {t(
@@ -370,12 +392,6 @@ export function VideoStudio({
                           {t('Try an example')}
                         </Button>
                       )}
-                      <span>
-                        {t('{{count}} / {{max}}', {
-                          count: instruction.length,
-                          max: 1000,
-                        })}
-                      </span>
                     </div>
                   </div>
 
@@ -457,6 +473,7 @@ export function VideoStudio({
                       className='min-h-0'
                       title={t('Animation code generation failed.')}
                       description={generationError}
+                      action={failureDetails}
                     />
                   </div>
                 )}
@@ -488,6 +505,7 @@ export function VideoStudio({
                     </div>
                     <GenerationProgress
                       draft={draft}
+                      received={received}
                       prompt={instruction.trim()}
                     />
                   </>
@@ -524,6 +542,10 @@ export function VideoStudio({
                 {!showFailure && scenes?.length ? (
                   <StudioStoryboard
                     scenes={scenes}
+                    duration={
+                      (isGenerating ? draft?.spec : program?.spec)
+                        ?.durationSeconds ?? DEFAULT_VIDEO_SPEC.durationSeconds
+                    }
                     current={
                       isGenerating ? draft?.scene?.start : player.activeScene
                     }
@@ -557,6 +579,7 @@ export function VideoStudio({
                 (generationError || (errorMessage && !player.previewFailed)) ? (
                   <p className='text-destructive text-xs' role='alert'>
                     {generationError || errorMessage}
+                    {failureDetails}
                   </p>
                 ) : null}
               </CardContent>

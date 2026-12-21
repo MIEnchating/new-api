@@ -33,12 +33,14 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import type { AnimationFileStream } from '../lib/animation-file-stream'
 import type { AnimationDraft } from '../types'
 
 import './generation-progress.css'
 
 interface GenerationProgressProps {
   draft: AnimationDraft | null
+  received: AnimationFileStream['received']
   prompt: string
 }
 
@@ -93,7 +95,11 @@ function StoryboardArtwork({ compact }: { compact: boolean }) {
   )
 }
 
-export function GenerationProgress({ draft, prompt }: GenerationProgressProps) {
+export function GenerationProgress({
+  draft,
+  prompt,
+  received,
+}: GenerationProgressProps) {
   const { t, i18n } = useTranslation()
   const steps = [
     { label: t('Planning scenes…'), name: t('Storyboard'), icon: Film },
@@ -109,8 +115,9 @@ export function GenerationProgress({ draft, prompt }: GenerationProgressProps) {
   let active = 0
   if (draft) active = draft.composing && steps.length === 3 ? 2 : 1
   const tail = draft?.code.trimEnd().slice(-640).split('\n').slice(-4)
+  const thinking = received.reasoning > 0 && !received.content
   const size = formatNumber(
-    draft?.code.length ?? 0,
+    thinking ? received.reasoning : received.content,
     toIntlLocale(i18n.resolvedLanguage || i18n.language)
   )
   return (
@@ -155,10 +162,16 @@ export function GenerationProgress({ draft, prompt }: GenerationProgressProps) {
         className='mt-[clamp(0.75rem,4cqh,1.5rem)] w-full max-w-md text-center'
       >
         <p className='text-lg font-semibold tracking-tight'>
-          {steps[active].label}
+          {thinking ? t('Thinking...') : steps[active].label}
         </p>
         <p className='mt-1.5 truncate text-sm text-slate-300'>
-          {draft?.scene?.title ?? prompt}
+          {!draft && (thinking || received.content > 0) ? (
+            <span aria-live='off' className='text-sky-200 tabular-nums'>
+              {t('{{size}} characters received', { size })}
+            </span>
+          ) : (
+            (draft?.scene?.title ?? prompt)
+          )}
         </p>
         <p className='mt-1 text-xs text-slate-400'>
           {t('You can switch menus while this tab stays open.')}

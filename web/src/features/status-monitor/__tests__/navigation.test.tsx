@@ -742,8 +742,11 @@ describe('status page separation', () => {
       .closest<HTMLElement>('[role=tablist]')
     if (!tabList) throw new Error('Group tab list is missing')
     expect(tabList).toHaveClass('w-full', 'gap-1.5', 'overflow-x-auto')
-    expect(tabList.parentElement).toHaveClass('flex-col', 'md:flex-row')
-    expect(tabList.parentElement).toContainElement(
+    expect(tabList.parentElement?.parentElement).toHaveClass(
+      'flex-col',
+      'md:flex-row'
+    )
+    expect(tabList.parentElement?.parentElement).toContainElement(
       within(main).getByRole('searchbox')
     )
     const allTab = within(tabList).getByRole('tab', { name: 'All 2' })

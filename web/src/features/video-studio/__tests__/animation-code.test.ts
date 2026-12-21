@@ -272,6 +272,73 @@ describe('modular animation projects', () => {
   const audio =
     'function composeAudio(note, duration){note("pad",0,duration,220)}'
 
+  it('honors explicit pacing across scene modules and the score even if the model merges the whole film', async () => {
+    const instruction =
+      '15秒，前3秒抓住眼球，3—7秒展开创意，7—11秒视觉演化，11—13秒达到高潮，最后2秒优雅收尾，形成循环。'
+    const merged =
+      '// video-spec: {"width":960,"height":540,"durationSeconds":15,"fps":60,"audio":true,"scenes":[{"start":0,"title":"Butterfly"}]}\nfunction createShared(){return {}}'
+    const calls: string[] = []
+    const program = await generateProject(
+      { ...request, instruction },
+      async (payload, file) => {
+        if (!file) return merged
+        calls.push(file.filename)
+        const context = payload.messages.find(
+          (message) => message.role === 'assistant'
+        )
+        expect(context?.content).toContain('"start":13')
+        return file.composing ? audio : first
+      }
+    )
+    expect(program.spec.scenes).toEqual([
+      { start: 0, title: '抓住眼球' },
+      { start: 3, title: '展开创意' },
+      { start: 7, title: '视觉演化' },
+      { start: 11, title: '达到高潮' },
+      { start: 13, title: '优雅收尾' },
+    ])
+    expect(calls).toEqual([
+      'scenes/01.js',
+      'scenes/02.js',
+      'scenes/03.js',
+      'scenes/04.js',
+      'scenes/05.js',
+      'audio.js',
+    ])
+  })
+
+  it('uses the requested fractional boundaries for single-file playback without splitting JavaScript', async () => {
+    const program = await generateProject(
+      { ...request, instruction: '0–1.5s Dawn, 1.5s to 18s Sunrise.' },
+      async () => validOutput
+    )
+    expect(program.spec.scenes).toEqual([
+      { start: 0, title: 'Dawn' },
+      { start: 1.5, title: 'Sunrise' },
+    ])
+    expect(program.code).toBe(validCode)
+  })
+
+  it.each([
+    '前3秒闪光，2-6秒落幕',
+    '前1秒破晓，最后2秒落幕',
+    '0–2秒日出，2–9秒日落',
+    '3–6秒晨光，最后1秒闪光',
+  ])(
+    'keeps the planned timing for incomplete or conflicting directions: %s',
+    async (instruction) => {
+      const files = [plan, first, last, audio]
+      const program = await generateProject(
+        { ...request, instruction },
+        async () => files.shift() ?? ''
+      )
+      expect(program.spec.scenes).toEqual([
+        { start: 0, title: 'Dawn' },
+        { start: 2, title: 'Sun' },
+      ])
+    }
+  )
+
   it('uses a storyboard-only reply with a missing key quote, without inventing timing or skipping the soundtrack', async () => {
     const header =
       '// video-spec: {"durationSeconds":15,"fps":24,"width":1920,"height":1080,"renderer":"2d","audio":true,"scenes":[{"start":0,"title":"Emergence"},{"start":3,"title":"Flow & Form"},{"start:6,"title":"Fracture & Rebirth"},{"start":9,"title":"Harmony in Motion"},{"start":12,"title":"Final Still"}]}'

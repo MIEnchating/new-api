@@ -23,11 +23,13 @@ import { createStore, useStore } from 'zustand'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { createChatStream } from '../../playground/hooks/use-stream-request'
+import { AnimationFileStream } from '../lib/animation-file-stream'
 import {
   generateProject,
   type ProjectCheckpoint,
   type ProjectRequest,
 } from '../lib/generate-project'
+import { applyStoryboardTiming } from '../lib/storyboard'
 import {
   MAX_ANIMATION_CODE_LENGTH,
   readAnimationDraft,
@@ -38,6 +40,8 @@ import {
 
 const ANIMATION_CODE_ERROR_MESSAGES = new Set([
   'Upstream connection timed out',
+  'Upstream stream timed out while waiting for data',
+  'Generation was interrupted',
   'Upstream reported a stream error',
   'The selected model returned an empty response.',
   'The generated animation code is too large.',
@@ -55,6 +59,7 @@ const ANIMATION_CODE_ERROR_MESSAGES = new Set([
 interface StudioState extends StudioDraft {
   editorOpen: boolean
   draft: AnimationDraft | null
+  received: AnimationFileStream['received']
   cancelGeneration: (() => void) | null
   runningModel: string
   failure: {
@@ -63,6 +68,7 @@ interface StudioState extends StudioDraft {
     checkpoint: ProjectCheckpoint
     filename: string
     status?: string
+    requestId?: string
   } | null
 }
 
@@ -71,7 +77,12 @@ type GenerationRequest = ProjectRequest & {
   reasoning_effort: ReasoningLevel
 }
 
-const idle = { draft: null, cancelGeneration: null, runningModel: '' }
+const idle = {
+  draft: null,
+  cancelGeneration: null,
+  runningModel: '',
+  received: { reasoning: 0, content: 0 },
+}
 
 function createStudioWorkspace() {
   return createStore<StudioState>(() => ({
@@ -121,22 +132,26 @@ export function useAnimationGeneration(userId: number) {
       }
     })
     update({
+      ...idle,
       cancelGeneration,
-      draft: null,
       editorOpen: false,
       failure: null,
       runningModel: request.model,
     })
     let filename = 'shared.js'
     let status: string | undefined
+    let requestId: string | undefined
+    let stream = new AnimationFileStream()
     try {
       const program = await generateProject(
         request,
         async (payload, file) => {
           signal.throwIfAborted()
           filename = file?.filename ?? 'shared.js'
-          if (file) update({ draft: file })
-          let source = ''
+          if (file) {
+            stream = new AnimationFileStream()
+            update({ draft: file, received: stream.received })
+          }
           let timer: number | undefined
           // SSE setup finishes before the file. Advance only on [DONE].
           let abort: () => void
@@ -146,9 +161,9 @@ export function useAnimationGeneration(userId: number) {
             void sendStreamRequest(
               payload,
               (type, chunk) => {
-                if (signal.aborted || type !== 'content') return
-                source += chunk
-                if (source.length > MAX_ANIMATION_CODE_LENGTH + 64) {
+                if (signal.aborted) return
+                stream.append(type, chunk)
+                if (stream.source.length > MAX_ANIMATION_CODE_LENGTH + 64) {
                   reject(
                     new Error('The generated animation code is too large.')
                   )
@@ -158,27 +173,43 @@ export function useAnimationGeneration(userId: number) {
                 timer = window.setTimeout(() => {
                   timer = undefined
                   if (!signal.aborted) {
-                    update({
-                      draft: file
-                        ? { ...file, code: source }
-                        : readAnimationDraft(source),
-                    })
+                    const draft = file
+                      ? { ...file, code: stream.source }
+                      : readAnimationDraft(stream.source)
+                    if (draft && !file) {
+                      applyStoryboardTiming(draft.spec, request.instruction)
+                    }
+                    update({ received: stream.received, draft })
                   }
                 }, 100)
               },
               () => {
-                if (source.trim()) {
-                  resolve(source)
+                if (stream.source.trim()) {
+                  resolve(stream.source)
                 } else {
                   reject(
                     new Error('The selected model returned an empty response.')
                   )
                 }
               },
-              (message, code) => {
-                status = /\b(504|524)\b/u.exec(`${code} ${message}`)?.[1]
+              (message, code, id) => {
+                requestId = id
+                status =
+                  /^(504|524)$/u.exec(code ?? '')?.[1] ??
+                  /\b(?:HTTP|status code)\s*:?\s*(504|524)\b/iu.exec(
+                    message
+                  )?.[1]
+                const { reasoning, content } = stream.received
                 if (status || /timeout|timed out/iu.test(message)) {
-                  reject(new Error('Upstream connection timed out'))
+                  reject(
+                    new Error(
+                      reasoning || content
+                        ? 'Upstream stream timed out while waiting for data'
+                        : 'Upstream connection timed out'
+                    )
+                  )
+                } else if (message === 'Connection closed') {
+                  reject(new Error('Generation was interrupted'))
                 } else if (code) {
                   reject(new Error('Upstream reported a stream error'))
                 } else {
@@ -218,7 +249,9 @@ export function useAnimationGeneration(userId: number) {
       update({
         ...idle,
         editorOpen: true,
+        received: stream.received,
         failure: {
+          requestId,
           message: known ? message : 'Animation code generation failed.',
           request,
           checkpoint,

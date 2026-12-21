@@ -40,6 +40,7 @@ interface StreamEventSource {
         data?: string
         readyState?: number
         responseCode?: number
+        headers?: Record<string, string[]>
       }
     ) => void
   ) => void
@@ -50,7 +51,7 @@ interface StreamEventSource {
 interface StreamRequestCallbacks {
   onUpdate: (type: 'reasoning' | 'content', chunk: string) => void
   onComplete: () => void
-  onError: (error: string, errorCode?: string) => void
+  onError: (error: string, errorCode?: string, requestId?: string) => void
 }
 
 interface StreamRequestControllerRuntime {
@@ -105,6 +106,7 @@ export function createStreamRequestController(
     source = nextSource
     runtime.setStreaming(true)
     let completed = false
+    let requestId: string | undefined
 
     const isCurrent = () =>
       generation === requestGeneration && source === nextSource
@@ -112,9 +114,15 @@ export function createStreamRequestController(
     const handleError = (errorMessage: string, errorCode?: string) => {
       if (!isCurrent() || completed) return
       completed = true
-      callbacks.onError(errorMessage, errorCode)
+      callbacks.onError(errorMessage, errorCode, requestId)
       closeActiveSource(nextSource)
     }
+
+    nextSource.addEventListener('open', (event) => {
+      if (!isCurrent() || completed) return
+      const id = event.headers?.['x-oneapi-request-id']?.[0]
+      if (id && /^[A-Za-z0-9_-]{1,128}$/u.test(id)) requestId = id
+    })
 
     nextSource.addEventListener('message', (event) => {
       if (!isCurrent() || completed) return
@@ -198,6 +206,7 @@ export function createChatStream(setStreaming: (active: boolean) => void) {
     getHeaders: getFreshAuthHeaders,
     createSource: (payload, headers) =>
       new SSE(API_ENDPOINTS.CHAT_COMPLETIONS, {
+        start: false,
         headers,
         method: 'POST',
         payload: JSON.stringify(payload),
