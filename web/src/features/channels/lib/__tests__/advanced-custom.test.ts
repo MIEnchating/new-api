@@ -34,6 +34,9 @@ import {
 } from '../advanced-custom'
 import { getChannelConfigurationState } from '../channel-configuration'
 import {
+  CHANNEL_FORM_DEFAULT_VALUES,
+  channelFormSchema,
+  routingFormSchema,
   transformChannelToFormDefaults,
   transformFormDataToUpdatePayload,
 } from '../channel-form'
@@ -164,6 +167,22 @@ describe('advanced custom pass-through compatibility', () => {
         })
       ).not.toBeNull()
     }
+  )
+})
+
+test('routing edits validate visible fields without requiring private routes', () => {
+  const redacted = {
+    ...CHANNEL_FORM_DEFAULT_VALUES,
+    name: 'Gateway',
+    type: CHANNEL_TYPE_ADVANCED_CUSTOM,
+    models: 'model-a',
+    group: ['default'],
+    priority: 8,
+  }
+  expect(channelFormSchema.safeParse(redacted).success).toBe(false)
+  expect(routingFormSchema.parse(redacted).priority).toBe(8)
+  expect(routingFormSchema.safeParse({ ...redacted, models: '' }).success).toBe(
+    false
   )
 })
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,6 +15,32 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestNotificationCleanupPreservesActiveWindowsAcrossSweeps(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const key = "900030:cleanup"
+		previousDuration := constant.NotificationLimitDurationMinute
+		t.Cleanup(func() {
+			notifyLimitStore.Delete(key)
+			constant.NotificationLimitDurationMinute = previousDuration
+		})
+		constant.NotificationLimitDurationMinute = 90
+		window := limitCount{Count: 2, Timestamp: time.Now()}
+		notifyLimitStore.Store(key, window)
+		scheduleNotificationCleanup()
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		got, ok := notifyLimitStore.Load(key)
+		require.True(t, ok)
+		assert.Equal(t, window, got)
+
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		_, ok = notifyLimitStore.Load(key)
+		assert.False(t, ok, "the next sweep removes the expired window")
+	})
+}
 
 func TestNotificationMemoryLimitConcurrentReservations(t *testing.T) {
 	originalCount := constant.NotifyLimitCount

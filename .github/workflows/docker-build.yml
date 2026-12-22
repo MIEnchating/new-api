@@ -19,8 +19,16 @@ on:
         type: string
 
 jobs:
+  plugin-sync:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/plugin-sync.yml
+    with:
+      tag: ${{ inputs.tag || '' }}
+
   build_single_arch:
     name: Build & push (${{ matrix.arch }})
+    needs: plugin-sync
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +53,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ needs.plugin-sync.outputs.commit }}
 
       - name: Resolve tag & write VERSION
         id: version
@@ -68,6 +76,10 @@ jobs:
               echo "::error::Unsupported tag format: ${TAG}"
               exit 1
             fi
+          fi
+          if [[ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+            echo "::error::Tag does not match the checked release commit"
+            exit 1
           fi
           node .github/scripts/validate-release-tag.mjs "${TAG}"
           printf 'TAG=%s\n' "${TAG}" >> "$GITHUB_ENV"

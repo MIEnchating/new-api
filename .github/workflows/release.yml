@@ -14,6 +14,11 @@ on:
       - "!*-alpha*"
 
 jobs:
+  plugin-sync:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/plugin-sync.yml
+
   validate_tag:
     name: Validate Release Tag
     runs-on: ubuntu-latest
@@ -39,7 +44,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
       - name: Reject restored local removals
         run: node .github/scripts/check-local-changes.mjs
       - name: Validate release notes and generated output
@@ -117,7 +122,7 @@ jobs:
 
   linux:
     name: Linux Release
-    needs: [validate_tag, preflight]
+    needs: [validate_tag, preflight, plugin-sync]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -149,6 +154,10 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Build Backend (amd64)
+        # A runner's cgo compiler can target CPUs newer than GOAMD64=v1.
+        env:
+          CGO_ENABLED: '0'
+          GOAMD64: v1
         run: |
           for attempt in 1 2 3; do
             if go mod download; then break; fi
@@ -156,11 +165,15 @@ jobs:
             if [[ "$attempt" == 3 ]]; then exit 1; fi
             sleep $((attempt * 10))
           done
-          go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION' -extldflags '-static'" -o "new-api-linux-amd64-$VERSION"
-      - name: Build Backend (arm64)
+          go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION'" -o "new-api-linux-amd64-$VERSION"
+      - name: Install Linux build and test tools
         run: |
           sudo apt-get update
-          DEBIAN_FRONTEND=noninteractive sudo apt-get install -y gcc-aarch64-linux-gnu
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y gcc-aarch64-linux-gnu qemu-user
+      - name: Check Linux amd64 startup without AVX
+        run: timeout 30s qemu-x86_64 -cpu Westmere "./new-api-linux-amd64-$VERSION" --version
+      - name: Build Backend (arm64)
+        run: |
           CC=aarch64-linux-gnu-gcc CGO_ENABLED=1 GOOS=linux GOARCH=arm64 go build -pgo="$(go list -m -f '{{.Dir}}' github.com/MoeForge/moejs)/default.pgo" -ldflags "-s -w -X 'github.com/QuantumNous/new-api/common.Version=$VERSION' -extldflags '-static'" -o "new-api-linux-arm64-$VERSION"
       - name: Upload Linux builds
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -171,7 +184,7 @@ jobs:
 
   macos:
     name: macOS Release
-    needs: [validate_tag, preflight]
+    needs: [validate_tag, preflight, plugin-sync]
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -221,7 +234,7 @@ jobs:
 
   windows:
     name: Windows Release
-    needs: [validate_tag, preflight]
+    needs: [validate_tag, preflight, plugin-sync]
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:

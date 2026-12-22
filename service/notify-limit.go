@@ -27,22 +27,23 @@ func getDuration() time.Duration {
 	return time.Duration(minute) * time.Minute
 }
 
-// startCleanupTask starts a background task to clean up expired entries
-func startCleanupTask() {
-	gopool.Go(func() {
-		for {
-			time.Sleep(time.Hour)
-			now := time.Now()
-			notifyLimitStore.Range(func(key, value any) bool {
-				if limit, ok := value.(limitCount); ok {
-					if now.Sub(limit.Timestamp) >= getDuration() {
-						notifyLimitStore.CompareAndDelete(key, value)
-					}
-				}
-				return true
-			})
-		}
+// Only the sweep needs a worker. Holding one between sweeps prevents the
+// shared pool from draining after a relay request.
+func scheduleNotificationCleanup() {
+	time.AfterFunc(time.Hour, func() {
+		gopool.Go(cleanupExpiredNotificationLimits)
 	})
+}
+
+func cleanupExpiredNotificationLimits() {
+	now := time.Now()
+	notifyLimitStore.Range(func(key, value any) bool {
+		if limit, ok := value.(limitCount); ok && now.Sub(limit.Timestamp) >= getDuration() {
+			notifyLimitStore.CompareAndDelete(key, value)
+		}
+		return true
+	})
+	scheduleNotificationCleanup()
 }
 
 // CheckNotificationLimit checks if the user has exceeded their notification limit
@@ -71,8 +72,7 @@ func checkRedisLimit(userId int, notifyType string) (bool, error) {
 }
 
 func checkMemoryLimit(userId int, notifyType string) (bool, error) {
-	// Ensure cleanup task is started
-	cleanupOnce.Do(startCleanupTask)
+	cleanupOnce.Do(scheduleNotificationCleanup)
 
 	key := fmt.Sprintf("%d:%s", userId, notifyType)
 	for {
