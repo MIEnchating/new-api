@@ -470,6 +470,35 @@ func TestConvertRequestClaudeToResponsesDropsIncompatibleContextManagement(t *te
 	assert.Empty(t, responsesReq.ContextManagement)
 }
 
+func TestConvertChatOpusAdaptiveEffort(t *testing.T) {
+	for _, tc := range []struct{ origin, upstream string }{
+		{"claude-opus-5-6", "claude-opus-5-6"},
+		{"anthropic/claude-opus-5-6", "anthropic/claude-opus-5-6"},
+		{"vendor/claude-opus-5-6", "route-alias"},
+		{"route-alias", "provider/claude-opus-5-6"},
+	} {
+		t.Run(tc.origin+"_"+tc.upstream, func(t *testing.T) {
+			meta := &convmeta.Values{OriginModelName: tc.origin, UpstreamModelName: tc.upstream}
+			req := &dto.GeneralOpenAIRequest{
+				Model:           tc.upstream,
+				ReasoningEffort: "high",
+				Stream:          lo.ToPtr(true),
+				MaxTokens:       lo.ToPtr(uint(8192)),
+				Messages:        []dto.Message{{Role: "user", Content: "Write shared.js"}},
+			}
+			result, err := ConvertRequest(context.Background(), meta, types.RelayFormatClaude, req)
+			require.NoError(t, err)
+			out, ok := result.Value.(*dto.ClaudeRequest)
+			require.True(t, ok)
+			require.NotNil(t, out.Thinking)
+			assert.Equal(t, tc.upstream, out.Model)
+			assert.Equal(t, "adaptive", out.Thinking.Type)
+			assert.Nil(t, out.Thinking.BudgetTokens)
+			assert.JSONEq(t, `{"effort":"high"}`, string(out.OutputConfig))
+		})
+	}
+}
+
 func TestConvertRequestClaudeAdaptiveThinkingPreservesEffort(t *testing.T) {
 	adaptive := &dto.Thinking{Type: "adaptive", Display: "summarized"}
 	tests := []struct {

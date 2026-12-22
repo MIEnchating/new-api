@@ -29,20 +29,28 @@ import {
   parseStreamErrorDetails,
   parseStreamMessageUpdates,
 } from '../lib'
+import {
+  buildMessagesPayload,
+  buildResponsesPayload,
+  MESSAGES_STREAM_EVENTS,
+  parseMessagesStreamEvent,
+  parseResponsesStreamEvent,
+  RESPONSES_STREAM_EVENTS,
+} from '../lib/streaming/stream-utils'
 import type { ChatCompletionRequest } from '../types'
+
+type StreamEvent = Event & {
+  data?: string
+  readyState?: number
+  responseCode?: number
+  headers?: Record<string, string[]>
+}
 
 interface StreamEventSource {
   readyState?: number
   addEventListener: (
     type: string,
-    listener: (
-      event: Event & {
-        data?: string
-        readyState?: number
-        responseCode?: number
-        headers?: Record<string, string[]>
-      }
-    ) => void
+    listener: (event: StreamEvent) => void
   ) => void
   close: () => void
   stream: () => void
@@ -50,11 +58,29 @@ interface StreamEventSource {
 
 interface StreamRequestCallbacks {
   onUpdate: (type: 'reasoning' | 'content', chunk: string) => void
-  onComplete: () => void
+  onComplete: (info: { requestId?: string; finishReason?: string }) => void
   onError: (error: string, errorCode?: string, requestId?: string) => void
 }
 
+const nativeProtocols = {
+  responses: {
+    endpoint: API_ENDPOINTS.RESPONSES,
+    payload: buildResponsesPayload,
+    events: RESPONSES_STREAM_EVENTS,
+    parse: parseResponsesStreamEvent,
+  },
+  messages: {
+    endpoint: API_ENDPOINTS.MESSAGES,
+    payload: buildMessagesPayload,
+    events: MESSAGES_STREAM_EVENTS,
+    parse: parseMessagesStreamEvent,
+  },
+}
+
+export type PlaygroundProtocol = 'chat' | keyof typeof nativeProtocols
+
 interface StreamRequestControllerRuntime {
+  protocol?: PlaygroundProtocol
   getHeaders: () => Promise<Record<string, string>>
   createSource: (
     payload: ChatCompletionRequest,
@@ -66,6 +92,10 @@ interface StreamRequestControllerRuntime {
 export function createStreamRequestController(
   runtime: StreamRequestControllerRuntime
 ) {
+  const native =
+    runtime.protocol && runtime.protocol !== 'chat'
+      ? nativeProtocols[runtime.protocol]
+      : undefined
   let source: StreamEventSource | null = null
   let generation = 0
 
@@ -107,6 +137,7 @@ export function createStreamRequestController(
     runtime.setStreaming(true)
     let completed = false
     let requestId: string | undefined
+    let finishReason: string | undefined
 
     const isCurrent = () =>
       generation === requestGeneration && source === nextSource
@@ -118,24 +149,47 @@ export function createStreamRequestController(
       closeActiveSource(nextSource)
     }
 
+    const handleComplete = (reason?: string) => {
+      completed = true
+      closeActiveSource(nextSource)
+      callbacks.onComplete({ requestId, finishReason: reason })
+    }
+
     nextSource.addEventListener('open', (event) => {
       if (!isCurrent() || completed) return
       const id = event.headers?.['x-oneapi-request-id']?.[0]
       if (id && /^[A-Za-z0-9_-]{1,128}$/u.test(id)) requestId = id
     })
 
-    nextSource.addEventListener('message', (event) => {
+    const handleMessage = (event: StreamEvent) => {
       if (!isCurrent() || completed) return
       const data = event.data ?? ''
-      if (isStreamDoneMessage(data)) {
-        completed = true
-        closeActiveSource(nextSource)
-        callbacks.onComplete()
-        return
-      }
-
       try {
-        const updates = parseStreamMessageUpdates(data, handleError)
+        if (native) {
+          const result = native.parse(event.type, data)
+          if (!result) return
+          if ('update' in result) {
+            callbacks.onUpdate(result.update.type, result.update.chunk)
+          } else if ('error' in result) {
+            handleError(result.error.errorMessage, result.error.errorCode)
+          } else if ('stopReason' in result) {
+            finishReason = result.stopReason
+          } else {
+            handleComplete(result.finishReason ?? finishReason)
+          }
+          return
+        }
+        if (isStreamDoneMessage(data)) {
+          handleComplete(finishReason)
+          return
+        }
+        const updates = parseStreamMessageUpdates(
+          data,
+          handleError,
+          (reason) => {
+            finishReason = reason
+          }
+        )
 
         for (const update of updates) {
           callbacks.onUpdate(update.type, update.chunk)
@@ -145,13 +199,32 @@ export function createStreamRequestController(
         console.error('Failed to parse SSE message:', error)
         handleError(ERROR_MESSAGES.PARSE_ERROR)
       }
-    })
+    }
+    nextSource.addEventListener('message', handleMessage)
+    if (native) {
+      for (const type of native.events) {
+        nextSource.addEventListener(type, handleMessage)
+      }
+    }
 
     nextSource.addEventListener('error', (event) => {
       if (!isCurrent() || completed) return
       if (!isStreamClosedReadyState(nextSource.readyState)) {
-        if (event.responseCode === 504 || event.responseCode === 524) {
+        if (event.responseCode === 0) {
+          handleError(ERROR_MESSAGES.CONNECTION_CLOSED)
+          return
+        }
+        if (
+          event.responseCode === 504 ||
+          event.responseCode === 524 ||
+          ((event.responseCode === 502 || event.responseCode === 503) &&
+            !event.data?.trimStart().startsWith('{'))
+        ) {
           handleError(`HTTP ${event.responseCode}`)
+          return
+        }
+        if (native && event.responseCode === undefined && event.data) {
+          handleMessage(event)
           return
         }
         const { errorCode, errorMessage } = parseStreamErrorDetails(event.data)
@@ -169,7 +242,7 @@ export function createStreamRequestController(
       if (errorMessage) {
         handleError(errorMessage)
       } else if (isStreamClosedReadyState(event.readyState)) {
-        // A clean HTTP close can still truncate a completion before [DONE].
+        // The connection may close without a terminal event.
         handleError(ERROR_MESSAGES.CONNECTION_CLOSED)
       }
     })
@@ -199,17 +272,21 @@ export function createStreamRequestController(
   return { send, stop, dispose }
 }
 
-// The caller owns the stream lifetime. Chat disposes on unmount, while a
-// multi-file animation keeps its own stream until completion or cancellation.
-export function createChatStream(setStreaming: (active: boolean) => void) {
+export function createPlaygroundStream(
+  protocol: PlaygroundProtocol,
+  setStreaming: (active: boolean) => void = () => {}
+) {
+  const native = protocol === 'chat' ? undefined : nativeProtocols[protocol]
+  const endpoint = native?.endpoint ?? API_ENDPOINTS.CHAT_COMPLETIONS
   const controller = createStreamRequestController({
+    protocol,
     getHeaders: getFreshAuthHeaders,
     createSource: (payload, headers) =>
-      new SSE(API_ENDPOINTS.CHAT_COMPLETIONS, {
+      new SSE(endpoint, {
         start: false,
         headers,
         method: 'POST',
-        payload: JSON.stringify(payload),
+        payload: JSON.stringify(native ? native.payload(payload) : payload),
       }) as StreamEventSource,
     setStreaming,
   })
@@ -223,6 +300,10 @@ export function createChatStream(setStreaming: (active: boolean) => void) {
     stopStream: controller.stop,
     dispose: controller.dispose,
   }
+}
+
+export function createChatStream(setStreaming: (active: boolean) => void) {
+  return createPlaygroundStream('chat', setStreaming)
 }
 
 export function useStreamRequest() {

@@ -22,7 +22,41 @@ const closeTag = '</think>'
 // Some relay channels wrap reasoning in the first content deltas. Only
 // recognize leading blocks: tags inside a JavaScript string are literal.
 export class AnimationFileStream {
-  source = ''
+  private output = ''
+  private readonly lastLine: string
+
+  constructor(private readonly prefix = '') {
+    const end = prefix.trimEnd()
+    this.lastLine = end.slice(end.lastIndexOf('\n') + 1).trimStart()
+  }
+
+  get source() {
+    if (!this.prefix || !this.output) return this.prefix || this.output
+    const next = this.output.trimStart()
+    // A provider may ignore the continuation instruction and resend the file.
+    if (
+      next.startsWith(this.prefix) ||
+      /^(?:\/\/ video-spec:|function\s+(?:renderScene|renderFrame|composeAudio)\s*\()/u.test(
+        next
+      )
+    ) {
+      return next
+    }
+    if (this.lastLine && next.startsWith(this.lastLine)) {
+      return (
+        this.prefix.slice(
+          0,
+          this.prefix.trimEnd().length - this.lastLine.length
+        ) + next
+      )
+    }
+    return this.prefix + this.output
+  }
+
+  get hasOutput() {
+    return !!this.output.trim()
+  }
+
   private reasoning = 0
   private thinking = false
   private pending = ''
@@ -36,8 +70,8 @@ export class AnimationFileStream {
       this.reasoning += chunk.length
       return
     }
-    if (this.source) {
-      this.source += chunk
+    if (this.output) {
+      this.output += chunk
       return
     }
 
@@ -45,13 +79,14 @@ export class AnimationFileStream {
     this.pending = ''
     while (text) {
       if (!this.thinking) {
+        const raw = text
         text = text.trimStart()
         if (text.length < openTag.length && openTag.startsWith(text)) {
-          this.pending = text
+          this.pending = this.prefix ? raw.slice(-256) : text
           return
         }
         if (!text.startsWith(openTag)) {
-          this.source = text
+          this.output = this.prefix ? raw : text
           return
         }
         this.thinking = true

@@ -24,7 +24,7 @@ export interface VideoSpec {
   fps: number
   width: number
   height: number
-  renderer?: '2d' | 'webgl2'
+  renderer?: '2d' | 'webgl2' | 'svg'
   audio?: boolean
   scenes?: { start: number; title: string }[]
 }
@@ -49,13 +49,11 @@ export interface AnimationDraft {
   filename: string
   code: string
   composing: boolean
+  reviewPass?: number
   scene?: { start: number; title: string }
 }
 
 export const reasoningLevels = [
-  'default',
-  'none',
-  'minimal',
   'low',
   'medium',
   'high',
@@ -67,7 +65,8 @@ export type ReasoningLevel = (typeof reasoningLevels)[number]
 export interface GenerationSettings {
   model: string
   group: string
-  effort: ReasoningLevel
+  // Keep historical selections and model-default retries visible on works.
+  effort: ReasoningLevel | 'none' | 'minimal' | 'default'
 }
 export interface AnimationWork extends GenerationSettings {
   prompt: string
@@ -119,6 +118,40 @@ export const MAX_VIDEO_PIXEL_COUNT = 3840 * 2160
 export const MAX_ANIMATION_CODE_LENGTH = 48_000
 export const MAX_VIDEO_BLOB_BYTES = 250 * 1024 * 1024
 
+export const resolutions = {
+  '720p': 720,
+  '1080p': 1080,
+  '2K': 1440,
+  '4K': 2160,
+} as const
+export type Resolution = keyof typeof resolutions | 'original'
+
+export function outputSpec(
+  spec: VideoSpec,
+  resolution: Resolution | 'preview',
+  fps = spec.fps
+): VideoSpec {
+  if (resolution === 'original') return { ...spec, fps }
+  const short = Math.min(spec.width, spec.height)
+  const long = Math.max(spec.width, spec.height)
+  const target = resolution === 'preview' ? 1080 : resolutions[resolution]
+  const scale = Math.max(
+    MIN_VIDEO_DIMENSION / short,
+    Math.min(
+      target / short,
+      (target * 16) / 9 / long,
+      resolution === 'preview' ? 1 : Infinity
+    )
+  )
+  if (resolution === 'preview' && scale === 1) return spec
+  return {
+    ...spec,
+    width: 2 * Math.round((spec.width * scale) / 2),
+    height: 2 * Math.round((spec.height * scale) / 2),
+    fps,
+  }
+}
+
 export function getVideoBitrate(
   width: number,
   height: number,
@@ -135,6 +168,51 @@ export function getVideoBitrate(
 const videoSpecHeader =
   /^(?:\/\/[^\r\n]*\r?\n\s*)*?\/\/[ \t]*video-spec[ \t]*[:：]\s*(\{[^\r\n]*\})[ \t]*(?:\r?\n|$)/iu
 
+export class AnimationSourceError extends Error {
+  readonly position?: string
+
+  constructor(message: string, position?: string) {
+    super(message)
+    this.position = position
+  }
+}
+
+// Some model responses use ESM syntax even though the worker links local
+// declarations. Strip only local exports identified by the parser. Imports
+// and re-exports still fail strict script validation.
+function localModuleSource(code: string) {
+  if (!/\bexport\b/u.test(code)) return code
+  let module: Program
+  try {
+    module = parse(code, { ecmaVersion: 'latest', sourceType: 'module' })
+  } catch {
+    return code
+  }
+  const parts: string[] = []
+  let cursor = 0
+  for (const node of module.body) {
+    let end: number
+    if (node.type === 'ExportNamedDeclaration' && !node.source) {
+      end = node.declaration?.start ?? node.end
+    } else if (
+      node.type === 'ExportDefaultDeclaration' &&
+      node.declaration.type === 'Identifier'
+    ) {
+      end = node.end
+    } else if (
+      node.type === 'ExportDefaultDeclaration' &&
+      node.declaration.type === 'FunctionDeclaration' &&
+      node.declaration.id
+    ) {
+      end = node.declaration.start
+    } else continue
+    parts.push(code.slice(cursor, node.start))
+    cursor = end
+  }
+  parts.push(code.slice(cursor))
+  return parts.join('').trim()
+}
+
 // The worker passes arguments by position. Only the top-level bindings matter,
 // not parameter spelling or the order of helpers in the generated source.
 function animationEntryPoints(code: string) {
@@ -145,9 +223,16 @@ function animationEntryPoints(code: string) {
       strict: true,
       allowHashBang: false,
     })
-  } catch {
-    throw new Error(
-      'The animation code is incomplete or invalid. Try generating it again.'
+  } catch (error) {
+    const { pos, loc } = error as {
+      pos?: number
+      loc?: { line: number; column: number }
+    }
+    throw new AnimationSourceError(
+      pos === code.length
+        ? 'The generated JavaScript is incomplete.'
+        : 'The generated JavaScript contains a syntax error.',
+      loc && `${loc.line}:${loc.column + 1}`
     )
   }
 
@@ -235,7 +320,10 @@ function parseVideoSpec(json: string): VideoSpec {
 
   const { audio, renderer, scenes } = rawSpec
   if (
-    (renderer !== undefined && renderer !== '2d' && renderer !== 'webgl2') ||
+    (renderer !== undefined &&
+      renderer !== '2d' &&
+      renderer !== 'webgl2' &&
+      renderer !== 'svg') ||
     (audio !== undefined && typeof audio !== 'boolean')
   ) {
     throw new Error('The generated video specification is invalid.')
@@ -307,10 +395,22 @@ export function readAnimationDraft(content: string): AnimationDraft | null {
 
 function readSource(content: string) {
   const trimmed = content.trim()
-  const fencedCode = trimmed.match(
-    /^```(?:javascript|js)?\s*([\s\S]*?)\s*```$/iu
-  )
-  const output = (fencedCode?.[1] ?? trimmed).trim()
+  // Accept brief prose around exactly one fenced JS file. Never concatenate
+  // multiple code blocks or silently discard a second implementation.
+  const fences = [...trimmed.matchAll(/^[ \t]*```([^\r\n]*)$/gmu)]
+  let output = trimmed
+  if (
+    fences.length === 2 &&
+    /^(?:javascript|js)?$/iu.test(fences[0][1].trim()) &&
+    !fences[1][1].trim()
+  ) {
+    output = trimmed
+      .slice(fences[0].index + fences[0][0].length, fences[1].index)
+      .trim()
+  } else if (fences.length === 1 && trimmed.endsWith('```')) {
+    const inline = trimmed.match(/^```(?:javascript|js)?\s*([\s\S]*?)```$/iu)
+    if (inline && !inline[1].includes('```')) output = inline[1].trim()
+  }
 
   if (output.length > MAX_ANIMATION_CODE_LENGTH) {
     throw new Error('The generated animation code is too large.')
@@ -323,15 +423,15 @@ export function parseAnimationModule(
   content: string,
   entry: 'renderScene' | 'composeAudio'
 ) {
-  const code = readSource(content)
+  const code = localModuleSource(readSource(content))
   if (!animationEntryPoints(code).has(entry)) {
     if (entry === 'composeAudio') {
       throw new Error(
         'The model omitted the soundtrack. Try again or request a silent video.'
       )
     }
-    throw new Error(
-      'The animation code is incomplete or invalid. Try generating it again.'
+    throw new AnimationSourceError(
+      'The scene needs a synchronous top-level renderScene function.'
     )
   }
   return code
@@ -351,7 +451,7 @@ export function parseAnimationCode(
   }
 
   const spec = parseVideoSpec(header[1])
-  const code = output.slice(header[0].length).trim()
+  const code = localModuleSource(output.slice(header[0].length).trim())
   // A complete storyboard may be returned without shared helpers. It can
   // still drive the scene and score requests with an empty shared object.
   if (!code && spec.scenes) {

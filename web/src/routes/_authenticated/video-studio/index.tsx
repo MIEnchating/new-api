@@ -59,6 +59,7 @@ function VideoStudioRoute() {
       <VideoStudio
         key={userId}
         userId={userId}
+        autoGuide={!works && !review}
         onShowWorks={() => void navigate({ search: { works: true } })}
         onReview={
           isAdmin

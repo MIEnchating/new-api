@@ -32,11 +32,7 @@ import {
 } from 'mediabunny'
 
 import { getVideoBitrate, MAX_VIDEO_BLOB_BYTES, type VideoSpec } from '../types'
-
-interface RenderFrame {
-  bitmap: ImageBitmap
-  channels?: Float32Array<ArrayBuffer>[]
-}
+import { readFrame } from './read-frame'
 
 interface ExportRequest {
   spec: VideoSpec
@@ -44,37 +40,6 @@ interface ExportRequest {
   signal: AbortSignal
   begin: (port: MessagePort) => void
   progress: (percent: number) => void
-}
-
-// Request a single bitmap at a time. Slow devices can take longer than the
-// animation duration without dropping frames or changing the soundtrack.
-function readFrame(
-  port: MessagePort,
-  signal: AbortSignal,
-  index: number
-): Promise<RenderFrame> {
-  return new Promise((resolve, reject) => {
-    signal.throwIfAborted()
-    const timer = window.setTimeout(fail, 15000)
-    function cleanup() {
-      window.clearTimeout(timer)
-      signal.removeEventListener('abort', fail)
-      port.removeEventListener('message', receive)
-      port.removeEventListener('messageerror', fail)
-    }
-    function fail() {
-      cleanup()
-      reject(new Error('Frame export interrupted'))
-    }
-    function receive(event: MessageEvent<RenderFrame>) {
-      cleanup()
-      resolve(event.data)
-    }
-    signal.addEventListener('abort', fail, { once: true })
-    port.addEventListener('messageerror', fail)
-    port.addEventListener('message', receive)
-    port.postMessage(index)
-  })
 }
 
 export async function encodeFrames(

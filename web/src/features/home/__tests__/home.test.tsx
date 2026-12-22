@@ -795,6 +795,9 @@ test.each(['', 'https://example.com/custom'])(
     const loading = screen.getByRole('progressbar', { name: 'Loading...' })
     expect(loading).toBeVisible()
     expect(loading).not.toHaveAttribute('aria-valuenow')
+    const stack = loading.querySelector('.app-loading-mark')
+    expect(stack).toHaveAttribute('aria-hidden', 'true')
+    expect(stack?.querySelectorAll('.app-loading-layer')).toHaveLength(3)
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument()
     await act(async () => {
       finishLoading()

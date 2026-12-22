@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
 
+import type { AnimationProtocol } from '../hooks/use-animation-generation'
 import {
   reasoningLevels,
   type GenerationSettings,
@@ -50,44 +51,41 @@ function useReasoningLabels() {
   }
 }
 
-export function ReasoningSelect(props: {
-  value: ReasoningLevel
-  onChange: (value: ReasoningLevel) => void
+interface SettingSelectProps<T extends string> {
+  value: T
+  onChange: (value: T) => void
   disabled: boolean
-}) {
-  const { t } = useTranslation()
-  const labels = useReasoningLabels()
-  const items = reasoningLevels
-    .filter((value) => value !== 'default')
-    .map((value) => ({
-      value,
-      label: labels[value],
-    }))
+}
+
+function SettingSelect<T extends string>(
+  props: SettingSelectProps<T> & {
+    id: string
+    label: string
+    items: { value: T; label: string }[]
+  }
+) {
   return (
     <div className='flex min-w-0 flex-col gap-2'>
-      <label
-        className='truncate text-sm font-medium'
-        htmlFor='animation-effort'
-      >
-        {t('Reasoning level')}
+      <label className='truncate text-sm font-medium' htmlFor={props.id}>
+        {props.label}
       </label>
       <Select
         value={props.value}
-        items={items}
+        items={props.items}
         disabled={props.disabled}
         onValueChange={(value) => {
           if (value) props.onChange(value)
         }}
       >
         <SelectTrigger
-          id='animation-effort'
-          aria-label={t('Reasoning level')}
+          id={props.id}
+          aria-label={props.label}
           className='data-[size=default]:h-9 lg:data-[size=default]:h-10'
         >
           <SelectValue className='min-w-0 truncate text-xs' />
         </SelectTrigger>
         <SelectContent align='end' alignItemWithTrigger={false}>
-          {items.map((item) => (
+          {props.items.map((item) => (
             <SelectItem key={item.value} value={item.value}>
               {item.label}
             </SelectItem>
@@ -95,6 +93,49 @@ export function ReasoningSelect(props: {
         </SelectContent>
       </Select>
     </div>
+  )
+}
+
+export function ReasoningSelect(props: SettingSelectProps<ReasoningLevel>) {
+  const { t } = useTranslation()
+  const labels = useReasoningLabels()
+  return (
+    <SettingSelect
+      {...props}
+      id='animation-effort'
+      label={t('Reasoning level')}
+      items={reasoningLevels.map((value) => ({ value, label: labels[value] }))}
+    />
+  )
+}
+
+export function ProtocolSelect({
+  automatic,
+  ...props
+}: SettingSelectProps<AnimationProtocol> & {
+  automatic: Exclude<AnimationProtocol, 'auto'>
+}) {
+  const { t } = useTranslation()
+  const names = {
+    messages: 'Messages',
+    responses: 'Responses',
+    chat: 'Chat Completions',
+  }
+  return (
+    <SettingSelect<AnimationProtocol>
+      {...props}
+      id='animation-protocol'
+      label={t('API protocol')}
+      items={[
+        {
+          value: 'auto',
+          label: t('Automatic ({{vendor}})', { vendor: names[automatic] }),
+        },
+        { value: 'responses', label: t('OpenAI Responses') },
+        { value: 'messages', label: t('Anthropic Messages') },
+        { value: 'chat', label: t('OpenAI Chat Completions') },
+      ]}
+    />
   )
 }
 

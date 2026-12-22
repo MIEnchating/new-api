@@ -30,9 +30,11 @@ import {
 } from '../types'
 import {
   ANIMATION_CODE_SYSTEM_PROMPT,
-  SCENE_SYSTEM_PROMPT,
+  scenePrompt,
   SCORE_SYSTEM_PROMPT,
 } from './animation-prompts'
+import { FileRecovery, type RecoveryProgress } from './file-recovery'
+import { reviewScene } from './review-scene'
 import { applyStoryboardTiming } from './storyboard'
 
 export interface ProjectRequest extends Omit<
@@ -41,25 +43,35 @@ export interface ProjectRequest extends Omit<
 > {
   instruction: string
   previous?: AnimationWork
+  reviewIndex?: number
   repairScene?: { index: number; time: number; errorType: string }
 }
 
 // Only syntactically complete files are reusable. The current stream can
 // still fail after delivering a partial (or even apparently complete) file.
 export interface ProjectCheckpoint {
+  useModelDefaults?: boolean
   plan?: { spec: AnimationSpec; shared: string }
   scenes: string[]
+  correction?: { filename: string; code: string; reason: string }
 }
 
 export async function generateProject(
   request: ProjectRequest,
   writeFile: (
     payload: ChatCompletionRequest,
-    draft?: AnimationDraft
+    draft?: AnimationDraft,
+    prefix?: string
   ) => Promise<string>,
-  checkpoint: ProjectCheckpoint = { scenes: [] }
+  checkpoint: ProjectCheckpoint = { scenes: [] },
+  signal: AbortSignal = new AbortController().signal,
+  onRecovery?: (progress: RecoveryProgress) => void
 ): Promise<AnimationProgram> {
-  const { instruction, previous, repairScene, ...options } = request
+  const { instruction, previous, repairScene, reviewIndex, ...options } =
+    request
+  if (previous && reviewIndex !== undefined) {
+    return reviewScene(previous, reviewIndex, options, writeFile, signal)
+  }
   const old = previous?.program
   if (repairScene) {
     if (!old?.files || !old.spec.scenes[repairScene.index]) {
@@ -83,8 +95,37 @@ export async function generateProject(
     )
   }
   messages.push({ role: 'user', content: instruction })
+  // Keep recovery requests inside the current file. Review and repair have
+  // separate, explicitly confirmed request limits.
+  const recovery = new FileRecovery(
+    signal,
+    repairScene ? undefined : onRecovery
+  )
+  const writeProjectFile = async <T>(
+    messages: ChatCompletionRequest['messages'],
+    parse: (source: string) => T,
+    draft?: AnimationDraft
+  ) => {
+    const filename = draft?.filename ?? 'shared.js'
+    const correction = checkpoint.correction
+    if (correction?.filename === filename) {
+      if (correction.code.trim()) {
+        messages.push({ role: 'assistant', content: correction.code })
+      }
+      messages.push({
+        role: 'user',
+        content: `Correct ${filename}. ${correction.reason} Return the complete corrected file only, not a continuation. Keep the design and timing. Simplify repeated code to fit the output limit. Check all delimiters and the required synchronous entry point. Use strict JavaScript without imports, exports, TypeScript or Markdown.`,
+      })
+    }
+    return recovery.write(
+      filename,
+      { ...options, messages },
+      (payload, prefix) => writeFile(payload, draft, prefix),
+      parse
+    )
+  }
   if (!checkpoint.plan) {
-    const plan = parseAnimationCode(await writeFile({ ...options, messages }))
+    const plan = await writeProjectFile(messages, parseAnimationCode)
     applyStoryboardTiming(plan.spec, instruction)
     if (plan.code !== undefined) return plan
     checkpoint.plan = plan
@@ -108,22 +149,24 @@ export async function generateProject(
     const repair = repairScene
       ? `\nThe previous version failed with ${repairScene.errorType} at film time ${repairScene.time}s. Return the complete corrected scene file only. Preserve the visual design and timing. Check variable scope: if using an index inside a for-of loop, declare it with for (const [i, item] of items.entries()). Use only defined shared helpers and deterministic values instead of Math.random().`
       : ''
-    const content = await writeFile(
-      {
-        ...options,
-        messages: [
-          {
-            role: 'system',
-            content: composing ? SCORE_SYSTEM_PROMPT : SCENE_SYSTEM_PROMPT,
-          },
-          { role: 'user', content: brief },
-          { role: 'assistant', content: context },
-          {
-            role: 'user',
-            content: `Write ${filename} for ${target}.${revision}${repair}`,
-          },
-        ],
-      },
+    return writeProjectFile(
+      [
+        {
+          role: 'system',
+          content: composing ? SCORE_SYSTEM_PROMPT : scenePrompt(spec),
+        },
+        { role: 'user', content: brief },
+        { role: 'assistant', content: context },
+        {
+          role: 'user',
+          content: `Write ${filename} for ${target}.${revision}${repair}`,
+        },
+      ],
+      (content) =>
+        parseAnimationModule(
+          content,
+          composing ? 'composeAudio' : 'renderScene'
+        ),
       {
         spec,
         scene: composing ? undefined : spec.scenes[index],
@@ -131,10 +174,6 @@ export async function generateProject(
         composing,
         code: '',
       }
-    )
-    return parseAnimationModule(
-      content,
-      composing ? 'composeAudio' : 'renderScene'
     )
   }
 

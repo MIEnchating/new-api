@@ -18,12 +18,17 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { createStore, useStore } from 'zustand'
 
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { createChatStream } from '../../playground/hooks/use-stream-request'
+import {
+  createPlaygroundStream,
+  type PlaygroundProtocol,
+} from '../../playground/hooks/use-stream-request'
 import { AnimationFileStream } from '../lib/animation-file-stream'
+import { FileInterruption, type RecoveryProgress } from '../lib/file-recovery'
 import {
   generateProject,
   type ProjectCheckpoint,
@@ -31,14 +36,21 @@ import {
 } from '../lib/generate-project'
 import { applyStoryboardTiming } from '../lib/storyboard'
 import {
+  AnimationSourceError,
   MAX_ANIMATION_CODE_LENGTH,
   readAnimationDraft,
+  sceneFilename,
   type AnimationDraft,
   type ReasoningLevel,
   type StudioDraft,
 } from '../types'
 
+export const ADAPTIVE_THINKING_REQUIRED =
+  'This model requires adaptive thinking. The provider rejected the reasoning setting.'
+
 const ANIMATION_CODE_ERROR_MESSAGES = new Set([
+  ADAPTIVE_THINKING_REQUIRED,
+  'Could not render the keyframes. The original animation was kept.',
   'Upstream connection timed out',
   'Upstream stream timed out while waiting for data',
   'Generation was interrupted',
@@ -51,33 +63,50 @@ const ANIMATION_CODE_ERROR_MESSAGES = new Set([
   'Video duration must be between 1 and 120 seconds.',
   'Video frame rate must be between 12 and 60 fps.',
   'Video dimensions exceed the supported size or pixel count.',
-  'The animation code is incomplete or invalid. Try generating it again.',
   'The model did not provide a usable renderFrame function. Try generating the animation again.',
   'The rendered video exceeds the file size limit. Try a shorter duration or a smaller frame size.',
 ])
 
+export type AnimationProtocol = 'auto' | PlaygroundProtocol
+
+export function animationProtocolForModel(model: string): PlaygroundProtocol {
+  const name = model.trim().split('/').pop() ?? ''
+  if (/^(?:anthropic[.:])?claude(?:[-_.:]|$)/iu.test(name)) return 'messages'
+  if (/^(?:openai[.:])?(?:gpt|codex|o[1-9]\d*)(?:[-_.:]|$)/iu.test(name)) {
+    return 'responses'
+  }
+  return 'chat'
+}
+
 interface StudioState extends StudioDraft {
+  protocol: AnimationProtocol
+  autoRecover: boolean
+  recovery: RecoveryProgress | null
   editorOpen: boolean
   draft: AnimationDraft | null
   received: AnimationFileStream['received']
   cancelGeneration: (() => void) | null
   runningModel: string
+  undoWork: StudioDraft['work']
   failure: {
     message: string
     request: GenerationRequest
     checkpoint: ProjectCheckpoint
     filename: string
+    position?: string
     status?: string
     requestId?: string
   } | null
 }
 
 type GenerationRequest = ProjectRequest & {
+  protocol: PlaygroundProtocol
   group: string
   reasoning_effort: ReasoningLevel
 }
 
 const idle = {
+  recovery: null,
   draft: null,
   cancelGeneration: null,
   runningModel: '',
@@ -90,8 +119,11 @@ function createStudioWorkspace() {
     prompt: '',
     selectedGroup: '',
     selectedModel: '',
-    effort: 'none',
+    protocol: 'auto',
+    autoRecover: true,
+    effort: 'low',
     work: null,
+    undoWork: null,
     revision: null,
     editorOpen: true,
     failure: null,
@@ -117,7 +149,8 @@ export function useAnimationGeneration(userId: number) {
     checkpoint: ProjectCheckpoint = { scenes: [] }
   ) => {
     if (store.getState().cancelGeneration) return
-    const { sendStreamRequest, stopStream } = createChatStream(() => {})
+    const { protocol, ...project } = request
+    const { sendStreamRequest, stopStream } = createPlaygroundStream(protocol)
     const controller = new AbortController()
     const { signal } = controller
     const cancelGeneration = () => {
@@ -131,33 +164,60 @@ export function useAnimationGeneration(userId: number) {
         cancelGeneration()
       }
     })
+    const reviewing =
+      request.reviewIndex !== undefined ? request.previous : undefined
+    const reviewProgram = reviewing?.program
+    let filename = reviewProgram
+      ? reviewProgram.files
+        ? sceneFilename(request.reviewIndex ?? 0)
+        : 'animation.js'
+      : 'shared.js'
     update({
       ...idle,
+      draft: reviewProgram
+        ? {
+            filename,
+            spec: reviewProgram.spec,
+            scene: reviewProgram.spec.scenes?.[request.reviewIndex ?? 0],
+            code: '',
+            composing: false,
+            reviewPass: 1,
+          }
+        : null,
       cancelGeneration,
       editorOpen: false,
       failure: null,
       runningModel: request.model,
     })
-    let filename = 'shared.js'
     let status: string | undefined
     let requestId: string | undefined
     let stream = new AnimationFileStream()
     try {
       const program = await generateProject(
-        request,
-        async (payload, file) => {
+        project,
+        async (payload, file, prefix) => {
           signal.throwIfAborted()
+          requestId = undefined
+          status = undefined
           filename = file?.filename ?? 'shared.js'
+          const recovery = store.getState().recovery
+          stream = new AnimationFileStream(prefix)
           if (file) {
-            stream = new AnimationFileStream()
-            update({ draft: file, received: stream.received })
+            update({
+              draft: { ...file, code: stream.source },
+              received: stream.received,
+              recovery: recovery?.filename === filename ? recovery : null,
+            })
           }
           let timer: number | undefined
-          // SSE setup finishes before the file. Advance only on [DONE].
+          // SSE setup finishes before the file. Wait for the response's terminal event.
           let abort: () => void
           const promise = new Promise<string>((resolve, reject) => {
             abort = () => reject(signal.reason)
             signal.addEventListener('abort', abort, { once: true })
+            // The fallback applies only to the project the user chose to retry.
+            // Omit the field entirely. "none" is an explicit disable request.
+            if (checkpoint.useModelDefaults) delete payload.reasoning_effort
             void sendStreamRequest(
               payload,
               (type, chunk) => {
@@ -183,8 +243,17 @@ export function useAnimationGeneration(userId: number) {
                   }
                 }, 100)
               },
-              () => {
-                if (stream.source.trim()) {
+              (info) => {
+                requestId = info?.requestId
+                if (info?.finishReason === 'length') {
+                  reject(
+                    new FileInterruption(
+                      'The model reached its output limit before finishing the file.',
+                      stream.source,
+                      true
+                    )
+                  )
+                } else if (stream.hasOutput) {
                   resolve(stream.source)
                 } else {
                   reject(
@@ -195,21 +264,42 @@ export function useAnimationGeneration(userId: number) {
               (message, code, id) => {
                 requestId = id
                 status =
-                  /^(504|524)$/u.exec(code ?? '')?.[1] ??
-                  /\b(?:HTTP|status code)\s*:?\s*(504|524)\b/iu.exec(
+                  /^(502|503|504|524)$/u.exec(code ?? '')?.[1] ??
+                  /\b(?:HTTP|status code)\s*:?\s*(502|503|504|524)\b/iu.exec(
                     message
                   )?.[1]
                 const { reasoning, content } = stream.received
-                if (status || /timeout|timed out/iu.test(message)) {
+                if (
+                  status === '504' ||
+                  status === '524' ||
+                  (code !== 'invalid_request_error' &&
+                    /\b(?:timeout|timed out)\b/iu.test(message))
+                ) {
                   reject(
-                    new Error(
+                    new FileInterruption(
                       reasoning || content
                         ? 'Upstream stream timed out while waiting for data'
-                        : 'Upstream connection timed out'
+                        : 'Upstream connection timed out',
+                      stream.source
                     )
                   )
-                } else if (message === 'Connection closed') {
-                  reject(new Error('Generation was interrupted'))
+                } else if (
+                  /thinking\.type\.enabled/i.test(message) &&
+                  /thinking\.type\.adaptive/i.test(message)
+                ) {
+                  reject(new Error(ADAPTIVE_THINKING_REQUIRED))
+                } else if (
+                  status ||
+                  message === 'Connection closed' ||
+                  code === 'overloaded_error' ||
+                  code === 'network_error'
+                ) {
+                  reject(
+                    new FileInterruption(
+                      'Generation was interrupted',
+                      stream.source
+                    )
+                  )
                 } else if (code) {
                   reject(new Error('Upstream reported a stream error'))
                 } else {
@@ -223,16 +313,28 @@ export function useAnimationGeneration(userId: number) {
             window.clearTimeout(timer)
           })
         },
-        checkpoint
+        checkpoint,
+        signal,
+        state.autoRecover
+          ? (recovery) => update({ recovery, received: stream.received })
+          : undefined
       )
       if (signal.aborted) return
+      if (program === reviewProgram) {
+        update(idle)
+        toast.info(t('No changes made'))
+        return
+      }
       update({
         ...idle,
+        undoWork: reviewing ?? null,
         revision: null,
         work: {
           model: request.model,
           group: request.group,
-          effort: request.reasoning_effort,
+          effort: checkpoint.useModelDefaults
+            ? 'default'
+            : request.reasoning_effort,
           prompt: request.previous?.prompt ?? request.instruction,
           program,
         },
@@ -242,7 +344,26 @@ export function useAnimationGeneration(userId: number) {
       controller.abort()
       stopStream()
       const message = error instanceof Error ? error.message : ''
-      const known = ANIMATION_CODE_ERROR_MESSAGES.has(message)
+      const sourceError =
+        error instanceof AnimationSourceError ? error : undefined
+      const interrupted = error instanceof FileInterruption
+      const known =
+        interrupted ||
+        !!sourceError ||
+        ANIMATION_CODE_ERROR_MESSAGES.has(message)
+      if (
+        (sourceError ||
+          (interrupted &&
+            (error.limit || (state.autoRecover && stream.source)))) &&
+        !request.repairScene &&
+        request.reviewIndex === undefined
+      ) {
+        checkpoint.correction = {
+          filename,
+          code: stream.source,
+          reason: [message, sourceError?.position].filter(Boolean).join(' '),
+        }
+      }
       if (!known) {
         handleServerError(error, t('Animation code generation failed.'))
       }
@@ -252,6 +373,7 @@ export function useAnimationGeneration(userId: number) {
         received: stream.received,
         failure: {
           requestId,
+          position: sourceError?.position,
           message: known ? message : 'Animation code generation failed.',
           request,
           checkpoint,

@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   ArrowDownToLine,
+  Sparkles,
+  Undo2,
   CloudUpload,
   Clapperboard,
   CodeXml,
@@ -33,6 +35,7 @@ import {
 import { useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { LoadingState } from '@/components/loading-state'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -44,6 +47,7 @@ import type { useVideoPreview } from '../hooks/use-video-preview'
 import { VIDEO_SANDBOX_DOCUMENT } from '../lib/sandbox'
 import { DEFAULT_VIDEO_SPEC, type AnimationWork } from '../types'
 import { AnimationSettings } from './animation-settings'
+import { DownloadSettings } from './download-settings'
 import { ProjectCode } from './project-code'
 import { PublicationStatus } from './visibility-action'
 
@@ -63,12 +67,20 @@ export function StudioPlayer({
   player,
   work,
   onRepairScene,
+  onReviewScene,
+  reviewModel,
+  reviewGroup,
+  onUndo,
   mode = 'studio',
 }: {
   userId: number
   work: AnimationWork | null
   player: ReturnType<typeof useVideoPreview>
   onRepairScene?: () => void
+  onReviewScene?: (index: number) => void
+  reviewModel?: string
+  reviewGroup?: string
+  onUndo?: () => void
   mode?: 'studio' | 'gallery' | 'cover'
 }) {
   const { t } = useTranslation()
@@ -76,6 +88,7 @@ export function StudioPlayer({
   const wrapper = useRef<HTMLDivElement>(null)
   const resumeAfterSeek = useRef<boolean | null>(null)
   const { videoRef, videoUrl, playing, listening, preview, onTimeRef } = player
+  const [reviewIndex, setReviewIndex] = useState<number | null>(null)
   const [showCode, setShowCode] = useState(false)
   const [position, setPosition] = useState(0)
   const [scrubTime, setScrubTime] = useState<number | null>(null)
@@ -235,6 +248,12 @@ export function StudioPlayer({
                         : t('Show generated code')}
                     </Button>
                   )}
+                  {player.sourceSpec && (
+                    <DownloadSettings
+                      player={player}
+                      spec={player.sourceSpec}
+                    />
+                  )}
                   <Button
                     type='button'
                     className='gap-1.5 px-3'
@@ -265,6 +284,67 @@ export function StudioPlayer({
       {mode === 'studio' && work ? (
         <div className='flex shrink-0 flex-wrap items-center gap-1.5'>
           <AnimationSettings work={work} compact />
+          {onUndo && (
+            <Button
+              type='button'
+              size='icon-sm'
+              variant='ghost'
+              aria-label={t('Undo changes')}
+              title={t('Undo changes')}
+              disabled={player.isRendering}
+              onClick={onUndo}
+            >
+              <Undo2 aria-hidden />
+            </Button>
+          )}
+          {onReviewScene && (
+            <>
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                disabled={disabled}
+                onClick={() => {
+                  preview(undefined, listening, false)
+                  setReviewIndex(
+                    Math.max(
+                      0,
+                      spec.scenes?.findIndex(
+                        (scene) => scene.start === player.activeScene
+                      ) ?? 0
+                    )
+                  )
+                }}
+              >
+                <Sparkles aria-hidden />
+                {t('Optimize scene')}
+              </Button>
+              <ConfirmDialog
+                open={reviewIndex !== null}
+                onOpenChange={(open) => {
+                  if (!open) setReviewIndex(null)
+                }}
+                title={t('Optimize scene')}
+                desc={t(
+                  'Send up to 3 keyframes per round, the prompt and code to the selected model. Requires image input. Up to 2 billed requests. You can undo the result.'
+                )}
+                handleConfirm={() => {
+                  if (reviewIndex !== null) onReviewScene(reviewIndex)
+                  setReviewIndex(null)
+                }}
+              >
+                <p className='text-muted-foreground text-sm wrap-anywhere'>
+                  {[
+                    spec.scenes?.[reviewIndex ?? 0]?.title,
+                    reviewGroup,
+                    reviewModel,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </ConfirmDialog>
+            </>
+          )}
           {work.publicationId ? (
             <PublicationStatus userId={userId} id={work.publicationId}>
               {publishButton}

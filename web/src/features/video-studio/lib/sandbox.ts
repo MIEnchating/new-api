@@ -66,12 +66,15 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
   let frameCount = Math.max(1, Math.round(duration * fps));
   let frameInterval = 1000 / fps;
   const frameTimeoutMs = 1500;
+  const svgDecodeTimeoutMs = 8000;
   let firstFrameTimeoutMs = 8000;
   const canvas = document.getElementById('surface');
   const context = canvas.getContext('2d', { alpha: false });
   let worker = null;
   let workerUrl = '';
   let currentCode = '';
+  let libraries = {};
+  let previewSpec = initialSpec;
   let compileId = 0;
   let nextRequestId = 0;
   let pendingFrame = null;
@@ -108,7 +111,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
       spec.durationSeconds >= ${MIN_VIDEO_DURATION_SECONDS} &&
       spec.durationSeconds <= ${MAX_VIDEO_DURATION_SECONDS} &&
       Math.round(spec.durationSeconds * 100) / 100 === spec.durationSeconds &&
-      (!spec.renderer || spec.renderer === '2d' || spec.renderer === 'webgl2') &&
+      (!spec.renderer || spec.renderer === '2d' || spec.renderer === 'webgl2' || spec.renderer === 'svg') &&
       Number.isInteger(spec.fps) &&
       spec.fps >= ${MIN_VIDEO_FPS} &&
       spec.fps <= ${MAX_VIDEO_FPS} &&
@@ -121,12 +124,12 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
       spec.width * spec.height <= ${MAX_VIDEO_PIXEL_COUNT};
   }
 
-  function applyVideoSpec(spec) {
+  function applyVideoSpec(spec, preserveSound = false) {
     renderer = spec.renderer || '2d';
     sceneStarts = (spec.scenes || []).map(scene => scene.start);
     activeScene = 0;
     wantsSound = spec.audio === true;
-    soundtrack = null;
+    if (!preserveSound) soundtrack = null;
     width = spec.width;
     height = spec.height;
     duration = spec.durationSeconds;
@@ -281,6 +284,10 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
 
   function startPreviewLoop() {
     if (disposed || activeRenderId || recordingFailed) return;
+    if (previewSpec.width !== width || previewSpec.height !== height || previewSpec.fps !== fps) {
+      stopWorker();
+      applyVideoSpec(previewSpec, true);
+    }
     if (!worker && currentCode) {
       createWorker(currentCode, compileId);
       return;
@@ -295,10 +302,8 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
     schedulePreviewFrame();
   }
 
-  function requestWorkerFrame(time, mode, frameIndex, renderId) {
-    if (!worker) return;
-    const id = ++nextRequestId;
-    pendingFrame = { id, mode, frameIndex, renderId, time };
+  function armFrameTimeout(id, timeoutMs) {
+    if (frameTimeout) clearTimeout(frameTimeout);
     frameTimeout = window.setTimeout(() => {
       if (!pendingFrame || pendingFrame.id !== id) return;
       const failedFrame = pendingFrame;
@@ -309,7 +314,14 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
       } else {
         reportPreviewError(compileId, 'frame-timeout', failedFrame.time);
       }
-    }, mode === 'preview' && previewStartedAt === null ? firstFrameTimeoutMs : frameTimeoutMs);
+    }, timeoutMs);
+  }
+
+  function requestWorkerFrame(time, mode, frameIndex, renderId) {
+    if (!worker) return;
+    const id = ++nextRequestId;
+    pendingFrame = { id, mode, frameIndex, renderId, time };
+    armFrameTimeout(id, previewStartedAt === null ? firstFrameTimeoutMs : frameTimeoutMs);
     try {
       worker.postMessage({ id, time, width, height });
     } catch {
@@ -397,6 +409,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
 
     const currentFrame = pendingFrame;
     clearPendingFrame();
+    if (currentFrame.mode === 'render' && previewStartedAt === null) previewStartedAt = performance.now();
     if (!(message.bitmap instanceof ImageBitmap)) {
       if (currentFrame.mode === 'render') reportRenderError(currentFrame.renderId, 'worker-failed');
       else reportPreviewError(compileId, 'worker-failed');
@@ -468,7 +481,33 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
     if (captureFrame) captureFrame();
   }
 
-  function createWorker(code, requestedCompileId) {
+  // SVG is decoded in image mode only. Never mount model markup in a DOM.
+  async function drawSvg(message) {
+    if (!pendingFrame || message.id !== pendingFrame.id || pendingFrame.decoding) return;
+    pendingFrame.decoding = true;
+    try {
+      const body = message.svg;
+      if (typeof body !== 'string' || body.length > 524288 || !body.trimStart().startsWith('<') ||
+          /<\\s*(?:script|foreignObject|image|iframe|animate\\w*|set|style|!|\\?)|\\son\\w+\\s*=|(?:href|src)\\s*=\\s*["'](?!#)/i.test(body)) throw Error();
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '" viewBox="0 0 ' + width + ' ' + height + '">' + body + '</svg>';
+      const img = new Image();
+      // Rasterizing filters can exceed the worker budget on software GPUs.
+      // Give the browser its own deadline once the worker has returned.
+      armFrameTimeout(message.id, svgDecodeTimeoutMs);
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      await img.decode();
+      if (!pendingFrame || message.id !== pendingFrame.id) return;
+      finishWorkerFrame({ id: message.id, bitmap: await createImageBitmap(img) });
+    } catch {
+      if (!pendingFrame || message.id !== pendingFrame.id) return;
+      const failedFrame = pendingFrame;
+      clearPendingFrame();
+      if (failedFrame.mode === 'render') reportRenderError(failedFrame.renderId, 'frame-failed');
+      else reportPreviewError(compileId, 'frame-failed', failedFrame.time);
+    }
+  }
+
+  function createWorker(code, requestedCompileId, exporting = false) {
     stopWorker();
     currentCode = code;
     previewStartedAt = null;
@@ -476,8 +515,17 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
     position = 0;
     lastTimeUpdate = -1;
     lastPreviewFrame = -1;
+    const bootstrap = [];
+    if (libraries.three) {
+      bootstrap.push('const THREE = (() => { const exports = {};', libraries.three, 'return exports; })();');
+    }
+    if (libraries.gsap) {
+      bootstrap.push('const gsap = (() => { const exports = {}, module = {exports};', libraries.gsap,
+        'exports.gsap.ticker.remove(exports.gsap.updateRoot); exports.gsap.ticker.sleep(); return exports.gsap; })();');
+    }
     const workerSource = [
       "'use strict';",
+      ...bootstrap,
       'const program = (() => {',
       ...(Array.isArray(code) ? code : [code]),
       'return {renderFrame, compose: typeof composeAudio === "function" ? composeAudio : null};',
@@ -488,13 +536,13 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
       'const kind = ' + JSON.stringify(renderer) + ';',
       'const width = ' + width + ';',
       'const height = ' + height + ';',
-      'const canvas = new OffscreenCanvas(width, height);',
-      'const context = canvas.getContext(kind, { alpha: false, preserveDrawingBuffer: true });',
+      'const canvas = kind === "svg" ? null : new OffscreenCanvas(width, height);',
+      'const context = canvas && canvas.getContext(kind, { alpha: false, preserveDrawingBuffer: true });',
       'self.onmessage = (event) => {',
       '  const data = event.data;',
       '  if (!data || !Number.isInteger(data.id) || !Number.isFinite(data.time)) return;',
       '  try {',
-      '    if (!context) { self.postMessage({type:"error",id:data.id,graphics:true}); return; }',
+      '    if (!context && kind !== "svg") { self.postMessage({type:"error",id:data.id,graphics:true}); return; }',
       '    if (needsAudio) {',
       '      needsAudio = false;',
       '      try {',
@@ -502,14 +550,20 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
       '        self.postMessage({type:"audio",id:data.id,left,right},[left.buffer,right.buffer]);',
       '      } catch { self.postMessage({type:"audio-error",id:data.id}); }',
       '    }',
+      '    let output;',
       '    if (kind === "2d") {',
       '      context.clearRect(0,0,width,height);',
       '      context.beginPath();',
       '      context.save();',
-      '      try { program.renderFrame(context,data.time,width,height); } finally { context.restore(); }',
+      '      try { output = program.renderFrame(context,data.time,width,height); } finally { context.restore(); }',
       '    } else {',
-      '      program.renderFrame(context,data.time,width,height);',
-      '      if (context.isContextLost()) { self.postMessage({type:"error",id:data.id,graphics:true}); return; }',
+      '      output = program.renderFrame(context,data.time,width,height);',
+      '      if (kind === "webgl2" && context.isContextLost()) { self.postMessage({type:"error",id:data.id,graphics:true}); return; }',
+      '    }',
+      // A separately generated scene can return SVG instead of drawing into
+      // the project canvas. Decode just this frame without switching contexts.
+      '    if (kind === "svg" || (typeof output === "string" && output.trimStart().startsWith("<"))) {',
+      '      self.postMessage({type:"svg", id:data.id, svg:output}); return;',
       '    }',
       '    const bitmap = canvas.transferToImageBitmap();',
       '    self.postMessage({ type: "frame", id: data.id, bitmap }, [bitmap]);',
@@ -548,6 +602,10 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
         }
         return;
       }
+      if (message.type === 'svg') {
+        drawSvg(message);
+        return;
+      }
       if (message.type === 'frame') {
         finishWorkerFrame(message);
         return;
@@ -575,6 +633,7 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
     };
 
     compileId = requestedCompileId;
+    if (exporting) return;
     post('compile-started', { compileId });
     requestWorkerFrame(0, 'preview', 0);
   }
@@ -725,9 +784,13 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
       activeRenderId = 0;
       // Scored projects also synthesize the entire stereo track before frame one.
       firstFrameTimeoutMs = message.spec.audio === true ? 20000 : 8000;
-      applyVideoSpec(message.spec);
+      libraries = message.libraries || {};
+      previewSpec = message.spec;
+      applyVideoSpec(previewSpec);
       compileId = message.compileId;
-      createWorker(message.code, message.compileId);
+      const samplePort = event.ports[0];
+      createWorker(message.code, message.compileId, !!samplePort);
+      if (samplePort) startRecording(1, false, samplePort, 0);
       return;
     }
     if (message.type === 'volume' && message.compileId === compileId && Number.isFinite(message.volume)) {
@@ -752,6 +815,18 @@ canvas{display:block;width:100%;height:100%;object-fit:contain}
       return;
     }
     if (message.type === 'render' && message.compileId === compileId && Number.isInteger(message.renderId)) {
+      if (activeRenderId) return;
+      const target = message.spec || previewSpec;
+      if (!isValidVideoSpec(target) || target.durationSeconds !== duration ||
+          (target.renderer || '2d') !== renderer) {
+        post('render-error', {renderId: message.renderId, reason:'invalid-video-spec'});
+        return;
+      }
+      if (width !== target.width || height !== target.height || fps !== target.fps) {
+        stopPreviewLoop();
+        applyVideoSpec(target, true);
+        createWorker(currentCode, compileId, true);
+      }
       startRecording(message.renderId, message.audio === true, event.ports[0], message.bitrate);
       return;
     }

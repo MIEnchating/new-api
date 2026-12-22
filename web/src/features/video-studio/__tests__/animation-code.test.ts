@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import {
   animationProject,
@@ -30,9 +30,14 @@ import {
   MAX_ANIMATION_CODE_LENGTH,
   DEFAULT_VIDEO_SPEC,
   getVideoBitrate,
+  outputSpec,
   parseAnimationCode,
+  parseAnimationModule,
   readAnimationDraft,
 } from '../types'
+
+const captureKeyframes = vi.hoisted(() => vi.fn())
+vi.mock('../lib/keyframes', () => ({ captureKeyframes }))
 
 const validCode = `function renderFrame(ctx, time, width, height) {
   ctx.fillStyle = '#000';
@@ -42,6 +47,53 @@ const validOutput = `// video-spec: {"durationSeconds":18,"fps":24,"width":1080,
 ${validCode}`
 
 describe('parseAnimationCode', () => {
+  it('limits previews to 1080p and scales portrait, square and widescreen output independently of fps', () => {
+    const spec = { ...DEFAULT_VIDEO_SPEC, width: 2160, height: 3840, fps: 60 }
+    expect(outputSpec(spec, 'preview')).toMatchObject({
+      width: 1080,
+      height: 1920,
+      fps: 60,
+    })
+    expect(outputSpec(spec, '720p', 24)).toMatchObject({
+      width: 720,
+      height: 1280,
+      fps: 24,
+    })
+    expect(outputSpec(DEFAULT_VIDEO_SPEC, '2K', 30)).toMatchObject({
+      width: 2560,
+      height: 1440,
+      fps: 30,
+    })
+    expect(outputSpec(DEFAULT_VIDEO_SPEC, '4K', 60)).toMatchObject({
+      width: 3840,
+      height: 2160,
+      fps: 60,
+    })
+    expect(
+      outputSpec({ ...spec, width: 1080, height: 1080 }, '4K')
+    ).toMatchObject({ width: 2160, height: 2160 })
+    expect(
+      outputSpec({ ...spec, width: 1280, height: 720 }, 'preview')
+    ).toMatchObject({ width: 1280, height: 720 })
+    expect(spec).toMatchObject({ width: 2160, height: 3840, fps: 60 })
+  })
+
+  it('preserves SVG scene output through publication and playback', async () => {
+    const files = [
+      '// video-spec: {"width":960,"height":540,"fps":24,"durationSeconds":3,"renderer":"svg","audio":false,"scenes":[{"start":0,"title":"Orbit"}]}',
+      `function renderScene(){return "<circle r='20'/>"}`,
+    ]
+    const program = await generateProject(
+      { model: 'test', instruction: 'SVG', stream: true },
+      async () => files.shift() ?? ''
+    )
+    const project = animationProject(program)
+    expect(
+      animationProgramFromProject({ prompt: 'Orbit', files: project.sources })
+    ).toEqual(program)
+    expect(program.spec.renderer).toBe('svg')
+  })
+
   it('defaults to a clear 1080p canvas and targets high-quality video bitrate', () => {
     expect(DEFAULT_VIDEO_SPEC).toMatchObject({
       width: 1920,
@@ -272,6 +324,84 @@ describe('modular animation projects', () => {
   const audio =
     'function composeAudio(note, duration){note("pad",0,duration,220)}'
 
+  it('keeps WebGL scenes and visual revisions on the selected drawing API', async () => {
+    const header = plan.replace('"fps":24', '"fps":24,"renderer":"webgl2"')
+    const scene = 'function renderScene(gl){gl.clear(gl.COLOR_BUFFER_BIT)}'
+    const files = [header, scene, scene, audio, 'KEEP']
+    const write = vi.fn<Parameters<typeof generateProject>[1]>(
+      async () => files.shift() ?? ''
+    )
+    const program = await generateProject(request, write)
+    captureKeyframes
+      .mockReset()
+      .mockResolvedValue([{ time: 0, url: 'data:image/jpeg;base64,AA==' }])
+    await generateProject(
+      {
+        ...request,
+        previous: {
+          model: 'test',
+          group: 'default',
+          prompt: request.instruction,
+          effort: 'high',
+          program,
+        },
+        reviewIndex: 0,
+      },
+      write
+    )
+    for (const index of [1, 2, 4]) {
+      const [payload] = write.mock.calls[index]
+      const prompt = payload.messages[0].content
+      expect(prompt).toContain('WebGL2RenderingContext')
+      expect(prompt).not.toContain('SVG inner markup')
+      expect(prompt).not.toContain('ctx is a Canvas 2D')
+    }
+  })
+
+  it('links a single fenced scene with local JS exports without changing its code', async () => {
+    const files = [
+      plan,
+      `Here is the file:\n\`\`\`js\nexport default ${first}\n\`\`\`\nDone.`,
+      `export ${last}`,
+      `${audio}\nexport { composeAudio }`,
+    ]
+    const result = await generateProject(
+      request,
+      async () => files.shift() ?? ''
+    )
+    expect(result.files?.scenes).toEqual([first, last])
+    expect(result.files?.audio).toBe(audio)
+  })
+
+  it('accepts an inline fence and a separate default export of a declared scene', () => {
+    const source = `\`\`\`js ${first} export default renderScene;\`\`\``
+    expect(parseAnimationModule(source, 'renderScene')).toBe(first)
+  })
+
+  it('rejects ambiguous files, imports and missing synchronous entry points', () => {
+    expect(() =>
+      parseAnimationModule(
+        `\`\`\`js\n${first}\n\`\`\`\n\`\`\`js\n${last}\n\`\`\``,
+        'renderScene'
+      )
+    ).toThrow()
+    expect(() =>
+      parseAnimationModule(
+        `import x from "other"; export ${first}`,
+        'renderScene'
+      )
+    ).toThrow()
+    expect(() =>
+      parseAnimationModule('async function renderScene(){}', 'renderScene')
+    ).toThrow(/renderScene/)
+    expect(() =>
+      parseAnimationModule(
+        'function renderScene(){\nctx.fill();',
+        'renderScene'
+      )
+    ).toThrow(/incomplete/)
+  })
+
   it('honors explicit pacing across scene modules and the score even if the model merges the whole film', async () => {
     const instruction =
       '15秒，前3秒抓住眼球，3—7秒展开创意，7—11秒视觉演化，11—13秒达到高潮，最后2秒优雅收尾，形成循环。'
@@ -338,6 +468,57 @@ describe('modular animation projects', () => {
       ])
     }
   )
+
+  it('validates the last revision locally and never spends more than two visual requests', async () => {
+    const previous = {
+      model: 'test',
+      group: 'default',
+      prompt: 'A clock',
+      effort: 'high' as const,
+      program: {
+        spec: { ...DEFAULT_VIDEO_SPEC, audio: false },
+        code: validCode,
+      },
+    }
+    const work = { ...request, previous, reviewIndex: 0 }
+    const frames = [{ time: 3, url: 'data:image/jpeg;base64,AA==' }]
+    captureKeyframes.mockReset().mockResolvedValue(frames)
+    const write = vi
+      .fn()
+      .mockResolvedValueOnce(validCode.replace('#000', '#aaa'))
+      .mockResolvedValueOnce(validCode.replace('#000', '#bbb'))
+    const result = await generateProject(work, write)
+    expect(result.code).toContain('#bbb')
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(captureKeyframes).toHaveBeenCalledTimes(3)
+    expect(captureKeyframes.mock.calls[2][0].code).toBe(result.code)
+    expect(previous.program.code).toBe(validCode)
+  })
+
+  it('stops before another paid request if the candidate cannot render', async () => {
+    const previous = {
+      model: 'test',
+      group: 'default',
+      prompt: 'A clock',
+      effort: 'high' as const,
+      program: {
+        spec: { ...DEFAULT_VIDEO_SPEC, audio: false },
+        code: validCode,
+      },
+    }
+    captureKeyframes
+      .mockReset()
+      .mockResolvedValueOnce([{ time: 3, url: 'data:image/jpeg;base64,AA==' }])
+      .mockRejectedValueOnce(new Error('Frame failed'))
+    const write = vi
+      .fn()
+      .mockResolvedValueOnce('function renderFrame(){throw Error()}')
+    await expect(
+      generateProject({ ...request, previous, reviewIndex: 0 }, write)
+    ).rejects.toThrow('Frame failed')
+    expect(previous.program.code).toBe(validCode)
+    expect(write).toHaveBeenCalledOnce()
+  })
 
   it('uses a storyboard-only reply with a missing key quote, without inventing timing or skipping the soundtrack', async () => {
     const header =

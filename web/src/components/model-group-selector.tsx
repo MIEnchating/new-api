@@ -588,6 +588,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   const [searchQuery, setSearchQuery] = useState('')
   const isMobile = useIsMobile()
   const groupScrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const modelScrollContainerRef = useRef<HTMLDivElement | null>(null)
   const selectedGroupOptionRef = useRef<HTMLButtonElement | null>(null)
   const selectedModelOptionRef = useRef<HTMLDivElement | null>(null)
 
@@ -647,7 +648,10 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
           selectedGroupOptionRef.current,
           groupScrollContainerRef.current
         )
-        scrollSelectedOptionIntoView(selectedModelOptionRef.current)
+        scrollSelectedOptionIntoView(
+          selectedModelOptionRef.current,
+          modelScrollContainerRef.current
+        )
       })
     })
 
@@ -675,7 +679,10 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
       <span className='min-w-0 truncate text-xs'>
         {currentModel?.label || t('Model')}
       </span>
-      <span className='bg-muted text-muted-foreground hidden max-w-20 shrink-0 rounded px-1.5 py-0.5 text-[10px] sm:inline-flex'>
+      <span
+        title={currentGroup?.label}
+        className='bg-muted text-muted-foreground hidden max-w-1/2 shrink-0 truncate rounded px-1.5 py-0.5 text-[10px] sm:block'
+      >
         {currentGroup?.label || t('Group')}
       </span>
       <HugeiconsIcon
@@ -699,8 +706,8 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
       </div>
       <div
         className={cn(
-          'grid gap-1',
-          !isMobile && modelGroupSelectorLayoutClasses.groupScroll
+          modelGroupSelectorLayoutClasses.groupScroll,
+          isMobile && 'max-h-[25dvh]'
         )}
         ref={groupScrollContainerRef}
       >
@@ -708,9 +715,11 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
           const isSelected = selectedGroup === group.value
 
           return (
-            <button
+            <Button
+              variant='ghost'
+              aria-pressed={isSelected}
               className={cn(
-                'flex min-w-0 items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-[12px] leading-4 transition-colors',
+                'h-auto min-h-8 min-w-0 items-center justify-between gap-2 rounded-md border-0 px-2.5 py-2 text-left text-[12px] leading-4 transition-colors',
                 isSelected
                   ? 'bg-primary/10 text-foreground'
                   : 'text-muted-foreground hover:bg-accent hover:text-foreground'
@@ -721,16 +730,13 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
               ref={isSelected ? selectedGroupOptionRef : undefined}
               type='button'
             >
-              <span className='min-w-0 truncate font-medium'>
+              <span className={modelGroupSelectorLayoutClasses.groupLabel}>
                 {group.label}
               </span>
-              <Check
-                className={cn(
-                  'size-3.5 shrink-0',
-                  isSelected ? 'opacity-100' : 'opacity-0'
-                )}
-              />
-            </button>
+              {isSelected && (
+                <Check aria-hidden className='size-3.5 shrink-0' />
+              )}
+            </Button>
           )
         })}
       </div>
@@ -739,10 +745,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
 
   const renderModelList = () => (
     <Command
-      className={cn(
-        'min-w-0 rounded-lg border-0 bg-transparent p-1',
-        !isMobile && modelGroupSelectorLayoutClasses.modelCommand
-      )}
+      className={cn('min-w-0', modelGroupSelectorLayoutClasses.modelCommand)}
       filter={() => 1}
       shouldFilter={false}
     >
@@ -753,9 +756,8 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
         value={searchQuery}
       />
       <CommandList
-        className={
-          isMobile ? 'max-h-[45vh]' : modelGroupSelectorLayoutClasses.modelList
-        }
+        ref={modelScrollContainerRef}
+        className={modelGroupSelectorLayoutClasses.modelList}
       >
         {filteredModels.length === 0 ? (
           <div className='text-muted-foreground px-3 py-8 text-center text-[12px] leading-5'>
@@ -808,17 +810,12 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
     <div
       className={
         isMobile
-          ? 'grid gap-3 p-2 md:grid-cols-[9.5rem_minmax(0,1fr)]'
+          ? modelGroupSelectorLayoutClasses.mobileContent
           : modelGroupSelectorLayoutClasses.desktopContent
       }
     >
       {renderGroupList()}
-      <div
-        className={cn(
-          'min-w-0 overflow-hidden rounded-lg border',
-          !isMobile && modelGroupSelectorLayoutClasses.modelColumn
-        )}
-      >
+      <div className={modelGroupSelectorLayoutClasses.modelColumn}>
         {renderModelList()}
       </div>
     </div>
@@ -827,13 +824,11 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   return isMobile ? (
     <Drawer open={open} onOpenChange={setOpen}>
       <DrawerTrigger asChild>{renderTrigger()}</DrawerTrigger>
-      <DrawerContent className='flex max-h-[80vh] min-h-[60vh] flex-col'>
+      <DrawerContent className='h-[80dvh]'>
         <DrawerHeader className='pb-3 text-left'>
           <DrawerTitle>{t('Select Model')}</DrawerTitle>
         </DrawerHeader>
-        <div className='min-h-0 flex-1 overflow-y-auto px-4 pb-5'>
-          {renderContent()}
-        </div>
+        <div className='min-h-0 flex-1 px-4 pb-5'>{renderContent()}</div>
       </DrawerContent>
     </Drawer>
   ) : (
@@ -842,7 +837,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
       <PopoverContent
         align='end'
         className={cn(
-          'bg-popover z-50 w-[34rem] max-w-[calc(100vw-2rem)] rounded-xl border p-0 shadow-lg',
+          'bg-popover z-50 rounded-xl border p-0 shadow-lg',
           modelGroupSelectorLayoutClasses.desktopPanel
         )}
         collisionPadding={8}

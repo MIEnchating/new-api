@@ -46,154 +46,137 @@
       /* Shared by the HTML bootstrap and LoadingState's page variant. Inline
          styles keep the very first paint independent of the application bundle. */
       .app-loading-screen {
-        --canvas: #f9fbff;
-        --surface: #fff;
-        --trace: #bdcef9;
-        --pulse: #5753e8;
-        position: relative;
-        isolation: isolate;
+        --canvas: #fbfcfe;
+        --glow: #e6ecff;
+        --glass: #b7d9ff;
+        --accent: #818cf8;
+        --ink: #202a48;
         display: grid;
         place-items: center;
         min-height: 100svh;
         overflow: hidden;
         background:
-          radial-gradient(ellipse at 50% 50%, #7767ff1e, transparent 50%),
-          radial-gradient(ellipse at 0 75%, #9de6ff40, transparent 56%),
-          radial-gradient(ellipse at 100% 25%, #d7c0ff52, transparent 55%),
+          radial-gradient(circle, var(--glow), transparent min(330px, 62vw)),
           var(--canvas);
       }
       :root.dark .app-loading-screen {
-        --canvas: #080e20;
-        --surface: #161d38;
-        --trace: #374877;
-        --pulse: #aca2ff;
-      }
-      .app-loading-screen::before {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background:
-          linear-gradient(var(--trace) 1px, transparent 1px) center / 48px 48px,
-          linear-gradient(90deg, var(--trace) 1px, transparent 1px) center /
-            48px 48px;
-        mask-image: radial-gradient(ellipse closest-side, #0006, transparent);
-      }
-      .app-loading-mark {
-        position: relative;
-        display: grid;
-        place-items: center;
-        width: min(92vw, 680px, 160svh);
-        aspect-ratio: 640/240;
-        margin-bottom: 3rem;
-      }
-      .app-loading-traces {
-        position: absolute;
-        width: 100%;
-        height: 100%;
-        stroke: var(--trace);
-        stroke-width: 1.6;
-        stroke-linecap: round;
-      }
-      .app-loading-flow {
-        stroke: var(--pulse);
-        stroke-width: 3;
-        stroke-dasharray: 22 600;
-      }
-      .app-loading-flow path:nth-child(2) {
-        stroke: #259cde;
-        stroke-dasharray: 38 584;
-        animation-delay: -0.65s;
-      }
-      .app-loading-flow path:nth-child(3) {
-        stroke: #9472fa;
-        animation-delay: -1.35s;
-      }
-      .app-loading-ports {
-        fill: var(--surface);
-      }
-      .app-loading-glyphs {
-        stroke: var(--pulse);
-        stroke-width: 2;
-        stroke-linejoin: round;
-      }
-      .app-loading-core {
-        position: relative;
-        display: grid;
-        place-items: center;
-        width: 16%;
-        aspect-ratio: 1;
-        border-radius: 27%;
-        color: white;
-        background: linear-gradient(145deg, #8981ff, #5241d7 90%);
-        box-shadow:
-          inset 0 2px 3px #ffffff94,
-          0 10px 28px #493fe749,
-          0 0 0 8px var(--surface);
-        animation: gateway-glow 2.5s ease-in-out infinite alternate;
-      }
-      .app-loading-core svg {
-        width: 58%;
-        stroke: currentColor;
-        fill: none;
-        stroke-width: 1.65;
-        stroke-linejoin: round;
-        stroke-linecap: round;
+        --canvas: #0c0e15;
+        --glow: #212a4b;
+        --glass: #70bcff;
+        --accent: #948aff;
+        --ink: #c1d9ff;
       }
       .app-loading-progress {
-        position: absolute;
-        top: calc(50% + min(19vw, 140px, 31svh));
-        width: clamp(110px, 22vw, 216px);
-        height: 4px;
-        border-radius: 4px;
-        overflow: hidden;
-        background: var(--trace);
+        position: relative;
+        display: grid;
+        place-items: center;
+        width: min(84px, 32vw, 36svh);
+        aspect-ratio: 1;
       }
       .app-loading-progress::before {
         content: '';
         position: absolute;
+        width: 170%;
+        height: 40%;
+        top: 107%;
+        background: radial-gradient(ellipse, #414ba757, transparent 70%);
+      }
+      .app-loading-mark,
+      .app-loading-layer {
+        position: absolute;
         inset: 0;
-        background: linear-gradient(
-          90deg,
-          transparent,
-          #498df6,
-          var(--pulse),
-          transparent
-        );
-        animation: gateway-progress 1.6s ease-in-out infinite;
       }
-      @keyframes gateway-progress {
-        from {
-          transform: translateX(-100%);
+      .app-loading-layer {
+        --level: 1;
+        --delay: -0.25s;
+        color: var(--glass);
+        opacity: 0.68;
+        transform: translateY(calc(var(--level) * 32%)) scaleY(0.57);
+      }
+      .app-loading-layer:nth-child(2) {
+        --level: 0;
+        --delay: -0.45s;
+        color: var(--accent);
+        opacity: 0.84;
+      }
+      .app-loading-layer:last-child {
+        --level: -1;
+        --delay: -0.65s;
+        color: var(--ink);
+        opacity: 1;
+      }
+      /* Rotate both faces together, keeping the beveled edge below the glass. */
+      .app-loading-layer::before,
+      .app-loading-layer::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        border-radius: 20%;
+        transform: rotate(45deg);
+      }
+      .app-loading-layer::before {
+        translate: 0 7%;
+        background: color-mix(in srgb, currentColor 76%, #18245a);
+        box-shadow: 0 0 24px #17246142;
+      }
+      .app-loading-layer::after {
+        background:
+          linear-gradient(
+            120deg,
+            #fff5,
+            transparent 36%,
+            #fff2 49%,
+            transparent 50%
+          ),
+          radial-gradient(circle at 90% 95%, #8acbff7d, transparent 52%),
+          currentColor;
+        box-shadow:
+          inset 0 0 0 1.5px #ffffffb3,
+          inset 0 0 9px #ffffff6b;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .app-loading-layer,
+        .app-loading-layer::before,
+        .app-loading-layer::after {
+          animation: layer-turn 2.5s cubic-bezier(0.64, 0, 0.26, 1) var(--delay)
+            infinite;
         }
-        to {
-          transform: translateX(100%);
+        .app-loading-layer {
+          animation-name: layer-lift;
+        }
+        .app-loading-progress::before {
+          animation: layer-shadow 2.5s ease-in-out -0.25s infinite;
         }
       }
-      .app-loading-flow path {
-        animation: gateway-transfer 2.4s linear infinite;
-      }
-      @keyframes gateway-transfer {
-        from {
-          stroke-dashoffset: 24;
+      @keyframes layer-lift {
+        0%,
+        78%,
+        100% {
+          transform: translateY(calc(var(--level) * 21% + 6%)) scaleY(0.57);
         }
-        to {
-          stroke-dashoffset: -598;
-        }
-      }
-      @keyframes gateway-glow {
-        to {
-          box-shadow:
-            inset 0 2px 3px #ffffff94,
-            0 14px 40px #493fe744,
-            0 0 0 8px var(--surface),
-            0 0 0 19px #9183ff23,
-            0 0 0 39px #9183ff0d;
+        38% {
+          transform: translateY(calc(var(--level) * 37% - 8%)) scaleY(0.57);
         }
       }
-      @media (prefers-reduced-motion: reduce) {
-        .app-loading-screen *,
-        .app-loading-screen *::before {
-          animation: none !important;
+      @keyframes layer-turn {
+        0%,
+        78%,
+        100% {
+          transform: rotate(45deg);
+        }
+        38% {
+          transform: rotate(135deg);
+        }
+      }
+      @keyframes layer-shadow {
+        0%,
+        78%,
+        100% {
+          transform: scale(0.85);
+        }
+        38% {
+          transform: scale(1.12);
+          opacity: 0.5;
         }
       }
     </style>
@@ -254,64 +237,15 @@
           class="app-loading-progress"
           role="progressbar"
           aria-label="Loading"
-        ></div>
-        <div
-          id="app-bootstrap-mark"
-          class="app-loading-mark"
-          aria-hidden="true"
         >
-          <svg
-            class="app-loading-traces"
-            viewBox="0 0 640 240"
-            fill="none"
-            focusable="false"
+          <div
+            id="app-bootstrap-mark"
+            class="app-loading-mark"
+            aria-hidden="true"
           >
-            <g>
-              <path
-                d="M80 40H160C235 40 180 120 265 120H375C460 120 405 40 480 40H560"
-              />
-              <path d="M36 120H604" />
-              <path
-                d="M80 200H160C235 200 180 120 265 120H375C460 120 405 200 480 200H560"
-              />
-            </g>
-            <g class="app-loading-flow">
-              <path
-                d="M80 40H160C235 40 180 120 265 120H375C460 120 405 40 480 40H560"
-              />
-              <path d="M36 120H604" />
-              <path
-                d="M80 200H160C235 200 180 120 265 120H375C460 120 405 200 480 200H560"
-              />
-            </g>
-            <g class="app-loading-ports">
-              <circle cx="80" cy="40" r="22" />
-              <circle cx="36" cy="120" r="22" />
-              <circle cx="80" cy="200" r="22" />
-              <circle cx="560" cy="40" r="22" />
-              <circle cx="604" cy="120" r="22" />
-              <circle cx="560" cy="200" r="22" />
-            </g>
-            <g class="app-loading-glyphs">
-              <path d="M76 35l-5 5 5 5m8-10 5 5-5 5m-2-12-4 14" />
-              <path
-                d="M26 114q0-3 3-3h14q3 0 3 3v9q0 3-3 3h-10l-6 4v-5q-1 0-1-3Z M32 118h8"
-              />
-              <path d="M71 191h18v18H71Z M71 204l6-6 5 5 3-3 4 4" />
-              <path
-                d="M560 29Q562 38 571 40Q562 42 560 51Q558 42 549 40Q558 38 560 29Z"
-              />
-              <path
-                d="M604 109l10 6v10l-10 6-10-6v-10Z M594 115l10 6 10-6m-10 6v10"
-              />
-              <path d="M550 200h4m2-6v12m4-16v20m4-15v10m3-5h3" />
-            </g>
-          </svg>
-          <div class="app-loading-core">
-            <svg viewBox="0 0 24 24" focusable="false">
-              <path d="m12 3 9 5-9 5-9-5 9-5Z" />
-              <path d="m3 12 9 5 9-5M3 16l9 5 9-5" />
-            </svg>
+            <span class="app-loading-layer"></span>
+            <span class="app-loading-layer"></span>
+            <span class="app-loading-layer"></span>
           </div>
         </div>
       </div>

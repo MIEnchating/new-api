@@ -31,7 +31,13 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
 import { isValidHttpsLink } from '@/lib/system-branding'
 import { THEME_PRESETS } from '@/lib/theme-customization'
@@ -299,18 +305,39 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>{t('Default site theme')}</FormLabel>
-                    <FormControl>
-                      <NativeSelect {...field}>
+                    <Select
+                      items={THEME_PRESETS.map((preset) => ({
+                        value: preset.value,
+                        label: t(`preset.${preset.value}`),
+                      }))}
+                      value={field.value}
+                      onValueChange={field.onChange}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue>
+                            {t(`preset.${field.value || 'default'}`)}
+                          </SelectValue>
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent alignItemWithTrigger={false}>
                         {THEME_PRESETS.map((preset) => (
-                          <NativeSelectOption
-                            key={preset.value}
-                            value={preset.value}
-                          >
+                          <SelectItem key={preset.value} value={preset.value}>
+                            <span
+                              aria-hidden='true'
+                              className='size-3.5 shrink-0 rounded-full ring-1 ring-black/10'
+                              style={{
+                                background:
+                                  preset.value === 'default'
+                                    ? 'linear-gradient(135deg, oklch(0.68 0.2 25) 0%, oklch(0.8 0.17 85) 25%, oklch(0.72 0.18 155) 50%, oklch(0.66 0.19 245) 75%, oklch(0.68 0.2 315) 100%)'
+                                    : `linear-gradient(135deg, ${preset.swatches[0]} 0%, ${preset.swatches[1] ?? preset.swatches[0]} 100%)`,
+                              }}
+                            />
                             {t(`preset.${preset.value}`)}
-                          </NativeSelectOption>
+                          </SelectItem>
                         ))}
-                      </NativeSelect>
-                    </FormControl>
+                      </SelectContent>
+                    </Select>
                     <FormDescription>
                       {t('Visitors can override this theme on their device.')}
                     </FormDescription>

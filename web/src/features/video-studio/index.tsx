@@ -37,6 +37,7 @@ import { ModelGroupSelector } from '@/components/model-group-selector'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Collapsible,
   CollapsibleTrigger,
@@ -50,21 +51,32 @@ import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 
 import { getUserGroups, getUserModels } from '../playground/api'
-import { ReasoningSelect } from './components/animation-settings'
+import {
+  ProtocolSelect,
+  ReasoningSelect,
+} from './components/animation-settings'
 import { GenerationProgress } from './components/generation-progress'
 import { PublishDialog } from './components/publish-dialog'
+import { StudioGuide } from './components/studio-guide'
 import { StudioPlayer } from './components/studio-player'
 import { StudioStoryboard } from './components/studio-storyboard'
-import { useAnimationGeneration } from './hooks/use-animation-generation'
+import {
+  ADAPTIVE_THINKING_REQUIRED,
+  animationProtocolForModel,
+  useAnimationGeneration,
+} from './hooks/use-animation-generation'
 import { useVideoPreview } from './hooks/use-video-preview'
+import { animationOutputLimit } from './lib/file-recovery'
 import { DEFAULT_VIDEO_SPEC } from './types'
 
 export function VideoStudio({
   userId,
+  autoGuide,
   onShowWorks,
   onReview,
 }: {
   userId: number
+  autoGuide?: boolean
   onShowWorks: () => void
   onReview?: () => void
 }) {
@@ -74,6 +86,7 @@ export function VideoStudio({
   const {
     selectedGroup,
     selectedModel,
+    protocol,
     prompt,
     effort,
     work,
@@ -137,6 +150,8 @@ export function VideoStudio({
     ? selectedModel
     : (models[0]?.value ?? '')
 
+  const automaticProtocol = animationProtocolForModel(effectiveModel)
+  const effectiveProtocol = protocol === 'auto' ? automaticProtocol : protocol
   const previous = editing ? work : undefined
   const retry =
     failure &&
@@ -144,16 +159,21 @@ export function VideoStudio({
     failure.request.previous === previous &&
     failure.request.group === effectiveGroup &&
     failure.request.model === effectiveModel &&
+    failure.request.protocol === effectiveProtocol &&
     failure.request.reasoning_effort === effort
       ? failure
       : null
+  const retryWithDefaults =
+    retry &&
+    (retry.message === ADAPTIVE_THINKING_REQUIRED ||
+      retry.checkpoint.useModelDefaults)
   const generationError = failure
     ? [
         showFailure && failure.message === 'Animation code generation failed.'
           ? ''
           : t(failure.message),
         failure.status,
-        failure.filename,
+        [failure.filename, failure.position].filter(Boolean).join(':'),
       ]
         .filter(Boolean)
         .join(' · ')
@@ -177,9 +197,12 @@ export function VideoStudio({
     </span>
   )
 
-  const handleGenerate = (repairScene?: typeof player.failedScene) => {
+  const handleGenerate = (
+    repairScene?: typeof player.failedScene,
+    reviewIndex?: number
+  ) => {
     if (
-      (!repairScene && !instruction.trim()) ||
+      (!repairScene && reviewIndex === undefined && !instruction.trim()) ||
       !effectiveModel ||
       !effectiveGroup ||
       isGenerating ||
@@ -190,20 +213,30 @@ export function VideoStudio({
 
     if (videoRef.current && !videoRef.current.paused) videoRef.current.pause()
     setErrorMessage('')
+    let checkpoint = retry?.checkpoint
+    if (repairScene || reviewIndex !== undefined) checkpoint = undefined
+    else if (checkpoint && retryWithDefaults) {
+      checkpoint = { ...checkpoint, useModelDefaults: true }
+    }
     void generate(
       {
         model: effectiveModel,
+        protocol: effectiveProtocol,
         group: effectiveGroup,
         stream: true,
-        max_tokens: 8192,
+        max_tokens: animationOutputLimit(effectiveModel, effectiveProtocol),
         reasoning_effort: effort,
         instruction: repairScene
           ? 'Fix the failed scene without changing the other files.'
           : instruction.trim(),
-        previous: repairScene ? (work ?? undefined) : previous,
+        reviewIndex,
+        previous:
+          repairScene || reviewIndex !== undefined
+            ? (work ?? undefined)
+            : previous,
         repairScene,
       },
-      repairScene ? undefined : retry?.checkpoint
+      checkpoint
     )
   }
 
@@ -220,13 +253,23 @@ export function VideoStudio({
     instruction.trim() && effectiveModel && effectiveGroup
   )
   let submitLabel = editing ? t('Apply changes') : t('Generate preview')
-  if (retry) submitLabel = t('Retry from {{file}}', { file: retry.filename })
+  if (retryWithDefaults) submitLabel = t('Retry with model defaults')
+  else if (retry) {
+    submitLabel = t('Retry from {{file}}', { file: retry.filename })
+  }
   const missingAudio = player.missingAudio
 
   return (
     <SectionPageLayout>
       <SectionPageLayout.Title>{t('Code Animation')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
+        <StudioGuide
+          userId={userId}
+          autoStart={!!autoGuide && !work && !failure && !instruction}
+          disabled={busy}
+          stacked={stacked}
+          onStart={() => update({ editorOpen: true })}
+        />
         {onReview && (
           <Button
             size='sm'
@@ -240,10 +283,13 @@ export function VideoStudio({
             }}
           >
             <ListChecks aria-hidden />
-            {t('Manage animations')}
+            <span className='max-[360px]:sr-only'>
+              {t('Manage animations')}
+            </span>
           </Button>
         )}
         <Button
+          id='studio-works'
           type='button'
           size='sm'
           variant='outline'
@@ -272,26 +318,29 @@ export function VideoStudio({
             }}
           />
         ) : null}
-        <div className='mx-auto flex h-full w-full max-w-7xl flex-col gap-3 lg:max-h-[47rem] lg:min-h-[30rem]'>
-          <p className='text-muted-foreground text-sm leading-relaxed max-lg:hidden'>
+        <div className='mx-auto flex h-full w-full max-w-[96rem] flex-col gap-3 lg:max-h-[min(54rem,calc(100dvh-9rem))] lg:min-h-[min(34rem,calc(100dvh-9rem))]'>
+          <p className='text-muted-foreground px-1 text-sm leading-relaxed max-lg:hidden'>
             {t(
               'Describe the motion and sound. Your text model writes the code, and your browser creates the video.'
             )}
           </p>
-          <div className='grid min-h-0 min-w-0 flex-1 grid-rows-[max-content_minmax(18rem,1fr)] items-stretch gap-3 lg:grid-cols-[minmax(320px,0.72fr)_minmax(0,1.28fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-4 xl:gap-5'>
+          <div
+            aria-label={t('Animation workspace')}
+            role='region'
+            className='grid min-h-0 min-w-0 flex-1 grid-rows-[max-content_minmax(18rem,1fr)] items-stretch gap-3 lg:grid-cols-[minmax(20rem,0.72fr)_minmax(0,1.28fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-4 xl:grid-cols-[minmax(24rem,0.72fr)_minmax(0,1.28fr)] xl:gap-5'
+          >
             <Collapsible
               open={!stacked || editorOpen}
               onOpenChange={(editorOpen) => update({ editorOpen })}
               render={
-                <Card className='min-w-0 gap-2 max-lg:py-2.5 lg:min-h-0 lg:gap-3 lg:overflow-auto' />
+                <Card className='border-border/70 min-h-0 min-w-0 gap-2 shadow-xs max-lg:py-2.5 lg:gap-3 lg:overflow-hidden' />
               }
             >
-              <CardHeader className='flex min-h-7 flex-row flex-wrap items-center justify-between gap-2'>
+              <CardHeader className='border-border/60 flex min-h-7 flex-row flex-wrap items-center justify-between gap-2 border-b pb-3'>
                 <CardTitle className='flex items-center gap-2'>
-                  <WandSparkles
-                    aria-hidden='true'
-                    className='text-primary size-4'
-                  />
+                  <span className='bg-primary/10 text-primary grid size-8 place-items-center rounded-lg'>
+                    <WandSparkles aria-hidden='true' className='size-4' />
+                  </span>
                   {editing ? t('Revise animation') : t('Create animation')}
                 </CardTitle>
                 <div className='flex items-center gap-1'>
@@ -335,10 +384,12 @@ export function VideoStudio({
                 </div>
               </CardHeader>
               <CollapsibleContent
-                render={<CardContent className='flex flex-1 flex-col' />}
+                render={
+                  <CardContent className='flex min-h-0 flex-1 flex-col overflow-y-auto' />
+                }
               >
                 <form
-                  className='flex-1 gap-2 max-lg:grid max-lg:grid-cols-[minmax(0,1fr)] lg:flex lg:flex-col lg:gap-3'
+                  className='min-h-full flex-1 gap-2 max-lg:grid max-lg:grid-cols-[minmax(0,1fr)] lg:flex lg:flex-col lg:gap-3'
                   onSubmit={(event) => {
                     event.preventDefault()
                     handleGenerate()
@@ -354,7 +405,7 @@ export function VideoStudio({
                         : t('What should the video show?')}
                     </label>
                     <Textarea
-                      className='bg-muted/20 field-sizing-fixed h-20 min-h-16 resize-y px-3 py-2 leading-relaxed lg:min-h-20 lg:flex-1 lg:resize-none'
+                      className='bg-muted/25 ring-border/50 focus-visible:ring-primary/40 field-sizing-fixed h-28 min-h-24 resize-y rounded-xl px-4 py-3 leading-relaxed ring-1 transition-colors lg:min-h-36 lg:flex-1 lg:resize-none'
                       id='video-studio-prompt'
                       disabled={busy}
                       onChange={(event) => {
@@ -395,9 +446,12 @@ export function VideoStudio({
                     </div>
                   </div>
 
-                  <div className='grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(6rem,30%)] gap-2 max-lg:col-span-full'>
-                    <div className='flex min-w-0 flex-col gap-2'>
-                      <span className='text-sm font-medium'>
+                  <div
+                    id='studio-model'
+                    className='grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(6rem,30%)] gap-3 max-lg:col-span-full'
+                  >
+                    <div className='col-span-full flex min-w-0 flex-col gap-2'>
+                      <span className='text-muted-foreground text-xs font-semibold tracking-wide uppercase'>
                         {t('Text model')}
                       </span>
                       <ModelGroupSelector
@@ -417,6 +471,12 @@ export function VideoStudio({
                         selectedModel={effectiveModel}
                       />
                     </div>
+                    <ProtocolSelect
+                      automatic={automaticProtocol}
+                      value={protocol}
+                      onChange={(protocol) => update({ protocol })}
+                      disabled={busy}
+                    />
                     <ReasoningSelect
                       value={effort}
                       onChange={(effort) => update({ effort })}
@@ -437,13 +497,26 @@ export function VideoStudio({
                       {t('No text models are available.')}
                     </p>
                   ) : null}
-                  <div className='text-muted-foreground bg-muted/45 rounded-lg px-3 py-2 text-xs leading-relaxed max-lg:col-span-full max-lg:leading-4'>
+                  <div className='text-muted-foreground bg-muted/45 rounded-xl px-3 py-2.5 text-xs leading-relaxed max-lg:col-span-full max-lg:leading-4'>
+                    <label className='text-foreground mb-1 flex cursor-pointer items-center gap-2'>
+                      <Checkbox
+                        checked={state.autoRecover}
+                        disabled={busy}
+                        onCheckedChange={(autoRecover) =>
+                          update({ autoRecover })
+                        }
+                      />
+                      {t(
+                        'Auto-recover interruptions (up to 2 extra billed requests)'
+                      )}
+                    </label>
                     {t(
-                      'Shared code, each scene and optional audio are billed as separate text requests. Reasoning levels vary by model. Videos render locally and become public only after approval.'
+                      'Shared code, scenes and audio are billed separately. Videos render locally and are public only after approval.'
                     )}
                   </div>
 
                   <Button
+                    id='studio-generate'
                     className='h-9 w-full gap-2 max-lg:col-span-full lg:h-10'
                     disabled={!canGenerate || isGenerating || isRendering}
                     type='submit'
@@ -462,8 +535,14 @@ export function VideoStudio({
               </CollapsibleContent>
             </Collapsible>
 
-            <Card className='min-h-0 min-w-0 gap-2 overflow-auto pb-3 max-lg:py-2.5'>
-              <CardContent className='flex min-h-0 flex-1 flex-col gap-2'>
+            <Card
+              id={stacked ? undefined : 'studio-preview'}
+              className='border-border/70 bg-card ring-primary/5 min-h-0 min-w-0 gap-2 overflow-auto pb-3 shadow-sm ring-1 max-lg:py-2.5'
+            >
+              <CardContent
+                id={stacked ? 'studio-preview' : undefined}
+                className='flex min-h-0 flex-1 flex-col gap-2'
+              >
                 {showFailure && (
                   <div
                     role='alert'
@@ -506,6 +585,7 @@ export function VideoStudio({
                     <GenerationProgress
                       draft={draft}
                       received={received}
+                      recovery={state.recovery}
                       prompt={instruction.trim()}
                     />
                   </>
@@ -516,6 +596,23 @@ export function VideoStudio({
                       userId={userId}
                       player={player}
                       work={work}
+                      reviewModel={effectiveModel}
+                      reviewGroup={effectiveGroup}
+                      onReviewScene={
+                        work && !editing && effectiveModel && effectiveGroup
+                          ? (index) => handleGenerate(undefined, index)
+                          : undefined
+                      }
+                      onUndo={
+                        state.undoWork && !editing
+                          ? () =>
+                              update({
+                                work: state.undoWork,
+                                undoWork: null,
+                                failure: null,
+                              })
+                          : undefined
+                      }
                       onRepairScene={
                         player.failedScene &&
                         work &&

@@ -43,7 +43,8 @@ type claudeCapabilities struct {
 }
 
 func claudeCapabilitiesFor(model string) claudeCapabilities {
-	model = strings.ToLower(model)
+	// Match capabilities on the final model segment without rewriting the routed ID.
+	_, model = splitModelNamespace(strings.ToLower(model))
 	capabilities := claudeCapabilities{supportsManual: true, supportsDisable: true, defaultEffort: EffortHigh}
 
 	switch {

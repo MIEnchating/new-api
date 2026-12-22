@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { animationLibraries } from '../lib/animation-libraries'
 import { animationProject } from '../lib/animation-project'
 import { SAMPLE_ANIMATION_CODE } from '../lib/eclipse'
 import type { ProjectRequest } from '../lib/generate-project'
@@ -27,6 +28,8 @@ import {
   getVideoBitrate,
   MAX_VIDEO_BLOB_BYTES,
   sceneFilename,
+  outputSpec,
+  type Resolution,
   type AnimationProgram,
 } from '../types'
 
@@ -61,7 +64,15 @@ export function useVideoPreview(
   const [audioError, setAudioError] = useState(false)
   const [exportAudioFailed, setExportAudioFailed] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const [resolution, setResolution] = useState<Resolution>('original')
+  const [exportFps, setExportFps] = useState<number>()
   const animationSpec = program?.spec
+  const previewSpec = useMemo(
+    () => animationSpec && outputSpec(animationSpec, 'preview'),
+    [animationSpec]
+  )
+  const downloadSpec =
+    animationSpec && outputSpec(animationSpec, resolution, exportFps)
   const [activeScene, setActiveScene] = useState(0)
   const scenes = useMemo(
     () =>
@@ -146,23 +157,41 @@ export function useVideoPreview(
     setExportAudioFailed(false)
     setAudioError(false)
     setListening(false)
-    canvasFrameRef.current?.contentWindow?.postMessage(
-      {
-        source: 'video-studio',
-        type: 'compile',
-        compileId,
-        sample: !program,
-        code: program
-          ? animationProject(program).worker
-          : SAMPLE_ANIMATION_CODE,
-        spec:
-          silent && program
-            ? { ...program.spec, audio: false }
-            : (program?.spec ?? { ...DEFAULT_VIDEO_SPEC, scenes }),
-      },
-      '*'
-    )
-  }, [program, scenes, isSandboxReady, isGenerating, silent])
+    const code = program
+      ? animationProject(program).worker
+      : SAMPLE_ANIMATION_CODE
+    const spec = previewSpec ?? { ...DEFAULT_VIDEO_SPEC, scenes }
+    const frame = canvasFrameRef.current?.contentWindow
+    let disposed = false
+    const compile = (
+      libraries?: Awaited<ReturnType<typeof animationLibraries>>
+    ) => {
+      if (disposed) return
+      frame?.postMessage(
+        {
+          source: 'video-studio',
+          type: 'compile',
+          compileId,
+          sample: !program,
+          code,
+          libraries,
+          spec: silent ? { ...spec, audio: false } : spec,
+        },
+        '*'
+      )
+    }
+    const loading = animationLibraries(code)
+    if (loading) {
+      void loading.then(compile, () => {
+        if (disposed) return
+        setPreviewFailed(true)
+        setErrorMessage(t('The animation code could not start.'))
+      })
+    } else compile()
+    return () => {
+      disposed = true
+    }
+  }, [program, scenes, isSandboxReady, isGenerating, silent, previewSpec, t])
 
   useLayoutEffect(() => {
     const handleSandboxMessage = (event: MessageEvent<unknown>) => {
@@ -451,7 +480,7 @@ export function useVideoPreview(
     }
     const includeAudio = hasAudio && !exportAudioFailed
     if (
-      !animationSpec ||
+      !downloadSpec ||
       !isPreviewReady ||
       !canvasFrameRef.current?.contentWindow
     ) {
@@ -469,14 +498,15 @@ export function useVideoPreview(
     const request = {
       source: 'video-studio',
       type: 'render',
+      spec: downloadSpec,
       renderId,
       compileId: compileIdRef.current,
       audio: includeAudio,
       bitrate: getVideoBitrate(
-        animationSpec.width,
-        animationSpec.height,
-        animationSpec.fps,
-        animationSpec.durationSeconds
+        downloadSpec.width,
+        downloadSpec.height,
+        downloadSpec.fps,
+        downloadSpec.durationSeconds
       ),
     }
     if (
@@ -488,7 +518,7 @@ export function useVideoPreview(
       try {
         const { encodeFrames } = await import('../lib/frame-export')
         const result = await encodeFrames({
-          spec: animationSpec,
+          spec: downloadSpec,
           audio: includeAudio,
           signal: controller.signal,
           progress: (percent) => {
@@ -539,7 +569,21 @@ export function useVideoPreview(
     setSandboxKey((key) => key + 1)
   }
 
+  const changeOutput = (next: Resolution, fps?: number) => {
+    if (isRendering || (resolution === next && exportFps === fps)) return
+    setResolution(next)
+    setExportFps(fps)
+    if (!objectUrlRef.current) return
+    URL.revokeObjectURL(objectUrlRef.current)
+    objectUrlRef.current = null
+    setVideoUrl(null)
+    setVideoBlob(null)
+    resetPreview()
+  }
+
   useEffect(() => {
+    setResolution('original')
+    setExportFps(undefined)
     if (!objectUrlRef.current) return
     publishAfterRenderRef.current = false
     setIsPreviewReady(false)
@@ -556,7 +600,11 @@ export function useVideoPreview(
     canvasFrameRef,
     videoRef,
     sandboxKey,
-    animationSpec,
+    sourceSpec: animationSpec,
+    animationSpec: videoUrl || isRendering ? downloadSpec : previewSpec,
+    downloadSpec,
+    resolution,
+    changeOutput,
     scenes,
     activeScene,
     syncVideoScene,

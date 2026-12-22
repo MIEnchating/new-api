@@ -34,12 +34,14 @@ import { formatNumber } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import type { AnimationFileStream } from '../lib/animation-file-stream'
+import type { RecoveryProgress } from '../lib/file-recovery'
 import type { AnimationDraft } from '../types'
 
 import './generation-progress.css'
 
 interface GenerationProgressProps {
   draft: AnimationDraft | null
+  recovery: RecoveryProgress | null
   received: AnimationFileStream['received']
   prompt: string
 }
@@ -97,6 +99,7 @@ function StoryboardArtwork({ compact }: { compact: boolean }) {
 
 export function GenerationProgress({
   draft,
+  recovery,
   prompt,
   received,
 }: GenerationProgressProps) {
@@ -105,7 +108,12 @@ export function GenerationProgress({
     { label: t('Planning scenes…'), name: t('Storyboard'), icon: Film },
     { label: t('Writing animation code…'), name: t('Code'), icon: CodeXml },
   ]
-  if (draft?.spec.audio !== false) {
+  if (draft?.reviewPass) {
+    steps[1].label = t('Reviewing keyframes ({{pass}}/2)…', {
+      pass: draft.reviewPass,
+    })
+  }
+  if (!draft?.reviewPass && draft?.spec.audio !== false) {
     steps.push({
       label: t('Writing the soundtrack…'),
       name: t('Audio'),
@@ -116,6 +124,20 @@ export function GenerationProgress({
   if (draft) active = draft.composing && steps.length === 3 ? 2 : 1
   const tail = draft?.code.trimEnd().slice(-640).split('\n').slice(-4)
   const thinking = received.reasoning > 0 && !received.content
+  let progressLabel = thinking ? t('Thinking...') : steps[active].label
+  if (recovery) {
+    const values = {
+      file: recovery.filename,
+      interpolation: { escapeValue: false },
+      attempt: formatNumber(
+        recovery.attempt,
+        toIntlLocale(i18n.resolvedLanguage || i18n.language)
+      ),
+    }
+    progressLabel = recovery.resuming
+      ? t('Resuming {{file}} ({{attempt}}/2)…', values)
+      : t('Retrying {{file}} ({{attempt}}/2)…', values)
+  }
   const size = formatNumber(
     thinking ? received.reasoning : received.content,
     toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -161,9 +183,7 @@ export function GenerationProgress({
         role='status'
         className='mt-[clamp(0.75rem,4cqh,1.5rem)] w-full max-w-md text-center'
       >
-        <p className='text-lg font-semibold tracking-tight'>
-          {thinking ? t('Thinking...') : steps[active].label}
-        </p>
+        <p className='text-lg font-semibold tracking-tight'>{progressLabel}</p>
         <p className='mt-1.5 truncate text-sm text-slate-300'>
           {!draft && (thinking || received.content > 0) ? (
             <span aria-live='off' className='text-sky-200 tabular-nums'>

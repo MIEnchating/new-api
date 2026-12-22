@@ -97,16 +97,16 @@ describe('system branding', () => {
     assert.equal(normalizeSystemLogo(customLogo), customLogo)
   })
 
-  test('shows a logo-free loading indicator before React mounts', () => {
+  test('shows three decorative layers without a logo before React mounts', () => {
     const indexHtml = readFileSync(resolve('index.html'), 'utf8')
     const document = new DOMParser().parseFromString(indexHtml, 'text/html')
     const bootstrap = document.querySelector('#root #app-bootstrap')
     const progress = bootstrap?.querySelector('#app-bootstrap-progress')
-    const spinner = bootstrap?.querySelector('#app-bootstrap-mark')
+    const stack = progress?.querySelector('#app-bootstrap-mark')
 
     expect(bootstrap).not.toBeNull()
-    expect(spinner).not.toBeNull()
-    expect(spinner?.getAttribute('aria-hidden')).toBe('true')
+    expect(stack?.getAttribute('aria-hidden')).toBe('true')
+    expect(stack?.querySelectorAll('.app-loading-layer')).toHaveLength(3)
     expect(bootstrap?.querySelector('img')).toBeNull()
     expect(progress).not.toBeNull()
     expect(progress?.getAttribute('role')).toBe('progressbar')

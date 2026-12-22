@@ -16,10 +16,25 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 
 import type { ChatCompletionRequest } from '../types'
-import { createStreamRequestController } from './use-stream-request'
+import {
+  createPlaygroundStream,
+  createStreamRequestController,
+} from './use-stream-request'
+
+const openSource = vi.hoisted(() => vi.fn())
+vi.mock('sse.js', () => ({
+  SSE: class {
+    constructor(url: string, options: unknown) {
+      return openSource(url, options)
+    }
+  },
+}))
+vi.mock('@/lib/api', () => ({
+  getFreshAuthHeaders: async () => ({ Authorization: 'Bearer session' }),
+}))
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -85,7 +100,318 @@ const noopCallbacks = {
   onError: () => undefined,
 }
 
+describe('Messages streams', () => {
+  test('sends native thinking and keyframes and reads text until message_stop', async () => {
+    const source = new FakeStreamSource()
+    openSource.mockReturnValueOnce(source)
+    const update = vi.fn()
+    const complete = vi.fn()
+    const fail = vi.fn()
+    await createPlaygroundStream('messages').sendStreamRequest(
+      {
+        model: 'anthropic/claude-opus-5-6',
+        stream: true,
+        group: 'default',
+        max_tokens: 8192,
+        reasoning_effort: 'high',
+        messages: [
+          { role: 'system', content: 'Write code' },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Review' },
+              {
+                type: 'image_url',
+                image_url: { url: 'data:image/jpeg;base64,AA==' },
+              },
+            ],
+          },
+        ],
+      },
+      update,
+      complete,
+      fail
+    )
+    expect(openSource).toHaveBeenLastCalledWith(
+      '/pg/messages',
+      expect.objectContaining({ method: 'POST' })
+    )
+    expect(JSON.parse(openSource.mock.lastCall?.[1].payload)).toEqual({
+      model: 'anthropic/claude-opus-5-6',
+      stream: true,
+      group: 'default',
+      max_tokens: 8192,
+      system: 'Write code',
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'high' },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'Review' },
+            {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: 'image/jpeg',
+                data: 'AA==',
+              },
+            },
+          ],
+        },
+      ],
+    })
+    source.emit('open', undefined, 200, {
+      'x-oneapi-request-id': ['req-claude'],
+    })
+    source.emit(
+      'content_block_delta',
+      '{"delta":{"type":"thinking_delta","thinking":"plan"}}'
+    )
+    source.emit(
+      'content_block_start',
+      '{"content_block":{"type":"text","text":"let "}}'
+    )
+    source.emit(
+      'message',
+      '{"type":"content_block_delta","delta":{"type":"text_delta","text":"x=1"}}'
+    )
+    source.emit('message_delta', '{"delta":{"stop_reason":"max_tokens"}}')
+    expect(update.mock.calls).toEqual([
+      ['reasoning', 'plan'],
+      ['content', 'let '],
+      ['content', 'x=1'],
+    ])
+    expect(complete).not.toHaveBeenCalled()
+    source.emit('message_stop', '{}')
+    expect(complete).toHaveBeenCalledExactlyOnceWith({
+      requestId: 'req-claude',
+      finishReason: 'length',
+    })
+    expect(fail).not.toHaveBeenCalled()
+    expect(source.closed).toBe(true)
+  })
+
+  test.each([
+    [
+      'error',
+      '{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}',
+      'Overloaded',
+    ],
+    ['message', '[DONE]', 'Connection closed'],
+  ])('rejects partial Messages output on %s', async (event, data, message) => {
+    const source = new FakeStreamSource()
+    openSource.mockReturnValueOnce(source)
+    const complete = vi.fn()
+    const fail = vi.fn()
+    await createPlaygroundStream('messages').sendStreamRequest(
+      payload,
+      noopCallbacks.onUpdate,
+      complete,
+      fail
+    )
+    expect(
+      JSON.parse(openSource.mock.lastCall?.[1].payload)
+    ).not.toHaveProperty('thinking')
+    source.emit(event, data)
+    source.emit('message_stop', '{}')
+    expect(fail.mock.calls[0][0]).toBe(message)
+    expect(complete).not.toHaveBeenCalled()
+  })
+})
+
+describe('Responses streams', () => {
+  test('sends Responses input and keeps streaming until the named completion event', async () => {
+    const source = new FakeStreamSource()
+    openSource.mockReturnValueOnce(source)
+    const { sendStreamRequest } = createPlaygroundStream('responses')
+    const update = vi.fn()
+    const complete = vi.fn()
+    const fail = vi.fn()
+
+    await sendStreamRequest(
+      {
+        model: 'gpt-6.3-astra',
+        group: 'codex-pro',
+        reasoning_effort: 'high',
+        stream: true,
+        messages: [
+          { role: 'system', content: 'Write JavaScript' },
+          { role: 'assistant', content: 'Prior scene' },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Review this frame' },
+              {
+                type: 'image_url',
+                image_url: { url: 'data:image/png;base64,AA==' },
+              },
+            ],
+          },
+        ],
+      },
+      update,
+      complete,
+      fail
+    )
+
+    expect(openSource).toHaveBeenLastCalledWith(
+      '/pg/responses',
+      expect.objectContaining({ method: 'POST' })
+    )
+    expect(JSON.parse(openSource.mock.lastCall?.[1].payload)).toEqual({
+      model: 'gpt-6.3-astra',
+      group: 'codex-pro',
+      stream: true,
+      store: false,
+      reasoning: { effort: 'high' },
+      instructions: 'Write JavaScript',
+      input: [
+        { role: 'assistant', content: 'Prior scene' },
+        {
+          role: 'user',
+          content: [
+            { type: 'input_text', text: 'Review this frame' },
+            {
+              type: 'input_image',
+              image_url: 'data:image/png;base64,AA==',
+              detail: 'auto',
+            },
+          ],
+        },
+      ],
+    })
+    source.emit('open', undefined, 200, {
+      'x-oneapi-request-id': ['req-scene'],
+    })
+    source.emit('response.reasoning_summary_text.delta', '{"delta":"planning"}')
+    source.emit(
+      'response.output_text.delta',
+      '{"delta":"function renderScene(){}"}'
+    )
+    expect(update.mock.calls).toEqual([
+      ['reasoning', 'planning'],
+      ['content', 'function renderScene(){}'],
+    ])
+    expect(complete).not.toHaveBeenCalled()
+
+    source.emit('response.completed', '{"response":{"status":"completed"}}')
+    expect(complete).toHaveBeenCalledExactlyOnceWith({ requestId: 'req-scene' })
+    expect(fail).not.toHaveBeenCalled()
+    expect(source.closed).toBe(true)
+  })
+
+  test.each([
+    [
+      'response.failed',
+      '{"response":{"error":{"code":"overloaded","message":"upstream overloaded"}}}',
+      'upstream overloaded',
+      'overloaded',
+    ],
+    [
+      'error',
+      '{"type":"error","code":"overloaded","message":"upstream overloaded"}',
+      'upstream overloaded',
+      'overloaded',
+    ],
+    [
+      'message',
+      '{"error":{"code":"bad_response_status_code","message":"bad response status code 504"}}',
+      'bad response status code 504',
+      'bad_response_status_code',
+    ],
+    ['message', '[DONE]', 'Connection closed', undefined],
+  ])(
+    'reports a failed Responses stream ending with %s as an error',
+    async (event, data, message, code) => {
+      const source = new FakeStreamSource()
+      openSource.mockReturnValueOnce(source)
+      const { sendStreamRequest } = createPlaygroundStream('responses')
+      const complete = vi.fn()
+      const fail = vi.fn()
+      await sendStreamRequest(payload, noopCallbacks.onUpdate, complete, fail)
+      expect(
+        JSON.parse(openSource.mock.lastCall?.[1].payload)
+      ).not.toHaveProperty('reasoning')
+      source.emit('open', undefined, 200, {
+        'x-oneapi-request-id': ['req-failed'],
+      })
+      source.emit(event, data)
+      expect(fail).toHaveBeenCalledExactlyOnceWith(message, code, 'req-failed')
+      expect(complete).not.toHaveBeenCalled()
+      expect(source.closed).toBe(true)
+    }
+  )
+
+  test('reports the output limit from an incomplete response', async () => {
+    const source = new FakeStreamSource()
+    openSource.mockReturnValueOnce(source)
+    const { sendStreamRequest } = createPlaygroundStream('responses')
+    const complete = vi.fn()
+    const fail = vi.fn()
+    await sendStreamRequest(payload, noopCallbacks.onUpdate, complete, fail)
+    source.emit('open', undefined, 200, {
+      'x-oneapi-request-id': ['req-short'],
+    })
+    source.emit(
+      'response.incomplete',
+      '{"response":{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"}}}'
+    )
+    expect(complete).toHaveBeenCalledExactlyOnceWith({
+      requestId: 'req-short',
+      finishReason: 'length',
+    })
+    expect(fail).not.toHaveBeenCalled()
+  })
+})
+
 describe('latest-wins stream request coordination', () => {
+  test('keeps the finish reason and request ID through the final empty stream chunk', async () => {
+    const source = new FakeStreamSource()
+    const controller = createStreamRequestController({
+      getHeaders: async () => ({}),
+      createSource: () => source,
+      setStreaming: () => undefined,
+    })
+    const completed: unknown[] = []
+    await controller.send(payload, {
+      ...noopCallbacks,
+      onComplete: (info) => completed.push(info),
+    })
+    source.emit('open', undefined, 200, {
+      'x-oneapi-request-id': ['req-scene'],
+    })
+    source.emit('message', '{"choices":[{"finish_reason":"length"}]}')
+    source.emit('message', '{"choices":[]}')
+    expect(completed).toEqual([])
+    source.emit('message', '[DONE]')
+    expect(completed).toEqual([
+      { requestId: 'req-scene', finishReason: 'length' },
+    ])
+  })
+
+  test.each([
+    [0, 'Connection closed'],
+    [502, 'HTTP 502'],
+    [503, 'HTTP 503'],
+  ] as const)(
+    'reports transport status %s without leaking an HTML response into the editor',
+    async (status, message) => {
+      const source = new FakeStreamSource()
+      openSource.mockReturnValueOnce(source)
+      const fail = vi.fn()
+      await createPlaygroundStream('responses').sendStreamRequest(
+        payload,
+        noopCallbacks.onUpdate,
+        noopCallbacks.onComplete,
+        fail
+      )
+      source.emit('error', status ? '<html>Unavailable</html>' : '', status)
+      expect(fail.mock.calls[0][0]).toBe(message)
+      expect(source.closed).toBe(true)
+    }
+  )
+
   test('reports an HTTP timeout even when the gateway returns HTML', async () => {
     const source = new FakeStreamSource()
     const errors: string[] = []

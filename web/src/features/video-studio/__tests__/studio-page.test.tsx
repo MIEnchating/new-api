@@ -40,6 +40,10 @@ import { AnimationGallery, MyAnimations } from '../components/animation-gallery'
 import { VideoStudio } from '../index'
 import type { PublishedAnimation } from '../types'
 
+const captureKeyframes = vi.hoisted(() => vi.fn())
+vi.mock('../lib/keyframes', () => ({ captureKeyframes }))
+
+const streamProtocol = vi.hoisted(() => vi.fn())
 const playgroundApi = vi.hoisted(() => ({
   getUserGroups: vi.fn(),
   getUserModels: vi.fn(),
@@ -56,7 +60,10 @@ vi.mock('@/lib/api', () => ({ api: galleryApi }))
 
 vi.mock('../../playground/api', () => playgroundApi)
 vi.mock('../../playground/hooks/use-stream-request', () => ({
-  createChatStream: () => playgroundApi,
+  createPlaygroundStream: (protocol: string) => {
+    streamProtocol(protocol)
+    return playgroundApi
+  },
 }))
 vi.mock('@/components/model-group-selector', () => ({
   ModelGroupSelector: () => <div aria-label='Selected model' role='group' />,
@@ -65,6 +72,8 @@ vi.mock('@/components/model-group-selector', () => ({
 afterEach(() => vi.unstubAllGlobals())
 
 beforeEach(() => {
+  streamProtocol.mockClear()
+  captureKeyframes.mockReset()
   galleryApi.get.mockReset()
   playgroundApi.sendStreamRequest.mockReset()
   playgroundApi.stopStream.mockReset()
@@ -99,19 +108,104 @@ function streamCode(content: string) {
   }
 }
 
-function renderStudio() {
+function renderStudio(autoGuide = false) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
 
   const studio = (userId = 1) => (
     <QueryClientProvider client={queryClient}>
-      <VideoStudio userId={userId} onShowWorks={vi.fn()} />
+      <VideoStudio
+        key={userId}
+        userId={userId}
+        onShowWorks={vi.fn()}
+        autoGuide={autoGuide}
+      />
     </QueryClientProvider>
   )
   const view = render(studio())
   return { view, studio, queryClient }
 }
+
+it('walks through the studio without generating anything and remembers completion per user', async () => {
+  localStorage.clear()
+  const user = userEvent.setup()
+  const { view, studio } = renderStudio(true)
+  const guide = await screen.findByRole('dialog', { name: 'Create animation' })
+  const click = (name: string) =>
+    user.click(within(guide).getByRole('button', { name }))
+  expect(within(guide).getByRole('button', { name: 'Previous' })).toBeDisabled()
+  await click('Next')
+  expect(guide).toHaveAccessibleName('Text model')
+  await click('Previous')
+  expect(guide).toHaveAccessibleName('Create animation')
+  for (const name of [
+    'Text model',
+    'Reasoning level',
+    'Generate preview',
+    'Preview',
+    'My animations',
+  ]) {
+    await click('Next')
+    expect(guide).toHaveAccessibleName(name)
+  }
+  await click('Done')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(playgroundApi.sendStreamRequest).not.toHaveBeenCalled()
+  view.rerender(<div />)
+  view.rerender(studio())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  view.rerender(studio(2))
+  expect(
+    await screen.findByRole('dialog', { name: 'Create animation' })
+  ).toBeVisible()
+})
+
+it('keeps the guide centered when the highlighted control moves without resizing', async () => {
+  const user = userEvent.setup()
+  renderStudio()
+  const effort = screen.getByRole('combobox', { name: 'Reasoning level' })
+  const bounds = vi
+    .spyOn(effort, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect(200, 308, 120, 40))
+  await user.click(screen.getByRole('button', { name: 'Quick tour' }))
+  const guide = within(await screen.findByRole('dialog'))
+  await user.click(guide.getByRole('button', { name: 'Next' }))
+  await user.click(guide.getByRole('button', { name: 'Next' }))
+  const highlight = document.querySelector(
+    '[data-slot="studio-guide-highlight"]'
+  )
+  expect(highlight).toHaveStyle({
+    left: '195px',
+    top: '303px',
+    width: '130px',
+    height: '50px',
+  })
+  bounds.mockReturnValue(new DOMRect(188, 300, 120, 40))
+  await waitFor(() =>
+    expect(highlight).toHaveStyle({ left: '183px', top: '295px' })
+  )
+  await user.keyboard('{Escape}')
+  expect(highlight).not.toBeInTheDocument()
+})
+
+it('lets users skip and reopen the tour without replacing their prompt', async () => {
+  localStorage.clear()
+  const user = userEvent.setup()
+  const { view, studio } = renderStudio(true)
+  await user.click(await screen.findByRole('button', { name: 'Skip tour' }))
+  view.rerender(<div />)
+  view.rerender(studio())
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await user.type(screen.getByRole('textbox'), 'A wave')
+  await user.click(screen.getByRole('button', { name: 'Quick tour' }))
+  expect(
+    await screen.findByRole('dialog', { name: 'Create animation' })
+  ).toBeVisible()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByRole('textbox')).toHaveValue('A wave')
+})
 
 it('previews the 30-second ECLIPSE sample with music and scenes before any model call', async () => {
   const user = userEvent.setup()
@@ -382,12 +476,16 @@ it('stacks the editor and preview on small screens and gives the desktop preview
   renderStudio()
   const editor = screen.getByRole('textbox')
   const preview = screen.getByTitle('Animated storyboard preview')
-  const workspace = editor.closest('.grid')
+  const workspace = screen.getByRole('region', { name: 'Animation workspace' })
   expect(workspace).toContainElement(preview)
   expect(workspace).toHaveClass(
-    'lg:grid-cols-[minmax(320px,0.72fr)_minmax(0,1.28fr)]'
+    'lg:grid-cols-[minmax(20rem,0.72fr)_minmax(0,1.28fr)]',
+    'xl:grid-cols-[minmax(24rem,0.72fr)_minmax(0,1.28fr)]',
+    'flex-1'
   )
+  expect(workspace).not.toHaveClass('rounded-2xl', 'border')
   expect(workspace?.className).not.toMatch(/(?:^|\s)(?:sm:|md:)?grid-cols-/)
+  expect(editor).toHaveClass('lg:min-h-36', 'rounded-xl')
   const player = screen.getByRole('group', { name: 'Video player' })
   expect(player).toContainElement(preview)
   expect(player).toContainElement(
@@ -409,11 +507,11 @@ it('sends the prompt to the selected text model and uses a sandboxed preview fra
     name: 'What should the video show?',
   })
   const effort = screen.getByRole('combobox', { name: 'Reasoning level' })
-  expect(effort).toHaveTextContent('Off')
+  expect(effort).toHaveTextContent('Low')
   await user.click(effort)
-  expect(screen.queryByRole('option', { name: 'Default' })).toBeNull()
-  expect(screen.getByRole('option', { name: 'Off' })).toBeVisible()
-  expect(screen.getByRole('option', { name: 'Minimal' })).toBeVisible()
+  expect(screen.getAllByRole('option').map((item) => item.textContent)).toEqual(
+    ['Low', 'Medium', 'High', 'Extra high', 'Max']
+  )
   await user.keyboard('{Escape}')
   expect(prompt).toHaveClass('field-sizing-fixed', 'resize-y')
   await user.type(prompt, 'A silver shape unfolds into a luminous flower.')
@@ -447,7 +545,7 @@ it('sends the prompt to the selected text model and uses a sandboxed preview fra
 
   expect(playgroundApi.sendStreamRequest.mock.calls[0][0]).toHaveProperty(
     'reasoning_effort',
-    'none'
+    'low'
   )
   const systemPrompt =
     playgroundApi.sendStreamRequest.mock.calls[0][0].messages[0].content
@@ -461,6 +559,81 @@ it('sends the prompt to the selected text model and uses a sandboxed preview fra
   ).toBeVisible()
   expect(await screen.findByRole('button', { name: 'Download' })).toBeVisible()
   expect(screen.queryByText('Sample animation preview')).not.toBeInTheDocument()
+})
+
+it.each(['claude-fable-5', 'gpt-6.3-astra'])(
+  'sends the highest selectable reasoning effort for %s and shows it on the work',
+  async (model) => {
+    const user = userEvent.setup()
+    playgroundApi.getUserModels.mockResolvedValue([
+      { label: model, value: model },
+    ])
+    renderStudio()
+    await user.click(screen.getByRole('button', { name: 'Try an example' }))
+    await user.click(screen.getByRole('combobox', { name: 'Reasoning level' }))
+    expect(screen.getAllByRole('option')).toHaveLength(5)
+    await user.click(screen.getByRole('option', { name: 'Max' }))
+    await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+    await screen.findByRole('button', { name: 'Show generated code' })
+    expect(playgroundApi.sendStreamRequest.mock.calls[0][0]).toMatchObject({
+      model,
+      reasoning_effort: 'max',
+    })
+    expect(
+      screen.getByRole('group', { name: 'Video player' })
+    ).toHaveTextContent('Max')
+  }
+)
+
+it.each([
+  ['openai/GPT-6.3-astra', 'responses'],
+  ['anthropic/claude-opus-5-6', 'messages'],
+  ['custom-other', 'chat'],
+])(
+  'selects the native protocol for %s without changing the model ID',
+  async (model, protocol) => {
+    playgroundApi.getUserModels.mockResolvedValue([
+      { label: model, value: model },
+    ])
+    renderStudio()
+    fireEvent.click(screen.getByRole('button', { name: 'Try an example' }))
+    const generate = screen.getByRole('button', { name: 'Generate preview' })
+    await waitFor(() => expect(generate).toBeEnabled())
+    fireEvent.click(generate)
+    await waitFor(() =>
+      expect(streamProtocol).toHaveBeenCalledExactlyOnceWith(protocol)
+    )
+    const request = playgroundApi.sendStreamRequest.mock.calls[0][0]
+    expect(request.model).toBe(model)
+    expect(request).not.toHaveProperty('protocol')
+  }
+)
+
+it('overrides automatic routing for an alias and resets the retry when switching protocol', async () => {
+  const user = userEvent.setup()
+  playgroundApi.getUserModels.mockResolvedValue([
+    { label: 'custom', value: 'custom' },
+  ])
+  playgroundApi.sendStreamRequest.mockImplementationOnce(
+    (_request, _update, _complete, fail) => fail('HTTP 504')
+  )
+  renderStudio()
+  await user.click(screen.getByRole('checkbox', { name: /Auto-recover/ }))
+  await user.click(screen.getByRole('button', { name: 'Try an example' }))
+  const protocol = screen.getByRole('combobox', { name: 'API protocol' })
+  await user.click(protocol)
+  await user.click(
+    await screen.findByRole('option', { name: 'Anthropic Messages' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  expect(streamProtocol).toHaveBeenLastCalledWith('messages')
+  await screen.findByRole('button', { name: /Retry from/ })
+  await user.click(protocol)
+  await user.click(
+    await screen.findByRole('option', { name: 'OpenAI Responses' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  expect(streamProtocol).toHaveBeenLastCalledWith('responses')
 })
 
 it('keeps the submitted group, model and reasoning effort on the work when the next settings change', async () => {
@@ -585,7 +758,7 @@ it.each(['', 'Night sky'])(
     })
     expect(form.get('title')).toBe(inputTitle)
     expect(form.get('model')).toBe('claude-opus-5-5')
-    expect(form.get('effort')).toBe('none')
+    expect(form.get('effort')).toBe('low')
   }
 )
 
@@ -786,6 +959,109 @@ it('keeps management in the studio and lets authors hide and restore a work with
   expect(playgroundApi.sendStreamRequest).not.toHaveBeenCalled()
 })
 
+it('only sends keyframes after consent, reviews the rendered revision and lets the author undo it', async () => {
+  const user = userEvent.setup()
+  const shared =
+    '// video-spec: {"width":960,"height":540,"durationSeconds":6,"fps":24,"audio":false,"scenes":[{"start":0,"title":"Dawn"},{"start":2,"title":"Sun"}]}\nfunction createShared(){return {}}'
+  for (const file of [
+    shared,
+    'function renderScene(){ /* dawn */ }',
+    'function renderScene(){ /* sun */ }',
+    'function renderScene(){ /* revised */ }',
+    'KEEP',
+  ]) {
+    playgroundApi.sendStreamRequest.mockImplementationOnce(streamCode(file))
+  }
+  captureKeyframes
+    .mockResolvedValueOnce([{ time: 3, url: 'data:image/jpeg;base64,AA==' }])
+    .mockResolvedValueOnce([{ time: 3, url: 'data:image/jpeg;base64,AQ==' }])
+  renderStudio()
+  await user.click(screen.getByRole('button', { name: 'Try an example' }))
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const frame = (await screen.findByTitle(
+    'Animated storyboard preview'
+  )) as HTMLIFrameElement
+  for (const type of ['ready', 'preview-ready']) {
+    fireEvent(
+      window,
+      new MessageEvent('message', {
+        origin: 'null',
+        source: frame.contentWindow,
+        data: { source: 'video-studio-sandbox', type, compileId: 1 },
+      })
+    )
+  }
+  await user.click(screen.getByRole('button', { name: /Sun/ }))
+  await user.click(screen.getByRole('button', { name: 'Optimize scene' }))
+  const dialog = within(await screen.findByRole('alertdialog'))
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(3)
+  expect(captureKeyframes).not.toHaveBeenCalled()
+  await user.click(dialog.getByRole('button', { name: 'Continue' }))
+  const undo = await screen.findByRole('button', { name: 'Undo changes' })
+  expect(captureKeyframes).toHaveBeenCalledTimes(2)
+  expect(captureKeyframes.mock.calls[1][0].files.scenes[1]).toContain('revised')
+  const [original, revised] = playgroundApi.sendStreamRequest.mock.calls
+    .slice(3)
+    .map(([payload]) => JSON.stringify(payload.messages))
+  expect(original).toContain('data:image/jpeg;base64,AA==')
+  expect(original).toContain('/* sun */')
+  expect(original).not.toContain('/* dawn */')
+  expect(revised).toContain('data:image/jpeg;base64,AQ==')
+  expect(revised).toContain('/* revised */')
+  await user.click(undo)
+  expect(screen.queryByRole('button', { name: 'Undo changes' })).toBeNull()
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(5)
+})
+
+it('previews 4K at 1080p and downloads a selected resolution and frame rate without regenerating', async () => {
+  const user = userEvent.setup()
+  playgroundApi.sendStreamRequest.mockImplementationOnce(
+    streamCode(
+      '// video-spec: {"durationSeconds":8,"fps":60,"width":3840,"height":2160}\nfunction renderFrame(ctx,time,width,height){}'
+    )
+  )
+  renderStudio()
+  await user.click(screen.getByRole('button', { name: 'Try an example' }))
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const frame = (await screen.findByTitle(
+    'Animated storyboard preview'
+  )) as HTMLIFrameElement
+  if (!frame.contentWindow) throw new Error('Sandbox did not mount')
+  const post = vi.spyOn(frame.contentWindow, 'postMessage')
+  for (const type of ['ready', 'preview-ready']) {
+    fireEvent(
+      window,
+      new MessageEvent('message', {
+        origin: 'null',
+        source: frame.contentWindow,
+        data: { source: 'video-studio-sandbox', type, compileId: 1 },
+      })
+    )
+  }
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'compile',
+      spec: expect.objectContaining({ width: 1920, height: 1080 }),
+    }),
+    '*'
+  )
+  await user.click(screen.getByRole('button', { name: 'Download settings' }))
+  await user.click(screen.getByRole('combobox', { name: 'Resolution' }))
+  await user.click(await screen.findByRole('option', { name: /2K/ }))
+  await user.click(screen.getByRole('combobox', { name: 'Frame rate' }))
+  await user.click(await screen.findByRole('option', { name: /30 fps/ }))
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: 'Download' }))
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: 'render',
+      spec: expect.objectContaining({ width: 2560, height: 1440, fps: 30 }),
+    }),
+    '*'
+  )
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledOnce()
+})
+
 it('replaces the preview with one playable file and restores the preview on a new generation', async () => {
   const user = userEvent.setup()
   vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:studio-file')
@@ -930,6 +1206,7 @@ it('distinguishes a thinking-only timeout from a retry without any model output'
   const user = userEvent.setup()
   playgroundApi.sendStreamRequest.mockResolvedValue(undefined)
   renderStudio()
+  await user.click(screen.getByRole('checkbox', { name: /Auto-recover/ }))
   await user.click(screen.getByRole('button', { name: 'Try an example' }))
   await user.click(screen.getByRole('button', { name: 'Generate preview' }))
   const [, update, , fail] = playgroundApi.sendStreamRequest.mock.calls[0]
@@ -953,6 +1230,211 @@ it('distinguishes a thinking-only timeout from a retry without any model output'
   expect(retryError).not.toHaveTextContent('req-plan')
 })
 
+it('offers a model-default retry only after an adaptive thinking rejection and keeps the selected effort for new projects', async () => {
+  const user = userEvent.setup()
+  playgroundApi.getUserModels.mockResolvedValue([
+    { label: 'claude-opus-5-6', value: 'claude-opus-5-6' },
+  ])
+  playgroundApi.sendStreamRequest
+    .mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(
+      streamCode(
+        '// video-spec: {"width":960,"height":540,"durationSeconds":6,"fps":24,"audio":false,"scenes":[{"start":0,"title":"Dawn"}]}'
+      )
+    )
+    .mockImplementationOnce(streamCode('function renderScene(ctx){ctx.fill()}'))
+  renderStudio()
+  await user.type(screen.getByRole('textbox'), 'Dawn')
+  const effort = screen.getByRole('combobox', { name: 'Reasoning level' })
+  await user.click(effort)
+  await user.click(await screen.findByRole('option', { name: 'High' }))
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const [request, , , fail] = playgroundApi.sendStreamRequest.mock.calls[0]
+  expect(request.reasoning_effort).toBe('high')
+  await act(async () =>
+    fail(
+      '"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.',
+      'invalid_request_error',
+      'req-thinking'
+    )
+  )
+  const error = await screen.findByRole('alert')
+  expect(error).toHaveTextContent('adaptive thinking')
+  expect(error).toHaveTextContent('req-thinking')
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledOnce()
+  await user.click(
+    screen.getByRole('button', { name: 'Retry with model defaults' })
+  )
+  const player = await screen.findByRole('group', { name: 'Video player' })
+  expect(player).toHaveTextContent('Default')
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(3)
+  for (const [retry] of playgroundApi.sendStreamRequest.mock.calls.slice(1)) {
+    expect(retry).not.toHaveProperty('reasoning_effort')
+    expect(retry.model).toBe('claude-opus-5-6')
+  }
+  expect(effort).toHaveTextContent('High')
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  expect(
+    playgroundApi.sendStreamRequest.mock.calls[3][0].reasoning_effort
+  ).toBe('high')
+})
+
+it('explains a syntax error and sends only the failed scene for correction on explicit retry', async () => {
+  const user = userEvent.setup()
+  const plan =
+    '// video-spec: {"width":960,"height":540,"durationSeconds":6,"fps":24,"audio":false,"scenes":[{"start":0,"title":"Dawn"},{"start":2,"title":"Sun"}]}'
+  const bad = 'function renderScene(ctx){\nconst x = ;\n}'
+  playgroundApi.sendStreamRequest
+    .mockImplementationOnce(streamCode(plan))
+    .mockImplementationOnce(streamCode('function renderScene(){ /* first */ }'))
+    .mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(streamCode('function renderScene(ctx){ctx.fill()}'))
+  renderStudio()
+  await user.type(screen.getByRole('textbox'), 'Dawn')
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  await screen.findByText('scenes/02.js')
+  const [, update, complete] = playgroundApi.sendStreamRequest.mock.calls[2]
+  await act(async () => {
+    update('reasoning', 'private thought')
+    update('content', bad)
+    complete({ requestId: 'req-second', finishReason: 'stop' })
+  })
+  const error = await screen.findByRole('alert')
+  expect(error).toHaveTextContent('scenes/02.js:2:11')
+  expect(error).toHaveTextContent('req-second')
+  expect(error).not.toHaveTextContent(bad)
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(3)
+  await user.click(screen.getByRole('button', { name: /Retry from .*02\.js/ }))
+  await screen.findByRole('button', { name: 'Show generated code' })
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(4)
+  const retry = playgroundApi.sendStreamRequest.mock.calls[3][0].messages
+  expect(retry.at(-2)).toEqual({ role: 'assistant', content: bad })
+  expect(retry.at(-1).content).toContain('2:11')
+  expect(JSON.stringify(retry)).not.toMatch(/private thought|first \*\//)
+})
+
+it('resumes a truncated fourth scene and writes the score without repeating the finished files', async () => {
+  const user = userEvent.setup()
+  playgroundApi.getUserModels.mockResolvedValue([
+    { label: 'gpt-6.3-astra', value: 'gpt-6.3-astra' },
+  ])
+  const plan =
+    '// video-spec: {"width":960,"height":540,"durationSeconds":15,"fps":24,"audio":true,"scenes":[{"start":0,"title":"A"},{"start":3,"title":"B"},{"start":7,"title":"C"},{"start":11,"title":"D"}]}'
+  const partial =
+    'function renderScene(ctx){\n  const color = "blue";\n  ctx.fillSty'
+  playgroundApi.sendStreamRequest.mockImplementationOnce(streamCode(plan))
+  for (let i = 0; i < 3; i++) {
+    playgroundApi.sendStreamRequest.mockImplementationOnce(
+      streamCode('function renderScene(){}')
+    )
+  }
+  playgroundApi.sendStreamRequest
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(streamCode('function composeAudio(note){}'))
+  renderStudio()
+  await user.type(screen.getByRole('textbox'), 'Dawn')
+  await user.click(screen.getByRole('combobox', { name: 'Reasoning level' }))
+  await user.click(await screen.findByRole('option', { name: 'High' }))
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  await screen.findByText('scenes/04.js')
+  const [request, write, finish] = playgroundApi.sendStreamRequest.mock.calls[4]
+  expect(request.max_tokens).toBe(32768)
+  await act(async () => {
+    write('reasoning', 'private thought')
+    write('content', partial)
+    finish({ finishReason: 'length', requestId: 'req-cut' })
+  })
+  expect(screen.getByRole('status')).toHaveTextContent(/Resuming scenes\/04.js/)
+  const [resume, add, done] = playgroundApi.sendStreamRequest.mock.calls[5]
+  expect(resume).toMatchObject({
+    model: 'gpt-6.3-astra',
+    group: 'default',
+    reasoning_effort: 'high',
+  })
+  expect(resume.messages.at(-2)).toEqual({
+    role: 'assistant',
+    content: partial,
+  })
+  expect(JSON.stringify(resume)).not.toContain('private thought')
+  await act(async () => {
+    add('content', 'ctx.fillStyle = color;\n}')
+    done({ finishReason: 'stop' })
+  })
+  expect(
+    await screen.findByRole('button', { name: 'Show generated code' })
+  ).toBeVisible()
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(7)
+  expect(
+    playgroundApi.sendStreamRequest.mock.calls[6][0].messages.at(-1).content
+  ).toContain('audio.js')
+  expect(streamProtocol).toHaveBeenCalledExactlyOnceWith('responses')
+})
+
+it('backs off on a gateway timeout and stops at two extra requests, keeping the last request ID', async () => {
+  playgroundApi.sendStreamRequest.mockResolvedValue(undefined)
+  renderStudio()
+  fireEvent.click(screen.getByRole('button', { name: 'Try an example' }))
+  const generate = screen.getByRole('button', { name: 'Generate preview' })
+  await waitFor(() => expect(generate).toBeEnabled())
+  fireEvent.click(generate)
+  vi.useFakeTimers()
+  try {
+    for (let i = 0; i < 3; i++) {
+      const [request, , , fail] = playgroundApi.sendStreamRequest.mock.calls[i]
+      expect(request).toEqual(playgroundApi.sendStreamRequest.mock.calls[0][0])
+      await act(async () => fail('HTTP 504', undefined, `req-${i}`))
+      expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(i + 1)
+      await act(async () => vi.advanceTimersByTimeAsync(1000 * 2 ** i))
+    }
+    expect(playgroundApi.sendStreamRequest).toHaveBeenCalledTimes(3)
+    expect(screen.getByRole('alert')).toHaveTextContent('req-2')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('cancels pending automatic recovery when the user stops after a stream disconnect', async () => {
+  playgroundApi.sendStreamRequest.mockResolvedValue(undefined)
+  renderStudio()
+  fireEvent.click(screen.getByRole('button', { name: 'Try an example' }))
+  const generate = screen.getByRole('button', { name: 'Generate preview' })
+  await waitFor(() => expect(generate).toBeEnabled())
+  fireEvent.click(generate)
+  vi.useFakeTimers()
+  try {
+    await act(async () =>
+      playgroundApi.sendStreamRequest.mock.calls[0][3]('Connection closed')
+    )
+    expect(screen.getByRole('status')).toHaveTextContent('Retrying shared.js')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await act(async () => vi.advanceTimersByTimeAsync(10000))
+    expect(playgroundApi.sendStreamRequest).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('reports the model output limit even when a partial file looks valid', async () => {
+  const user = userEvent.setup()
+  playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
+  renderStudio()
+  await user.click(screen.getByRole('checkbox', { name: /Auto-recover/ }))
+  await user.type(screen.getByRole('textbox'), 'Sun')
+  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+  const [, update, complete] = playgroundApi.sendStreamRequest.mock.calls[0]
+  await act(async () => {
+    update(
+      'content',
+      '// video-spec: {"width":960,"height":540,"durationSeconds":6,"fps":24,"scenes":[{"start":0,"title":"Dawn"}]}'
+    )
+    complete({ finishReason: 'length' })
+  })
+  expect(await screen.findByRole('alert')).toHaveTextContent('output limit')
+  expect(playgroundApi.sendStreamRequest).toHaveBeenCalledOnce()
+})
+
 it('retries only the unfinished scene and score after a 504 when the request is unchanged', async () => {
   const user = userEvent.setup()
   const plan =
@@ -962,6 +1444,7 @@ it('retries only the unfinished scene and score after a 504 when the request is 
     .mockImplementationOnce(streamCode('function renderScene(ctx){}'))
     .mockResolvedValueOnce(undefined)
   const { view, studio } = renderStudio()
+  await user.click(screen.getByRole('checkbox', { name: /Auto-recover/ }))
   await user.type(screen.getByRole('textbox'), 'Dawn')
   await user.click(screen.getByRole('button', { name: 'Generate preview' }))
   await screen.findByText('scenes/02.js')
@@ -1555,6 +2038,9 @@ it.each(['gallery', 'review', 'mine'] as const)(
         })
       )
     })
+    expect(
+      screen.getByRole('button', { name: 'Download settings' })
+    ).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled()
   }
 )

@@ -1,6 +1,7 @@
 package router
 
 import (
+	"bytes"
 	"encoding/base64"
 	"go/ast"
 	"go/parser"
@@ -147,7 +148,7 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 	}
 	for key := range panel {
 		assert.Equal(t, 1, declared[key], "panel route %s must be declared exactly once", key)
-		if strings.Contains(key, " /api/animation-gallery") {
+		if strings.Contains(key, " /api/animation-gallery") || strings.HasPrefix(key, "POST /pg/") {
 			rule, ok := middleware.AccessTokenRouteRule(key)
 			require.True(t, ok, key)
 			assert.Equal(t, "session", rule.Kind(), key)
@@ -276,6 +277,132 @@ func TestModelDetectionRequiresDashboardSession(t *testing.T) {
 			assert.Contains(t, recorder.Body.String(), "SECURITY_PROOF_REQUIRED")
 		}
 	}
+}
+
+func TestPlaygroundResponsesRequiresSessionAndRelaysNativeEvents(t *testing.T) {
+	testPlaygroundStream(t, "responses", constant.ChannelTypeOpenAI, map[string]any{
+		"model": "gpt-4o", "instructions": "Write a scene", "input": "Draw a moon", "stream": true,
+	},
+		func(w http.ResponseWriter, body map[string]any) {
+			assert.Equal(t, "Write a scene", body["instructions"])
+			assert.NotContains(t, body, "messages")
+			_, _ = w.Write([]byte(
+				"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"function renderScene(){}\"}\n\n" +
+					"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_scene\",\"status\":\"completed\",\"usage\":{\"input_tokens\":12,\"output_tokens\":5,\"total_tokens\":17}}}\n\n",
+			))
+		}, "response.output_text.delta", "response.completed")
+}
+
+func TestPlaygroundMessagesUsesSessionGroupAndNativeThinking(t *testing.T) {
+	testPlaygroundStream(t, "messages", constant.ChannelTypeAnthropic, map[string]any{
+		"model": "claude-opus-4-7", "system": "Write a scene", "stream": true, "max_tokens": 8192,
+		"messages": []map[string]string{{"role": "user", "content": "Moon"}},
+		"thinking": map[string]string{"type": "adaptive"}, "output_config": map[string]string{"effort": "high"},
+	},
+		func(w http.ResponseWriter, body map[string]any) {
+			assert.Equal(t, "Write a scene", body["system"])
+			assert.Equal(t, map[string]any{"type": "adaptive"}, body["thinking"])
+			assert.Equal(t, map[string]any{"effort": "high"}, body["output_config"])
+			assert.NotContains(t, body, "reasoning_effort")
+			_, _ = w.Write([]byte(`event: message_start
+data: {"type":"message_start","message":{"id":"msg_1","model":"claude-opus-4-7","role":"assistant","usage":{"input_tokens":10}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"function renderScene(){}"}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`))
+		}, "content_block_delta", "message_stop")
+}
+
+func testPlaygroundStream(t *testing.T, endpoint string, channelType int, payload map[string]any, respond func(http.ResponseWriter, map[string]any), delta, terminal string) {
+	t.Helper()
+	setupRelayRouterTestDB(t)
+	require.NoError(t, i18n.Init())
+	ratio_setting.InitRatioSettings()
+	originalTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = originalTimeout })
+	require.NoError(t, model.DB.AutoMigrate(
+		&model.UserSession{}, &model.UserAccessToken{}, &model.AuditLog{},
+		&model.Channel{}, &model.Log{}, &model.Option{}, &model.SystemTask{},
+		&model.UserSubscription{}, &model.SubscriptionPreConsumeRecord{},
+	))
+	user := model.User{Username: "studio-user", AffCode: "studio-user", Role: common.RoleCommonUser, Group: "default", Status: common.UserStatusEnabled, Quota: 1000000}
+	require.NoError(t, model.DB.Create(&user).Error)
+	session, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "studio-test")
+	require.NoError(t, err)
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	pat := model.AccessTokenPrefix + suffix
+	token := model.UserAccessToken{Name: "studio-pat", TokenHash: model.AccessTokenFingerprint(pat), TokenHint: model.AccessTokenHint(pat)}
+	require.NoError(t, token.SetScopes([]string{"profile:read"}))
+	require.NoError(t, model.CreateUserAccessToken(user.Id, &token, service.AccessTokenMaxPerUser))
+
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/v1/"+endpoint, r.URL.Path)
+		var body map[string]any
+		if !assert.NoError(t, common.DecodeJson(r.Body, &body)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		assert.Equal(t, true, body["stream"])
+		assert.NotContains(t, body, "group")
+		w.Header().Set("Content-Type", "text/event-stream")
+		respond(w, body)
+	}))
+	t.Cleanup(upstream.Close)
+	channel := model.Channel{
+		Name: "studio-" + endpoint, Type: channelType, Status: common.ChannelStatusEnabled,
+		Group: "default", Models: payload["model"].(string), Key: "studio-fixture", BaseURL: &upstream.URL,
+	}
+	require.NoError(t, channel.Insert())
+	service.InitHttpClient()
+	engine := gin.New()
+	SetRelayRouter(engine)
+
+	serve := func(credential, group string) *httptest.ResponseRecorder {
+		t.Helper()
+		payload["group"] = group
+		body, err := common.Marshal(payload)
+		require.NoError(t, err)
+		request := httptest.NewRequest(http.MethodPost, "/pg/"+endpoint, bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		if credential != "" {
+			request.Header.Set("Authorization", "Bearer "+credential)
+		}
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		return recorder
+	}
+
+	assert.Equal(t, http.StatusUnauthorized, serve("", "default").Code)
+	assert.Equal(t, http.StatusForbidden, serve(pat, "default").Code)
+	forbidden := serve(session.AccessToken, "inaccessible")
+	assert.Equal(t, http.StatusForbidden, forbidden.Code, forbidden.Body.String())
+	require.Zero(t, upstreamCalls.Load())
+
+	response := serve(session.AccessToken, "default")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Contains(t, response.Header().Get("Content-Type"), "text/event-stream")
+	assert.Contains(t, response.Body.String(), "event: "+delta+"\n")
+	assert.Contains(t, response.Body.String(), "function renderScene(){}")
+	assert.Contains(t, response.Body.String(), "event: "+terminal+"\n")
+	assert.EqualValues(t, 1, upstreamCalls.Load())
+
+	revoked, err := model.RevokeUserSession(user.Id, session.Session.SID, "studio-test")
+	require.NoError(t, err)
+	require.True(t, revoked)
+	assert.Equal(t, http.StatusUnauthorized, serve(session.AccessToken, "default").Code)
+	assert.EqualValues(t, 1, upstreamCalls.Load())
 }
 
 func TestModelDetectionUsesAccountRelayAndSessionBoundSamples(t *testing.T) {

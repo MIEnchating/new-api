@@ -24,12 +24,30 @@ import {
 } from '../layout'
 
 describe('model group selector layout', () => {
-  test('keeps group options at a fixed height and aligned to the top', () => {
+  test('keeps short groups compact but lets long names wrap without overlapping the next row', () => {
     const groupScrollClasses =
       modelGroupSelectorLayoutClasses.groupScroll.split(' ')
 
-    expect(groupScrollClasses.includes('auto-rows-[2rem]')).toBeTruthy()
-    expect(groupScrollClasses.includes('content-start')).toBeTruthy()
+    expect(groupScrollClasses).toContain('auto-rows-max')
+    expect(groupScrollClasses).toContain('content-start')
+    const label = modelGroupSelectorLayoutClasses.groupLabel.split(' ')
+    expect(label).toContain('wrap-anywhere')
+    expect(label).not.toContain('truncate')
+  })
+
+  test('positions rows relative to the group scroller when opening a long list', () => {
+    const classes = modelGroupSelectorLayoutClasses.groupScroll.split(' ')
+    expect(classes).toContain('relative')
+    expect(classes).toContain('overflow-y-auto')
+  })
+
+  test('keeps mobile groups above a separately scrollable model list', () => {
+    const layout = modelGroupSelectorLayoutClasses.mobileContent.split(' ')
+    expect(layout).toContain('grid-rows-[auto_minmax(0,1fr)]')
+    expect(layout).toContain('h-full')
+    expect(modelGroupSelectorLayoutClasses.modelList.split(' ')).toContain(
+      'relative'
+    )
   })
 
   test('centers the selected group inside its own scroll container', () => {

@@ -54,6 +54,18 @@ export default defineConfig(({ envMode }) => {
       },
     },
     source: {
+      define: {
+        'import.meta.env.VITE_ANIMATION_GSAP': JSON.stringify(
+          process.env.VITE_ANIMATION_GSAP ??
+            env.rawPublicVars.VITE_ANIMATION_GSAP ??
+            'true'
+        ),
+      },
+      // Include the worker distributions in Rsbuild's ?raw rule. Running
+      // these modules on the host would leave the isolated worker without them.
+      include: [
+        /node_modules[\\/](?:three[\\/]build[\\/]three\.cjs|gsap[\\/]dist[\\/]gsap\.min\.js)$/,
+      ],
       entry: {
         index: './src/main.tsx',
       },

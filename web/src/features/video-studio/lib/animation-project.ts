@@ -119,7 +119,7 @@ function renderFrame(ctx, time, width, height) {
   while (index > 0 && time < starts[index]) index--
   const start = starts[index]
   const end = starts[index + 1] ?? ${spec.durationSeconds}
-  scenes[index](ctx, time, width, height, shared, time - start, end - start)
+  return scenes[index](ctx, time, width, height, shared, time - start, end - start)
 }
 ${
   files.audio
