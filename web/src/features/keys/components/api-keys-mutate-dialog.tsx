@@ -102,7 +102,7 @@ import {
   getTokenAutoGroups,
   getSmartRoutingTemplates,
 } from '../api'
-import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
+import { DEFAULT_GROUP, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
   canConfigureGroupRouteCooldown,
   getApiKeyFormSchema,
@@ -264,6 +264,10 @@ export function ApiKeysMutateDialog({
         ),
     [groupsRaw, groupMetrics, t]
   )
+  const groupSelectOptions = useMemo<ApiKeyGroupOption[]>(
+    () => [{ value: DEFAULT_GROUP, label: t('Follow user group') }, ...groups],
+    [groups, t]
+  )
   const routableGroups = useMemo(
     () => groups.filter((group) => group.value !== 'auto'),
     [groups]
@@ -390,6 +394,7 @@ export function ApiKeysMutateDialog({
     isUpdate && currentRow ? `update:${currentRow.id}` : 'create'
   const isFormInitialized = initializedTarget === formTarget
   const selectedGroup = form.watch('group')
+  const followUserGroup = form.watch('follow_user_group')
 
   // Clear stale selections after group permissions change; never pick for the user.
   useEffect(() => {
@@ -1304,10 +1309,19 @@ export function ApiKeysMutateDialog({
                             <FormControl>
                               <ApiKeyGroupCombobox
                                 inline
-                                options={groups}
-                                value={field.value}
+                                options={groupSelectOptions}
+                                value={
+                                  followUserGroup
+                                    ? DEFAULT_GROUP
+                                    : field.value || undefined
+                                }
                                 onValueChange={(group) => {
                                   field.onChange(group)
+                                  form.setValue(
+                                    'follow_user_group',
+                                    group === DEFAULT_GROUP,
+                                    { shouldDirty: true }
+                                  )
                                   form.setValue(
                                     'cross_group_retry',
                                     group === 'auto',

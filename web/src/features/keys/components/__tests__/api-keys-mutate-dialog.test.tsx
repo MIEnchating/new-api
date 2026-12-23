@@ -364,6 +364,24 @@ describe('API keys mutate dialog Auto group integration', () => {
     expect(createdPayloads[0]?.group).toBe('auto')
   })
 
+  test('reverts a concrete group to Follow user group without auto routing', async () => {
+    const createdPayloads: Array<Record<string, unknown>> = []
+    installApiFixtures(createdPayloads, false)
+    await renderCreateDialog(false)
+    fireEvent.click(screen.getByRole('option', { name: /Priority access/ }))
+    expect(screen.getByRole('status')).toHaveTextContent('vip')
+    fireEvent.click(screen.getByRole('option', { name: /Follow user group/ }))
+    expect(screen.getByRole('status')).toHaveTextContent('Follow user group')
+    changeInput(getControlByLabel('Name'), 'inherit')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(createdPayloads).toHaveLength(1))
+    expect(createdPayloads[0]).toMatchObject({
+      group: '',
+      follow_user_group: true,
+      cross_group_retry: false,
+    })
+  })
+
   test('inherits the root Auto order and sends an empty override for every batch-created key', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads, false)

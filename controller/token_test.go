@@ -21,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
@@ -791,6 +792,53 @@ func TestAddTokenRequiresGroup(t *testing.T) {
 	if !strings.Contains(response.Message, "请选择分组") {
 		t.Fatalf("expected group validation message, got %q", response.Message)
 	}
+}
+
+func TestTokenExplicitFollowUserGroup(t *testing.T) {
+	configureTokenAutoGroupsTest(t, "5", `["default","vip"]`)
+	user := setupTokenAutoGroupsControllerTest(t)
+	body := baseAutoTokenRequest("follow")
+	body["follow_user_group"] = true
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/", body, user.Id)
+	AddToken(ctx)
+	require.False(t, decodeAPIResponse(t, recorder).Success, "cannot also select auto")
+
+	body["group"] = ""
+	ctx, recorder = newAuthenticatedContext(t, http.MethodPost, "/api/token/", body, user.Id)
+	AddToken(ctx)
+	require.True(t, decodeAPIResponse(t, recorder).Success)
+	var saved model.Token
+	require.NoError(t, model.DB.Where("name = ?", "follow").First(&saved).Error)
+	assert.Empty(t, saved.Group)
+	assert.False(t, saved.CrossGroupRetry)
+
+	body["id"] = saved.Id
+	for _, batch := range []bool{false, true} {
+		require.NoError(t, model.DB.Model(&saved).Updates(map[string]any{
+			"group": "auto", "cross_group_retry": true, "auto_groups": `["vip"]`,
+		}).Error)
+		if batch {
+			updates := map[string]any{"group": "", "follow_user_group": true, "auto_groups": []string{}, "cross_group_retry": false, "group_route_config": "", "group_route_sticky": false}
+			ctx, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/batch", map[string]any{"ids": []int{saved.Id}, "updates": updates}, user.Id)
+			UpdateTokenBatch(ctx)
+		} else {
+			ctx, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", body, user.Id)
+			UpdateToken(ctx)
+		}
+		response := decodeAPIResponse(t, recorder)
+		require.True(t, response.Success, response.Message)
+		require.NoError(t, model.DB.First(&saved, saved.Id).Error)
+		assert.Empty(t, saved.Group)
+		assert.Empty(t, saved.AutoGroups)
+		assert.False(t, saved.CrossGroupRetry)
+		groups, err := service.TokenModelGroups(&saved, "vip")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"vip"}, groups)
+	}
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"vip":"VIP"}`))
+	ctx, recorder = newAuthenticatedContext(t, http.MethodPut, "/api/token/", body, user.Id)
+	UpdateToken(ctx)
+	assert.False(t, decodeAPIResponse(t, recorder).Success, "cannot select an unavailable account group")
 }
 
 func TestGetTokenKeyRequiresOwnershipAndReturnsFullKey(t *testing.T) {

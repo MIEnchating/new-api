@@ -39,7 +39,8 @@ func (input *tokenAutoGroupsInput) UnmarshalJSON(data []byte) error {
 
 type tokenRequest struct {
 	model.Token
-	AutoGroups tokenAutoGroupsInput `json:"auto_groups"`
+	FollowUserGroup bool                 `json:"follow_user_group"`
+	AutoGroups      tokenAutoGroupsInput `json:"auto_groups"`
 	// 指针区分“未传”和显式 false：新建时未传即开启，更新时未传则保留原值。
 	AllowUserQuotaQuery *bool   `json:"allow_user_quota_query"`
 	RoutingTemplateID   *string `json:"routing_template_id"`
@@ -158,7 +159,21 @@ func normalizeTokenGroupRouteConfigForUser(userID int, config string) (string, e
 	return normalized, nil
 }
 
-func normalizeTokenGroupForUser(userID int, group string) (string, error) {
+func normalizeTokenGroupForUser(userID int, group string, followUserGroup bool) (string, error) {
+	// Only an explicit selection may use the legacy account-group fallback.
+	if followUserGroup {
+		if group != "" {
+			return "", common.NewMessage("Invalid parameters")
+		}
+		userGroup, err := model.GetUserGroup(userID, false)
+		if err != nil {
+			return "", err
+		}
+		if !service.IsUserSelectableGroup(userGroup, userGroup) {
+			return "", fmt.Errorf("无权访问 %s 分组", userGroup)
+		}
+		return "", nil
+	}
 	group = strings.TrimSpace(group)
 	if group == "" {
 		return "", fmt.Errorf("请选择分组")
@@ -819,6 +834,10 @@ func AddToken(c *gin.Context) {
 	if request.RoutingTemplateID != nil {
 		token.RoutingTemplateID = *request.RoutingTemplateID
 	}
+	if request.FollowUserGroup && (token.RoutingTemplateID != "" || token.GroupRouteConfig != "") {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
 	if err := applyTokenRoutingTemplate(&token); err != nil {
 		common.ApiError(c, err)
 		return
@@ -850,7 +869,7 @@ func AddToken(c *gin.Context) {
 		token.Group = ""
 		token.CrossGroupRetry = false
 	} else {
-		token.Group, err = normalizeTokenGroupForUser(c.GetInt("id"), token.Group)
+		token.Group, err = normalizeTokenGroupForUser(c.GetInt("id"), token.Group, request.FollowUserGroup)
 		if err != nil {
 			common.ApiError(c, err)
 			return
@@ -992,6 +1011,10 @@ func UpdateToken(c *gin.Context) {
 		if request.RoutingTemplateID != nil {
 			token.RoutingTemplateID = *request.RoutingTemplateID
 		}
+		if request.FollowUserGroup && (token.RoutingTemplateID != "" || token.GroupRouteConfig != "") {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
 		if err := applyTokenRoutingTemplate(&token); err != nil {
 			common.ApiError(c, err)
 			return
@@ -1005,7 +1028,7 @@ func UpdateToken(c *gin.Context) {
 			token.Group = ""
 			token.CrossGroupRetry = false
 		} else {
-			token.Group, err = normalizeTokenGroupForUser(userId, token.Group)
+			token.Group, err = normalizeTokenGroupForUser(userId, token.Group, request.FollowUserGroup)
 			if err != nil {
 				common.ApiError(c, err)
 				return
@@ -1096,6 +1119,7 @@ type tokenBatchUpdateFields struct {
 	AllowIps            *string              `json:"allow_ips"`
 	AllowUserQuotaQuery *bool                `json:"allow_user_quota_query"`
 	Group               *string              `json:"group"`
+	FollowUserGroup     bool                 `json:"follow_user_group"`
 	CrossGroupRetry     *bool                `json:"cross_group_retry"`
 	GroupRouteConfig    *string              `json:"group_route_config"`
 	GroupRouteSticky    *bool                `json:"group_route_sticky"`
@@ -1177,7 +1201,11 @@ func UpdateTokenBatch(c *gin.Context) {
 	if patch.AllowUserQuotaQuery != nil {
 		updates["allow_user_quota_query"] = *patch.AllowUserQuotaQuery
 	}
-	if patch.Group != nil || patch.GroupRouteConfig != nil || patch.CrossGroupRetry != nil || patch.GroupRouteSticky != nil || patch.AutoGroups.Set {
+	if patch.FollowUserGroup && ((patch.RoutingTemplateID != nil && *patch.RoutingTemplateID != "") || (patch.GroupRouteConfig != nil && *patch.GroupRouteConfig != "")) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if patch.FollowUserGroup || patch.Group != nil || patch.GroupRouteConfig != nil || patch.CrossGroupRetry != nil || patch.GroupRouteSticky != nil || patch.AutoGroups.Set {
 		if patch.Group == nil || patch.GroupRouteConfig == nil || patch.CrossGroupRetry == nil || patch.GroupRouteSticky == nil || !patch.AutoGroups.Set {
 			common.ApiErrorT(c, "Invalid parameters")
 			return
@@ -1191,7 +1219,7 @@ func UpdateTokenBatch(c *gin.Context) {
 		if config != "" {
 			token.GroupRouteSticky = *patch.GroupRouteSticky
 		} else {
-			token.Group, err = normalizeTokenGroupForUser(c.GetInt("id"), *patch.Group)
+			token.Group, err = normalizeTokenGroupForUser(c.GetInt("id"), *patch.Group, patch.FollowUserGroup)
 			if err != nil {
 				common.ApiError(c, err)
 				return

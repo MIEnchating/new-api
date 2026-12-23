@@ -80,6 +80,7 @@ export function getApiKeyFormSchema(
       allow_ips: z.string().optional(),
       allow_user_quota_query: z.boolean(),
       group: z.string().optional(),
+      follow_user_group: z.boolean().optional(),
       auto_groups_mode: z.enum(['inherit', 'custom']),
       auto_groups: z.array(z.string()),
       cross_group_retry: z.boolean().optional(),
@@ -142,7 +143,7 @@ export function getApiKeyFormSchema(
 
       if (!validateRouting || data.routing_template_id) return
       if (!data.group_route_enabled) {
-        if (!data.group?.trim()) {
+        if (!data.group?.trim() && !data.follow_user_group) {
           ctx.addIssue({
             code: 'custom',
             path: ['group'],
@@ -292,6 +293,12 @@ export function transformFormDataToPayload(
     model_limits: data.model_limits.join(','),
     allow_ips: data.allow_ips || '',
     allow_user_quota_query: data.allow_user_quota_query,
+    ...(data.follow_user_group &&
+    !data.group &&
+    !data.group_route_enabled &&
+    !data.routing_template_id
+      ? { follow_user_group: true }
+      : {}),
     group: data.group_route_enabled ? '' : data.group || '',
     auto_groups:
       !data.group_route_enabled &&
@@ -338,6 +345,7 @@ export function transformFormDataToBatchPayload(
   if (fields.includes('routing')) {
     updates.routing_template_id = payload.routing_template_id
     updates.group = payload.group
+    if (payload.follow_user_group) updates.follow_user_group = true
     updates.auto_groups = payload.auto_groups
     updates.cross_group_retry = payload.cross_group_retry
     updates.group_route_config = payload.group_route_config
@@ -386,6 +394,10 @@ export function transformApiKeyToFormDefaults(
     allow_user_quota_query: !!apiKey.allow_user_quota_query,
     group:
       groupRoutes.length > 0 ? DEFAULT_GROUP : apiKey.group || DEFAULT_GROUP,
+    follow_user_group:
+      !apiKey.group &&
+      !apiKey.group_route_config &&
+      !apiKey.routing_template_id,
     auto_groups_mode: autoGroupsMode,
     auto_groups: autoGroups,
     cross_group_retry:
