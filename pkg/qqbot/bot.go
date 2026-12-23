@@ -27,22 +27,23 @@ const (
 var groupOpenID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 type config struct {
-	disabledCommands []string
-	appID            string
-	appSecret        string
-	groups           map[string]struct{}
-	managedGroups    map[string]struct{}
-	notifyGroups     []string
-	admissionGroups  map[string]struct{}
-	chatModel        string
-	chatKey          string
-	chatURL          string
-	chatProtocol     string
-	chatSource       string
-	chatTokenID      int
-	chatOwnerID      int
-	chatGroup        string
-	gateway          http.Handler
+	disabledCommands      []string
+	disabledNotifications []string
+	appID                 string
+	appSecret             string
+	groups                map[string]struct{}
+	managedGroups         map[string]struct{}
+	notifyGroups          []string
+	admissionGroups       map[string]struct{}
+	chatModel             string
+	chatKey               string
+	chatURL               string
+	chatProtocol          string
+	chatSource            string
+	chatTokenID           int
+	chatOwnerID           int
+	chatGroup             string
+	gateway               http.Handler
 }
 
 // Bot accepts signed QQ callbacks and sends group or private messages.
@@ -144,7 +145,11 @@ func (b *Bot) claim(ctx context.Context, key string, ttl time.Duration) (bool, e
 }
 
 func (b *Bot) reply(ctx context.Context, event groupMessage, text string) {
-	if err := b.sendReply(ctx, event, text); err != nil && ctx.Err() == nil {
+	b.replyMessage(ctx, event, botMessage{text: text})
+}
+
+func (b *Bot) replyMessage(ctx context.Context, event groupMessage, msg botMessage) {
+	if err := b.sendMessage(ctx, event, msg); err != nil && ctx.Err() == nil {
 		logger.LogWarn(ctx, common.LogText("QQ bot reply failed: %v", err))
 	}
 }
@@ -178,7 +183,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		switch command {
 		case "bind", "confirm-bind":
 			if command == "bind" && argument == "" {
-				b.replyWithCommands(ctx, event, botText(i18n.MsgQQBotBindScope), botText(i18n.MsgQQBotBindPrompt),
+				b.replyWithCommands(ctx, event, botText(i18n.MsgQQBotBindScope), messageHeading(botText(i18n.MsgQQBotBindTitle))+"\n\n> "+botText(i18n.MsgQQBotBindPrompt),
 					[][]commandButton{{
 						{label: "绑定 私聊", needsArgument: true},
 						{label: "绑定 群聊", needsArgument: true},
@@ -187,7 +192,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			}
 			b.reply(ctx, event, b.privateBindingReply(ctx, event.Author.UserOpenID, command, argument))
 		case "balance", "checkin", "lottery", "usage", "admission":
-			b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
+			b.replyMessage(ctx, event, accountReceipt(b.accountReply(ctx, event, command, argument)))
 		default:
 			if b.commandEnabled(true, "menu") {
 				b.replyPrivateHelp(ctx, event)
@@ -203,24 +208,56 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 	}
 	if command, argument := accountCommand(text); command != "" {
 		if command != "confirm-bind" && command != "admission" && b.commandEnabled(false, command) {
-			b.reply(ctx, event, b.accountReply(ctx, event, command, argument))
+			text := b.accountReply(ctx, event, command, argument)
+			if command == "bind" {
+				b.reply(ctx, event, text)
+			} else {
+				b.replyMessage(ctx, event, accountReceipt(text))
+			}
 		}
 		return
 	}
 	command, argument := siteCommand(text)
+	if len(text) > 8000 {
+		b.reply(ctx, event, botText(i18n.MsgQQBotInputTooLong))
+		return
+	}
+	if command == "" || command == "route" || command == "diagnose" {
+		if command != "" && !b.commandEnabled(false, command) {
+			return
+		}
+		if sensitiveQuestion.MatchString(text) || credentialText.MatchString(text) {
+			b.reply(ctx, event, botText(i18n.MsgQQBotSupportScope))
+			return
+		}
+		if command == "" {
+			command, argument = supportQuestion(text)
+		}
+	}
 	if !b.commandEnabled(false, command) {
 		return
 	}
 	switch command {
+	case "route", "diagnose":
+		allowed, err := b.claim(ctx, "support:"+event.GroupID+":"+event.Author.OpenID, 3*time.Second)
+		if err != nil || !allowed {
+			b.reply(ctx, event, botText(i18n.MsgQQBotChatCooldown))
+			return
+		}
+		if command == "route" {
+			b.reply(ctx, event, b.publicRoute(ctx, argument))
+		} else {
+			b.reply(ctx, event, b.diagnose(event, argument))
+		}
 	case "menu":
 		b.replyGroupHelp(ctx, event)
 	case "models":
-		b.reply(ctx, event, b.modelList(ctx, argument))
+		b.replyMessage(ctx, event, b.modelList(ctx, argument))
 	case "price":
 		if argument == "" {
 			b.reply(ctx, event, botText(i18n.MsgQQBotPriceUsage))
 		} else {
-			b.reply(ctx, event, b.modelPrice(ctx, argument))
+			b.replyMessage(ctx, event, b.modelPrice(ctx, argument))
 		}
 	case "status":
 		b.replyChannelStatus(ctx, event, argument)
@@ -229,10 +266,6 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			if b.commandEnabled(false, "menu") {
 				b.reply(ctx, event, botText(i18n.MsgQQBotUnknownCommand))
 			}
-			return
-		}
-		if len(text) > 8000 {
-			b.reply(ctx, event, botText(i18n.MsgQQBotInputTooLong))
 			return
 		}
 		allowed, err := b.claim(ctx, "chat:"+event.GroupID+":"+event.Author.OpenID, 8*time.Second)
@@ -257,6 +290,9 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		if err != nil {
 			logger.LogWarn(ctx, common.LogText("QQ bot chat failed: %v", err))
 			answer = botText(i18n.MsgQQBotChatUnavailable)
+		}
+		if credentialText.MatchString(answer) {
+			answer = botText(i18n.MsgQQBotSupportScope)
 		}
 		b.reply(ctx, event, answer)
 	}

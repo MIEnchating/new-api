@@ -240,6 +240,7 @@ func main() {
 		IndexPage: indexPage,
 	}, bot)
 	bot.StartChannelNotices()
+	model.SetCatalogChangeNotifier(bot.QueueCatalogChange)
 	service.SetChannelAvailabilityNotifier(bot.QueueChannelNotice)
 
 	srv := &http.Server{
@@ -271,6 +272,7 @@ func main() {
 	} else if err := controller.WaitForAccountEmails(ctx); err != nil {
 		common.SysError(common.LogText("Timed out waiting for account emails during shutdown"))
 	}
+	model.SetCatalogChangeNotifier(nil)
 	service.SetChannelAvailabilityNotifier(nil)
 	bot.Close()
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)

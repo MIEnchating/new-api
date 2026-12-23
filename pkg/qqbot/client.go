@@ -7,15 +7,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
-	"github.com/QuantumNous/new-api/logger"
 )
+
+var errResponseUnknown = errors.New("could not reach the server")
 
 func postJSON(ctx context.Context, client *http.Client, endpoint string, headers map[string]string, payload, result any) (int, error) {
 	data, err := common.Marshal(payload)
@@ -34,7 +37,10 @@ func postJSON(ctx context.Context, client *http.Client, endpoint string, headers
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, errors.New("could not reach the server")
+		if op, ok := errors.AsType[*net.OpError](err); ok && op.Op == "dial" {
+			return 0, errors.New("could not connect to the server")
+		}
+		return 0, errResponseUnknown
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
@@ -85,18 +91,70 @@ func (b *Bot) token(ctx context.Context) (string, error) {
 	return b.accessToken, nil
 }
 
-func (b *Bot) sendReply(ctx context.Context, event groupMessage, text string) error {
+// A rich message always carries a plain alternative for QQ clients or
+// groups where the requested message type is unavailable.
+type botMessage struct {
+	text, markdown    string
+	keyboard          []map[string]any
+	filename, caption string
+	image             []byte
+}
+
+func (b *Bot) sendMessage(ctx context.Context, event groupMessage, msg botMessage) error {
 	path := "/v2/groups/" + event.GroupID + "/messages"
 	if event.Private {
 		path = "/v2/users/" + event.Author.UserOpenID + "/messages"
 	}
-	return b.sendQQText(ctx, path, text, event.ID)
+	var payload map[string]any
+	if len(msg.image) > 0 && !event.Private {
+		info, err := b.uploadGroupImage(ctx, event.GroupID, msg.filename, msg.image)
+		if err == nil {
+			payload = map[string]any{"msg_type": 7, "media": map[string]string{"file_info": info}}
+			if msg.caption != "" {
+				payload["content"] = msg.caption
+			}
+		}
+	}
+	if payload == nil && msg.markdown != "" && utf8.RuneCountInString(msg.markdown) <= qqTextLimit {
+		payload = map[string]any{"msg_type": 2, "markdown": map[string]string{"content": msg.markdown}}
+		if len(msg.keyboard) > 0 {
+			payload["keyboard"] = map[string]any{"content": map[string]any{"rows": msg.keyboard}}
+		}
+	}
+	if payload != nil {
+		status, err := b.sendQQMessage(ctx, path, payload, event.ID)
+		// Never double-send after an ambiguous timeout or server error.
+		if err == nil || (status != http.StatusBadRequest && status != http.StatusForbidden && !errors.Is(err, errQQRejected)) {
+			return err
+		}
+	}
+	return b.sendQQText(ctx, path, msg.text, event.ID)
 }
+
+var errQQUnconfirmed = errors.New("QQ delivery unconfirmed")
+
+var errQQRejected = errors.New("QQ reply rejected")
+
+var markdownEscape = strings.NewReplacer(
+	"\\", "\\\\", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]", "~", "\\~", "`", "\\`",
+)
+
+// Keep names on a single line and prevent QQ tags from being interpreted.
+func qqLabel(value string) string {
+	value = strings.Join(strings.Fields(value), " ")
+	value = strings.ReplaceAll(strings.ReplaceAll(value, "<", "＜"), ">", "＞")
+	if utf8.RuneCountInString(value) > 96 {
+		return string([]rune(value)[:95]) + "…"
+	}
+	return value
+}
+
+const qqTextLimit = 1800
 
 func (b *Bot) sendQQText(ctx context.Context, path, text, incomingID string) error {
 	// QQ group text messages have a 2,000-character limit.
-	if runes := []rune(text); len(runes) > 1800 {
-		text = string(runes[:1799]) + "…"
+	if runes := []rune(text); len(runes) > qqTextLimit {
+		text = string(runes[:qqTextLimit-1]) + "…"
 	}
 	_, err := b.sendQQMessage(ctx, path, map[string]any{"msg_type": 0, "content": text}, incomingID)
 	return err
@@ -118,6 +176,25 @@ var accountMenu = []menuCommand{
 	{"lottery", i18n.MsgQQBotHelpLottery},
 }
 
+func messageHeading(title string) string {
+	return "## " + title
+}
+
+// Apply headings only to locally formatted receipts. Codes, instructions
+// and free-form chat responses must stay directly copyable.
+func accountReceipt(text string) botMessage {
+	msg := botMessage{text: text}
+	if rest, ok := strings.CutPrefix(text, "【"); ok {
+		title, body, ok := strings.Cut(rest, "】")
+		if ok {
+			body = strings.TrimSpace(body)
+			body = strings.ReplaceAll(strings.ReplaceAll(body, "<", "＜"), ">", "＞")
+			msg.markdown = messageHeading(title) + "\n\n" + strings.ReplaceAll(markdownEscape.Replace(body), "\n", "\n\n> ")
+		}
+	}
+	return msg
+}
+
 func (b *Bot) replyPrivateHelp(ctx context.Context, event groupMessage) {
 	var items, lines []string
 	if b.commandEnabled(true, "bind") {
@@ -135,7 +212,11 @@ func (b *Bot) replyPrivateHelp(ctx context.Context, event groupMessage) {
 		lines = append(lines, botText(i18n.MsgQQBotAdmissionHelp))
 	}
 	if len(lines) > 0 {
-		b.reply(ctx, event, strings.Join(lines, "\n"))
+		title := botText(i18n.MsgQQBotPrivateMenu)
+		b.replyMessage(ctx, event, botMessage{
+			text:     "【" + title + "】" + "\n\n" + strings.Join(lines, "\n\n"),
+			markdown: messageHeading(title) + "\n\n" + strings.Join(lines, "\n\n> "),
+		})
 	}
 }
 
@@ -154,11 +235,14 @@ func (b *Bot) replyGroupHelp(ctx context.Context, event groupMessage) {
 			{"status", i18n.MsgQQBotHelpStatus},
 			{"models", i18n.MsgQQBotHelpModels},
 			{"price", i18n.MsgQQBotHelpPrice},
+		}, []menuCommand{
+			{"route", i18n.MsgQQBotHelpRoute},
+			{"diagnose", i18n.MsgQQBotHelpDiagnose},
 		})
 	}
 	sections = append(sections, accountMenu)
 	var rows [][]commandButton
-	lines := []string{title}
+	lines := []string{"【" + title + "】"}
 	for _, section := range sections {
 		var buttons []commandButton
 		var examples []string
@@ -168,7 +252,7 @@ func (b *Bot) replyGroupHelp(ctx context.Context, event groupMessage) {
 			}
 			usage := botText(item.usageKey)
 			label, _, _ := strings.Cut(usage, " ")
-			buttons = append(buttons, commandButton{label: label, needsArgument: item.name == "price"})
+			buttons = append(buttons, commandButton{label: label, needsArgument: item.name == "price" || item.name == "diagnose" || item.name == "route"})
 			examples = append(examples, usage)
 		}
 		if len(buttons) > 0 {
@@ -176,19 +260,19 @@ func (b *Bot) replyGroupHelp(ctx context.Context, event groupMessage) {
 			lines = append(lines, strings.Join(examples, " · "))
 		}
 	}
-	markdown := "**" + title + "**"
+	markdown := messageHeading(title)
 	if len(hints) > 0 {
-		hint := strings.Join(hints, " ")
+		hint := strings.Join(hints, "\n")
 		lines = append(lines, hint)
-		markdown += "\n\n" + hint
+		markdown += "\n\n> " + strings.Join(hints, "\n\n> ")
 	}
 	if len(rows) == 0 {
 		if len(hints) > 0 {
-			b.reply(ctx, event, strings.Join(lines, "\n"))
+			b.replyMessage(ctx, event, botMessage{text: strings.Join(lines, "\n\n"), markdown: markdown})
 		}
 		return
 	}
-	b.replyWithCommands(ctx, event, strings.Join(lines, "\n"), markdown, rows)
+	b.replyWithCommands(ctx, event, strings.Join(lines, "\n\n"), markdown, rows)
 }
 
 func (b *Bot) replyWithCommands(ctx context.Context, event groupMessage, text, markdown string, rows [][]commandButton) {
@@ -211,45 +295,27 @@ func (b *Bot) replyWithCommands(ctx context.Context, event groupMessage, text, m
 		keyboard = append(keyboard, map[string]any{"buttons": buttons})
 	}
 
-	path := "/v2/groups/" + event.GroupID + "/messages"
-	if event.Private {
-		path = "/v2/users/" + event.Author.UserOpenID + "/messages"
-	}
-	status, err := b.sendQQMessage(ctx, path, map[string]any{
-		"msg_type": 2,
-		"markdown": map[string]string{"content": markdown},
-		"keyboard": map[string]any{"content": map[string]any{"rows": keyboard}},
-	}, event.ID)
-	if status == http.StatusBadRequest || status == http.StatusForbidden {
-		b.reply(ctx, event, text)
-		return
-	}
-	if err != nil && ctx.Err() == nil {
-		logger.LogWarn(ctx, common.LogText("QQ bot reply failed: %v", err))
-	}
+	b.replyMessage(ctx, event, botMessage{text: text, markdown: markdown, keyboard: keyboard})
 }
 
-func (b *Bot) sendStatusImage(ctx context.Context, event groupMessage, png []byte, caption string) error {
-	path := "/v2/groups/" + event.GroupID
+func (b *Bot) uploadGroupImage(ctx context.Context, group, filename string, png []byte) (string, error) {
+	path := "/v2/groups/" + group
 	var file struct {
 		Info    string `json:"file_info"`
 		Code    int    `json:"code"`
 		ErrCode int    `json:"err_code"`
 	}
 	_, err := b.postQQ(ctx, path+"/files", map[string]any{
-		"file_type": 1, "file_name": "status.png", "srv_send_msg": false,
+		"file_type": 1, "file_name": filename, "srv_send_msg": false,
 		"file_data": base64.StdEncoding.EncodeToString(png),
 	}, &file)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if file.Info == "" || file.Code != 0 || file.ErrCode != 0 {
-		return errors.New("QQ did not accept the status image")
+		return "", errors.New("QQ did not accept the image")
 	}
-	_, err = b.sendQQMessage(ctx, path+"/messages", map[string]any{
-		"msg_type": 7, "media": map[string]string{"file_info": file.Info}, "content": caption,
-	}, event.ID)
-	return err
+	return file.Info, nil
 }
 
 func (b *Bot) postQQ(ctx context.Context, path string, payload map[string]any, result any) (int, error) {
@@ -258,6 +324,11 @@ func (b *Bot) postQQ(ctx context.Context, path string, payload map[string]any, r
 		return 0, err
 	}
 	status, err := postJSON(ctx, b.qqClient, b.qqAPI+path, map[string]string{"Authorization": "QQBot " + token}, payload, result)
+	// Only the message POST can have delivered a notification. A failed
+	// token request, image upload or dial is safe to retry.
+	if err != nil && strings.HasSuffix(path, "/messages") && (errors.Is(err, errResponseUnknown) || status >= 200 && status < 300) {
+		return status, fmt.Errorf("%w: %w", errQQUnconfirmed, err)
+	}
 	if status == http.StatusUnauthorized {
 		select {
 		case b.tokenGate <- struct{}{}:
@@ -286,10 +357,10 @@ func (b *Bot) sendQQMessage(ctx context.Context, path string, payload map[string
 		return status, err
 	}
 	if result.ErrCode != 0 || result.Code != 0 {
-		return status, fmt.Errorf("QQ reply returned error codes %d/%d", result.ErrCode, result.Code)
+		return status, fmt.Errorf("%w: %d/%d", errQQRejected, result.ErrCode, result.Code)
 	}
 	if result.ID == "" {
-		return status, errors.New("QQ reply did not return a message ID")
+		return status, fmt.Errorf("%w: missing message ID", errQQUnconfirmed)
 	}
 	return status, nil
 }

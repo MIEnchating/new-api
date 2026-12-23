@@ -153,18 +153,19 @@ func (b *Bot) chat(ctx context.Context, text string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 28*time.Second)
 	defer cancel()
 	const maxOutputTokens = 1024
+	const guidance = "你是群聊中的 API 使用助手。用简短中文回答一般接入问题。你没有站内查询或执行工具，不得声称查过日志、设置、账号或执行了操作。不要索取或复述密钥、密码、请求正文、个人信息。不要猜测线路来源、价格或后台数据。遇到需要核对的站内信息请引导用户查看模型广场或个人请求日志。"
 	request := map[string]any{"model": b.chatModel}
-	if b.chatProtocol == ChatProtocolResponses {
-		request["input"] = text
-	} else {
-		request["messages"] = []map[string]string{{"role": "user", "content": text}}
-	}
 	switch b.chatProtocol {
 	case ChatProtocolResponses:
+		request["input"] = text
+		request["instructions"] = guidance
 		request["max_output_tokens"] = maxOutputTokens
 	case ChatProtocolMessages:
+		request["messages"] = []map[string]string{{"role": "user", "content": text}}
+		request["system"] = guidance
 		request["max_tokens"] = maxOutputTokens
 	default:
+		request["messages"] = []map[string]string{{"role": "system", "content": guidance}, {"role": "user", "content": text}}
 		request["max_completion_tokens"] = maxOutputTokens
 	}
 	type textPart struct {

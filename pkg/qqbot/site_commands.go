@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
-	"github.com/QuantumNous/new-api/logger"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/shopspring/decimal"
 )
@@ -29,6 +29,10 @@ func siteCommand(text string) (string, string) {
 		name, argument = body[:i], strings.TrimSpace(body[i:])
 	}
 	switch strings.ToLower(name) {
+	case "查错", "查錯", "诊断", "診斷", "diagnose":
+		return "diagnose", argument
+	case "线路", "線路", "分组", "分組", "route":
+		return "route", argument
 	case "models", "模型":
 		return "models", argument
 	case "price", "价格", "價格":
@@ -71,6 +75,9 @@ func (b *Bot) publicSiteResponse(ctx context.Context, path string, data any) str
 }
 
 type sitePricing struct {
+	UsableGroups map[string]struct {
+		Description string `json:"desc"`
+	} `json:"usable_group"`
 	Data        []siteModelPrice   `json:"data"`
 	Success     bool               `json:"success"`
 	GroupRatios map[string]float64 `json:"group_ratio"`
@@ -90,13 +97,13 @@ type siteModelPrice struct {
 	PluginVariants  []common.RawMessage `json:"billing_plugin_variants"`
 }
 
-func (b *Bot) modelList(ctx context.Context, keyword string) string {
+func (b *Bot) modelList(ctx context.Context, keyword string) botMessage {
 	var pricing sitePricing
 	if failure := b.publicSiteResponse(ctx, "/api/pricing", &pricing); failure != "" {
-		return botText(failure)
+		return botMessage{text: botText(failure)}
 	}
 	if !pricing.Success {
-		return botText(i18n.MsgQQBotSiteQueryUnavailable)
+		return botMessage{text: botText(i18n.MsgQQBotSiteQueryUnavailable)}
 	}
 	names := make([]string, 0, len(pricing.Data))
 	keyword = strings.ToLower(keyword)
@@ -108,59 +115,115 @@ func (b *Bot) modelList(ctx context.Context, keyword string) string {
 	slices.Sort(names)
 	names = slices.Compact(names)
 	if len(names) == 0 {
-		return botText(i18n.MsgQQBotNoModels)
+		return botMessage{text: botText(i18n.MsgQQBotNoModels)}
 	}
-	header := botText(i18n.MsgQQBotModelsFound, map[string]any{"Count": len(names)})
-	result := header + "\n" + strings.Join(names[:min(len(names), siteResultLimit)], "\n")
+	title := botText(i18n.MsgQQBotModelList)
+	summary := botText(i18n.MsgQQBotModelsFound, map[string]any{"Count": len(names)})
+	result := "【" + title + "】" + summary + "\n" + modelPreview(names)
+	md := []string{messageHeading(title), "", summary, ""}
+	var rows []tableRow
+	var labels []string
+	for _, name := range names[:min(len(names), siteResultLimit)] {
+		label := qqLabel(name)
+		rows = append(rows, tableRow{name: label})
+		labels = append(labels, label)
+		md = append(md, "- "+markdownEscape.Replace(label))
+	}
+	footer := ""
 	if len(names) > siteResultLimit {
-		result += "\n" + botText(i18n.MsgQQBotMoreModels)
+		hint := botText(i18n.MsgQQBotMoreModels)
+		result += "\n\n" + hint
+		footer = botText(i18n.MsgQQBotModelOverflow, map[string]any{"Count": len(names) - siteResultLimit}) + " · " + hint
+		md = append(md, "", "> "+footer)
 	}
-	return withSiteLink(result, "pricing")
+	return botMessage{
+		text:     withSiteLink(result, "pricing"),
+		markdown: withSiteLink(strings.Join(md, "\n"), "pricing"),
+		filename: "models.png", caption: withSiteLink(strings.Join(labels, "\n"), "pricing"),
+		image: renderTable(b.now(), title, summary, []tableSection{{title: botText(i18n.MsgQQBotModelName), rows: rows, accent: cardBlue}}, footer),
+	}
 }
 
-func (b *Bot) modelPrice(ctx context.Context, name string) string {
+func modelPreview(names []string) string {
+	var lines []string
+	for _, name := range names[:min(len(names), siteResultLimit)] {
+		lines = append(lines, "• "+qqLabel(name))
+	}
+	if len(names) > siteResultLimit {
+		lines = append(lines, botText(i18n.MsgQQBotModelOverflow, map[string]any{"Count": len(names) - siteResultLimit}))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (b *Bot) modelPrice(ctx context.Context, name string) botMessage {
 	var pricing sitePricing
 	if failure := b.publicSiteResponse(ctx, "/api/pricing", &pricing); failure != "" {
-		return botText(failure)
+		return botMessage{text: botText(failure)}
 	}
 	if !pricing.Success {
-		return botText(i18n.MsgQQBotSiteQueryUnavailable)
+		return botMessage{text: botText(i18n.MsgQQBotSiteQueryUnavailable)}
 	}
 	for _, item := range pricing.Data {
 		if item.Name != name {
 			continue
 		}
-		base := botText(i18n.MsgQQBotComplexPrice)
+		var base, unit string
+		var rows []tableRow
 		switch {
 		case item.BillingMode != "" && item.BillingMode != "ratio", len(item.PluginVariants) > 0:
 			// The model square renders request-dependent and plugin rules.
 		case item.QuotaType == 1 && isPriceNumber(item.ModelPrice):
+			price := decimal.NewFromFloat(*item.ModelPrice).String()
+			unit = botText(i18n.MsgQQBotCallUnit)
+			rows = append(rows, tableRow{name: botText(i18n.MsgQQBotCall), value: price})
 			base = botText(i18n.MsgQQBotPerCallPrice, map[string]any{
-				"Price": decimal.NewFromFloat(*item.ModelPrice).String(),
+				"Price": price,
 			})
 		case item.QuotaType == 0 && isPriceNumber(item.ModelRatio) && isPriceNumber(item.CompletionRatio):
 			// Match the public model square's base USD credits per million tokens.
 			input := decimal.NewFromFloat(*item.ModelRatio).Mul(decimal.NewFromInt(2))
+			output := input.Mul(decimal.NewFromFloat(*item.CompletionRatio)).String()
+			unit = botText(i18n.MsgQQBotTokenUnit)
+			rows = append(rows, tableRow{name: botText(i18n.MsgQQBotInput), value: input.String()}, tableRow{name: botText(i18n.MsgQQBotOutput), value: output})
 			base = botText(i18n.MsgQQBotTokenPrice, map[string]any{
-				"Input": input.String(), "Output": input.Mul(decimal.NewFromFloat(*item.CompletionRatio)).String(),
+				"Input": input.String(), "Output": output,
 			})
 			if isPriceNumber(item.CacheReadRatio) {
+				price := input.Mul(decimal.NewFromFloat(*item.CacheReadRatio)).String()
+				rows = append(rows, tableRow{name: botText(i18n.MsgQQBotCacheRead), value: price})
 				base += "\n" + botText(i18n.MsgQQBotCacheReadPrice, map[string]any{
-					"Price": input.Mul(decimal.NewFromFloat(*item.CacheReadRatio)).String(),
+					"Price": price,
 				})
 			}
 			if isPriceNumber(item.CacheWriteRatio) {
+				price := input.Mul(decimal.NewFromFloat(*item.CacheWriteRatio)).String()
+				rows = append(rows, tableRow{name: botText(i18n.MsgQQBotCacheWrite), value: price})
 				base += "\n" + botText(i18n.MsgQQBotCacheWritePrice, map[string]any{
-					"Price": input.Mul(decimal.NewFromFloat(*item.CacheWriteRatio)).String(),
+					"Price": price,
 				})
 			}
 		}
-		return withSiteLink(item.Name+"\n"+base, "pricing/"+url.PathEscape(item.Name))
+		if base == "" {
+			base = botText(i18n.MsgQQBotComplexPrice)
+		} else {
+			base += "\n\n" + botText(i18n.MsgQQBotPriceNote)
+		}
+		title := botText(i18n.MsgQQBotPriceHeading, map[string]any{"Name": qqLabel(item.Name)})
+		path := "pricing/" + url.PathEscape(item.Name)
+		msg := botMessage{text: withSiteLink(title+"\n\n"+base, path)}
+		if len(rows) > 0 {
+			msg.filename = "price.png"
+			msg.caption = withSiteLink(title, path)
+			msg.image = renderTable(b.now(), botText(i18n.MsgQQBotPriceTable), qqLabel(item.Name), []tableSection{
+				{title: botText(i18n.MsgQQBotPriceItem), unit: unit, rows: rows, accent: cardGreen},
+			}, botText(i18n.MsgQQBotPriceNote))
+		}
+		return msg
 	}
 	if !b.commandEnabled(false, "models") {
-		return botText(i18n.MsgQQBotNoModels)
+		return botMessage{text: botText(i18n.MsgQQBotNoModels)}
 	}
-	return botText(i18n.MsgQQBotPriceModelMissing)
+	return botMessage{text: botText(i18n.MsgQQBotPriceModelMissing)}
 }
 
 func isPriceNumber(value *float64) bool {
@@ -244,7 +307,7 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, group 
 	} else if status.Stats.OneHour.HasData {
 		caption = formatSiteStatus(botText(i18n.MsgQQBotAllChannels), status.Stats.OneHour)
 	}
-	lines := []string{botText(i18n.MsgQQBotChannelStatusHeading), caption}
+	lines := []string{"【" + botText(i18n.MsgQQBotChannelStatusHeading) + "】", caption}
 	rows := make([]statusGroup, 0, min(len(names), maxStatusGroups))
 	for _, name := range names[:min(len(names), maxStatusGroups)] {
 		row := statusGroup{name: name, stats: status.Stats.ByGroup[name].OneHour, samples: timelines[name]}
@@ -261,35 +324,35 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, group 
 		row.detail = strings.Join(detail, " · ")
 		rows = append(rows, row)
 		if group == "" && row.stats.HasData && len(lines) < siteResultLimit+2 {
-			lines = append(lines, formatSiteStatus(name, row.stats))
+			lines = append(lines, "• "+formatSiteStatus(name, row.stats))
 		}
 		if group != "" && len(items) > 0 {
-			caption = botText(i18n.MsgQQBotStatusModels, map[string]any{
-				"Models": strings.Join(items[:min(len(items), siteResultLimit)], "、"), "Count": len(items),
+			preview := botText(i18n.MsgQQBotStatusModels, map[string]any{
+				"Models": modelPreview(items), "Count": len(items),
 			})
-			lines = append(lines, caption)
+			caption += "\n\n" + preview
+			lines = append(lines, "\n"+preview)
 		}
 	}
 	if len(names) > maxStatusGroups {
 		caption += "\n" + botText(i18n.MsgQQBotMoreChannels)
 	}
-	if len(rows) > 0 {
-		png, err := renderStatusCard(b.now(), rows)
-		if err == nil {
-			err = b.sendStatusImage(ctx, event, png, withSiteLink(caption, "site-status"))
-		}
-		if err == nil || ctx.Err() != nil {
-			return
-		}
-		logger.LogWarn(ctx, common.LogText("QQ bot status image failed, falling back to text: %v", err))
-	}
 	if len(names) > siteResultLimit {
-		lines = append(lines, botText(i18n.MsgQQBotMoreChannels))
+		lines = append(lines, "\n"+botText(i18n.MsgQQBotMoreChannels))
 	}
-	b.reply(ctx, event, withSiteLink(strings.Join(lines, "\n"), "site-status"))
+	msg := botMessage{text: withSiteLink(strings.Join(lines, "\n"), "site-status")}
+	if len(rows) > 0 {
+		if data, err := renderStatusCard(b.now(), rows); err == nil {
+			msg.image = data
+		}
+		msg.filename = "status.png"
+		msg.caption = withSiteLink(caption, "site-status")
+	}
+	b.replyMessage(ctx, event, msg)
 }
 
 func formatSiteStatus(name string, stats perfmetrics.RequestWindowStats) string {
+	name = qqLabel(name)
 	if !stats.HasData {
 		return name + " · " + botText(i18n.MsgQQBotNoChannelSamples)
 	}
@@ -306,5 +369,9 @@ func withSiteLink(text, path string) string {
 	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 		return text
 	}
-	return text + "\n" + strings.TrimRight(base.String(), "/") + "/" + path
+	link := strings.TrimRight(base.String(), "/") + "/" + path
+	if utf8.RuneCountInString(text)+utf8.RuneCountInString(link)+2 > qqTextLimit {
+		return text
+	}
+	return text + "\n\n" + link
 }

@@ -249,7 +249,7 @@ export function QQBotGroupFields(props: {
     },
     {
       name: 'notify_groups',
-      label: t('Channel notification QQ groups'),
+      label: t('QQ notification groups'),
       options: allowedOptions,
       selected: qqGroupIDs(notify).filter((id) => allowed.has(id)),
       description: t(

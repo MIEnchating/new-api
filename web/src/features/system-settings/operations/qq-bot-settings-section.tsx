@@ -24,7 +24,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Settings2, Terminal } from 'lucide-react'
+import { Bell, Settings2, Terminal } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -57,7 +57,10 @@ import {
   type QQBotSettings,
 } from './lib/qq-bot-settings'
 import { QQBotChatFields, QQBotTextField } from './qq-bot-chat-fields'
-import { QQBotCommandFields } from './qq-bot-command-fields'
+import {
+  QQBotCommandFields,
+  QQBotNotificationFields,
+} from './qq-bot-command-fields'
 import { QQBotGroupFields } from './qq-bot-group-fields'
 
 const settingsPath = '/api/option/qqbot'
@@ -106,6 +109,10 @@ export function QQBotSettingsSection() {
               <Terminal aria-hidden='true' className='hidden sm:block' />
               {t('Command control')}
             </TabsTrigger>
+            <TabsTrigger value='notifications' className='h-8 px-3'>
+              <Bell aria-hidden='true' className='hidden sm:block' />
+              {t('Notification control')}
+            </TabsTrigger>
           </TabsList>
           <QQBotSettingsForm key={query.data.revision} settings={query.data} />
         </Tabs>
@@ -142,6 +149,9 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
     defaultValues: {
       enabled: props.settings.enabled,
       disabled_commands: [...(props.settings.disabled_commands ?? [])].sort(),
+      disabled_notifications: [
+        ...(props.settings.disabled_notifications ?? []),
+      ].sort(),
       app_id: props.settings.app_id,
       app_secret: '',
       managed_groups: managedQQGroups(props.settings),
@@ -281,6 +291,9 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
         </TabsContent>
         <TabsContent value='commands'>
           <QQBotCommandFields />
+        </TabsContent>
+        <TabsContent value='notifications'>
+          <QQBotNotificationFields />
         </TabsContent>
         <SettingsPageFormActions
           onSave={() => void submit()}

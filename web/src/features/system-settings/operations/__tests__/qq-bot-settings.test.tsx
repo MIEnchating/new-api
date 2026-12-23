@@ -104,7 +104,7 @@ it('stacks connection and group settings on narrow screens and keeps chat full w
     ).toHaveClass('break-all')
     for (const label of [
       'Allowed QQ groups',
-      'Channel notification QQ groups',
+      'QQ notification groups',
       'QQ groups with automatic admission',
     ]) {
       expect(
@@ -489,10 +489,7 @@ it('searches by remark without QQ permission and saves notifications using the O
       'Support'
     )
     await user.click(screen.getByRole('button', { name: 'Apply' }))
-    await user.type(
-      screen.getByLabelText('Channel notification QQ groups'),
-      'Supp'
-    )
+    await user.type(screen.getByLabelText('QQ notification groups'), 'Supp')
     await user.click(await screen.findByRole('option', { name: /Support/ }))
     expect(screen.getAllByText('Support').length).toBeGreaterThanOrEqual(2)
     await user.click(screen.getByRole('button', { name: /save changes/i }))
@@ -590,7 +587,7 @@ it('keeps group and private switches independent and stays on the commands tab a
       success: true,
       data: {
         ...settings,
-        disabled_commands: ['group.balance'],
+        disabled_commands: ['group.balance', 'group.diagnose'],
         revision: 'saved',
       },
     },
@@ -608,6 +605,17 @@ it('keeps group and private switches independent and stays on the commands tab a
     await user.click(balance('Group commands'))
     expect(balance('Group commands')).not.toBeChecked()
     expect(balance('Private commands')).toBeChecked()
+    const diagnostics = screen.getByRole('switch', {
+      name: /Request diagnostics/,
+    })
+    expect(diagnostics).toBeChecked()
+    expect(
+      within(
+        screen.getByRole('region', { name: 'Private commands' })
+      ).queryByRole('switch', { name: /Request diagnostics/ })
+    ).toBeNull()
+    await user.click(diagnostics)
+    expect(diagnostics).not.toBeChecked()
     await user.click(screen.getByRole('tab', { name: 'General Settings' }))
     expect(
       screen.getByRole('switch', { name: 'Enable QQ Bot' })
@@ -619,7 +627,7 @@ it('keeps group and private switches independent and stays on the commands tab a
       expect(put).toHaveBeenCalledWith(
         '/api/option/qqbot',
         expect.objectContaining({
-          disabled_commands: ['group.balance'],
+          disabled_commands: ['group.balance', 'group.diagnose'],
           groups: settings.groups,
           revision: 'original',
         })
@@ -675,6 +683,62 @@ it('restores saved command switches on reset and sends an empty list when re-ena
         expect.objectContaining({ disabled_commands: [] })
       )
     )
+  } finally {
+    cleanup()
+  }
+})
+
+it('saves notification switches separately from commands and restores them on reset', async () => {
+  const saved = {
+    ...settings,
+    disabled_commands: ['group.price'],
+    disabled_notifications: ['channel.fault'],
+  }
+  get.mockResolvedValue({ data: { success: true, data: saved } })
+  put.mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...saved,
+        disabled_notifications: ['channel.fault', 'group.ratio'],
+        revision: 'saved',
+      },
+    },
+  })
+  const cleanup = renderSettings()
+  try {
+    const user = userEvent.setup()
+    const tab = await screen.findByRole('tab', { name: 'Notification control' })
+    await user.click(tab)
+    const toggle = (name: string) => screen.getByRole('switch', { name })
+    expect(toggle('Channel failures')).not.toBeChecked()
+    expect(toggle('Channel recoveries')).toBeChecked()
+    expect(toggle('Group request price changes')).toBeChecked()
+    toggle('Group ratio changes').focus()
+    await user.keyboard(' ')
+    expect(toggle('Group ratio changes')).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(toggle('Group ratio changes')).toBeChecked()
+    await user.click(toggle('Group ratio changes'))
+    await user.click(screen.getByRole('tab', { name: 'Command control' }))
+    await user.click(tab)
+    expect(toggle('Group ratio changes')).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/option/qqbot',
+        expect.objectContaining({
+          disabled_commands: ['group.price'],
+          disabled_notifications: ['channel.fault', 'group.ratio'],
+        })
+      )
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    )
+    expect(tab).toHaveAttribute('aria-selected', 'true')
+    expect(toggle('Group ratio changes')).not.toBeChecked()
+    expect(toggle('Models listed')).toBeChecked()
   } finally {
     cleanup()
   }
