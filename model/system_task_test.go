@@ -57,12 +57,15 @@ func useSystemTaskMatrixDB(t *testing.T, dialect string, seedLegacyResult bool) 
 	}{}))
 	if seedLegacyResult {
 		require.NoError(t, legacyTable.Create(map[string]any{
+			"task_id": "pending-without-result", "type": SystemTaskTypeChannelTest,
+			"status": SystemTaskStatusPending, "result": nil,
+		}).Error)
+		require.NoError(t, legacyTable.Create(map[string]any{
 			"task_id": "existing-large-result", "type": SystemTaskTypeChannelTest,
 			"status": SystemTaskStatusSucceeded, "result": strings.Repeat("x", 60_000),
 		}).Error)
 	}
 	require.NoError(t, db.AutoMigrate(&SystemTask{}))
-	require.NoError(t, migrateSystemTaskResultToLongText(db))
 	var version string
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
@@ -81,15 +84,20 @@ func TestSystemTaskLargeResultDatabaseMatrix(t *testing.T) {
 			// Re-running migration must remain safe, and an output larger than
 			// MySQL TEXT can hold must survive a write and read.
 			require.NoError(t, db.AutoMigrate(&SystemTask{}))
-			require.NoError(t, migrateSystemTaskResultToLongText(db))
 			largeResult := strings.Repeat("<html>result</html>", 8_000)
 			var task SystemTask
 			require.NoError(t, db.Where("task_id = ?", "existing-large-result").First(&task).Error)
 			assert.Equal(t, strings.Repeat("x", 60_000), task.Result)
 			updated := db.Model(&SystemTask{}).Where("task_id = ?", "existing-large-result").Update("result", largeResult)
 			require.NoError(t, updated.Error)
-			require.NoError(t, db.Where("task_id = ?", "existing-large-result").First(&task).Error)
-			assert.Equal(t, largeResult, task.Result)
+			// Repeat migration on a database that already contains a result larger than TEXT.
+			require.NoError(t, db.AutoMigrate(&SystemTask{}))
+			var reloaded SystemTask
+			require.NoError(t, db.Where("task_id = ?", "existing-large-result").First(&reloaded).Error)
+			assert.Equal(t, largeResult, reloaded.Result)
+			var pending SystemTask
+			require.NoError(t, db.Where("task_id = ? AND result IS NULL", "pending-without-result").First(&pending).Error)
+			assert.Equal(t, SystemTaskStatusPending, pending.Status)
 		})
 	}
 }

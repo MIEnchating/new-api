@@ -44,11 +44,13 @@ type SystemTask struct {
 	ActiveKey *string          `json:"active_key,omitempty" gorm:"type:varchar(64);uniqueIndex"`
 	Payload   string           `json:"payload" gorm:"type:text"`
 	State     string           `json:"state" gorm:"type:text"`
-	Result    string           `json:"result" gorm:"type:text"`
-	Error     string           `json:"error" gorm:"type:text"`
-	LockedBy  string           `json:"locked_by" gorm:"type:varchar(128);index"`
-	CreatedAt int64            `json:"created_at" gorm:"bigint;index"`
-	UpdatedAt int64            `json:"updated_at" gorm:"bigint;index"`
+	// An unbounded string maps to LONGTEXT on MySQL and TEXT on SQLite
+	// and PostgreSQL. An explicit TEXT tag would shrink it on the next migration.
+	Result    string `json:"result"`
+	Error     string `json:"error" gorm:"type:text"`
+	LockedBy  string `json:"locked_by" gorm:"type:varchar(128);index"`
+	CreatedAt int64  `json:"created_at" gorm:"bigint;index"`
+	UpdatedAt int64  `json:"updated_at" gorm:"bigint;index"`
 }
 
 type SystemTaskLock struct {
@@ -81,27 +83,6 @@ func (task *SystemTask) BeforeCreate(_ *gorm.DB) error {
 	}
 	if task.UpdatedAt == 0 {
 		task.UpdatedAt = now
-	}
-	return nil
-}
-
-// migrateSystemTaskResultToLongText upgrades the MySQL system task result
-// column without changing its cross-database type on SQLite or PostgreSQL.
-func migrateSystemTaskResultToLongText(db *gorm.DB) error {
-	if db.Dialector.Name() != "mysql" {
-		return nil
-	}
-	table := db.NamingStrategy.TableName("SystemTask")
-	columns, err := db.Table(table).Migrator().ColumnTypes(&SystemTask{})
-	if err != nil {
-		return err
-	}
-	for _, column := range columns {
-		if strings.EqualFold(column.Name(), "result") && !strings.EqualFold(column.DatabaseTypeName(), "longtext") {
-			var quotedTable strings.Builder
-			db.Dialector.QuoteTo(&quotedTable, table)
-			return db.Exec("ALTER TABLE " + quotedTable.String() + " MODIFY COLUMN result LONGTEXT NOT NULL").Error
-		}
 	}
 	return nil
 }

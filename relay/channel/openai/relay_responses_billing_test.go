@@ -42,6 +42,8 @@ type responsesLifecycleBody struct {
 }
 
 func TestOaiResponsesStreamHandlerFiltersOnlyConfirmedAssistantPlaceholders(t *testing.T) {
+	operation_setting.SetToolPriceForTest("filtered_lookup", 5)
+	t.Cleanup(func() { operation_setting.DeleteToolPriceForTest("filtered_lookup") })
 	oldTimeout := constant.StreamingTimeout
 	constant.StreamingTimeout = 3
 	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
@@ -71,9 +73,9 @@ func TestOaiResponsesStreamHandlerFiltersOnlyConfirmedAssistantPlaceholders(t *t
 			part := fmt.Sprintf(`{"type":"response.content_part.added","item_id":%q,"output_index":0,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}`, tc.id)
 			delta := fmt.Sprintf(`{"type":"response.output_text.delta","item_id":%q,"output_index":0,"content_index":0,"delta":%q}`, tc.id, tc.text)
 			done := fmt.Sprintf(`{"type":"response.output_item.done","output_index":0,"item":%s}`, item)
-			tool := `{"id":"fc_1","type":"function_call","name":"exec_command","call_id":"call_1","arguments":"{}","status":"completed"}`
+			tool := `{"id":"fc_1","type":"function_call","name":"filtered_lookup","call_id":"call_1","arguments":"{}","status":"completed"}`
 			toolEvent := fmt.Sprintf(`{"type":"response.output_item.done","output_index":1,"item":%s}`, tool)
-			tail := fmt.Sprintf(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":7,"output_tokens":5,"total_tokens":12},"output":[%s,%s]}}`, item, tool)
+			tail := fmt.Sprintf(`{"type":"response.completed","response":{"status":"completed","model":"actual-upstream","usage":{"input_tokens":7,"output_tokens":5,"total_tokens":12},"output":[%s,%s]}}`, item, tool)
 			frames := []string{added, part, delta, done, toolEvent, tail}
 			if tc.interleave {
 				frames = []string{added, part, toolEvent, delta, done, tail}
@@ -107,6 +109,12 @@ func TestOaiResponsesStreamHandlerFiltersOnlyConfirmedAssistantPlaceholders(t *t
 				return
 			}
 			require.Equal(t, 12, usage.TotalTokens)
+			// Filtering changes downstream indices, never the model or the
+			// number of calls shared by output_item.done and the terminal frame.
+			assert.Equal(t, "actual-upstream", info.ActualResponseModel())
+			require.NotNil(t, info.ResponsesUsageInfo)
+			require.NotNil(t, info.BuiltInTools["filtered_lookup"])
+			assert.Equal(t, 1, info.BuiltInTools["filtered_lookup"].CallCount)
 			require.Equal(t, string(relaycommon.ResponseOutcomeCompleted), info.StreamStatus.ResponseOutcome())
 			if tc.drop {
 				require.NotContains(t, got, tc.id)
