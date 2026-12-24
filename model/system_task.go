@@ -85,6 +85,27 @@ func (task *SystemTask) BeforeCreate(_ *gorm.DB) error {
 	return nil
 }
 
+// migrateSystemTaskResultToLongText upgrades the MySQL system task result
+// column without changing its cross-database type on SQLite or PostgreSQL.
+func migrateSystemTaskResultToLongText(db *gorm.DB) error {
+	if db.Dialector.Name() != "mysql" {
+		return nil
+	}
+	table := db.NamingStrategy.TableName("SystemTask")
+	columns, err := db.Table(table).Migrator().ColumnTypes(&SystemTask{})
+	if err != nil {
+		return err
+	}
+	for _, column := range columns {
+		if strings.EqualFold(column.Name(), "result") && !strings.EqualFold(column.DatabaseTypeName(), "longtext") {
+			var quotedTable strings.Builder
+			db.Dialector.QuoteTo(&quotedTable, table)
+			return db.Exec("ALTER TABLE " + quotedTable.String() + " MODIFY COLUMN result LONGTEXT NOT NULL").Error
+		}
+	}
+	return nil
+}
+
 func (lock *SystemTaskLock) BeforeCreate(_ *gorm.DB) error {
 	if lock.UpdatedAt == 0 {
 		lock.UpdatedAt = common.GetTimestamp()

@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -19,7 +20,7 @@ import (
 
 // useSystemTaskMatrixDB points DB at a fresh system_tasks table on dialect,
 // skipping MySQL and PostgreSQL unless TEST_MYSQL_DSN / TEST_POSTGRES_DSN are set.
-func useSystemTaskMatrixDB(t *testing.T, dialect string) *gorm.DB {
+func useSystemTaskMatrixDB(t *testing.T, dialect string, seedLegacyResult bool) *gorm.DB {
 	t.Helper()
 	var dialector gorm.Dialector
 	switch dialect {
@@ -44,7 +45,24 @@ func useSystemTaskMatrixDB(t *testing.T, dialect string) *gorm.DB {
 		require.NoError(t, db.Migrator().DropTable(&SystemTask{}))
 		require.NoError(t, sqlDB.Close())
 	})
+	// Model the released schema first. AutoMigrate must upgrade its TEXT result
+	// column in place while retaining existing task rows.
+	legacyTable := db.Table("history_test_system_tasks")
+	require.NoError(t, legacyTable.AutoMigrate(&struct {
+		ID     int64  `gorm:"primaryKey"`
+		TaskID string `gorm:"type:varchar(64)"`
+		Type   string `gorm:"type:varchar(64)"`
+		Status string `gorm:"type:varchar(32)"`
+		Result string `gorm:"type:text"`
+	}{}))
+	if seedLegacyResult {
+		require.NoError(t, legacyTable.Create(map[string]any{
+			"task_id": "existing-large-result", "type": SystemTaskTypeChannelTest,
+			"status": SystemTaskStatusSucceeded, "result": strings.Repeat("x", 60_000),
+		}).Error)
+	}
 	require.NoError(t, db.AutoMigrate(&SystemTask{}))
+	require.NoError(t, migrateSystemTaskResultToLongText(db))
 	var version string
 	versionQuery := "SELECT version()"
 	if dialect == "sqlite" {
@@ -55,10 +73,31 @@ func useSystemTaskMatrixDB(t *testing.T, dialect string) *gorm.DB {
 	return db
 }
 
+func TestSystemTaskLargeResultDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := useSystemTaskMatrixDB(t, dialect, true)
+
+			// Re-running migration must remain safe, and an output larger than
+			// MySQL TEXT can hold must survive a write and read.
+			require.NoError(t, db.AutoMigrate(&SystemTask{}))
+			require.NoError(t, migrateSystemTaskResultToLongText(db))
+			largeResult := strings.Repeat("<html>result</html>", 8_000)
+			var task SystemTask
+			require.NoError(t, db.Where("task_id = ?", "existing-large-result").First(&task).Error)
+			assert.Equal(t, strings.Repeat("x", 60_000), task.Result)
+			updated := db.Model(&SystemTask{}).Where("task_id = ?", "existing-large-result").Update("result", largeResult)
+			require.NoError(t, updated.Error)
+			require.NoError(t, db.Where("task_id = ?", "existing-large-result").First(&task).Error)
+			assert.Equal(t, largeResult, task.Result)
+		})
+	}
+}
+
 func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
-			db := useSystemTaskMatrixDB(t, dialect)
+			db := useSystemTaskMatrixDB(t, dialect, false)
 
 			tasks := []SystemTask{
 				{TaskID: "model-failed-old", Type: SystemTaskTypeModelUpdate, Status: SystemTaskStatusFailed},
@@ -127,7 +166,7 @@ func TestSystemTaskHistoryDatabaseMatrix(t *testing.T) {
 func TestDeleteFinishedSystemTasksDatabaseMatrix(t *testing.T) {
 	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
 		t.Run(dialect, func(t *testing.T) {
-			db := useSystemTaskMatrixDB(t, dialect)
+			db := useSystemTaskMatrixDB(t, dialect, false)
 			const cutoff int64 = 1_000_000
 			old := make([]SystemTask, systemTaskCleanupBatchSize+1)
 			for i := range old {

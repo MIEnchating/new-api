@@ -370,6 +370,9 @@ func migrateDB() error {
 	if err != nil {
 		return err
 	}
+	if err := migrateSystemTaskResultToLongText(DB); err != nil {
+		return fmt.Errorf("failed to migrate system task result column: %w", err)
+	}
 	if err := initializeTopUpInvoiceFields(); err != nil {
 		return err
 	}
