@@ -292,7 +292,7 @@ func writeRelayErrorResponse(c *gin.Context, ws *websocket.Conn, relayFormat typ
 	}
 	preparation := prepareRelayErrorResponse(c, err, requestId)
 	err = preparation.Err
-	logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(preparation.LogMessage)))
+	logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(preparation.LogMessage)))
 
 	if relayFormat == types.RelayFormatOpenAIRealtime {
 		helper.WssError(c, ws, err.ToOpenAIError(common.UpstreamAddresses(c)...))
@@ -400,6 +400,7 @@ const relayErrorResponsePreparationKey = "relay_error_response_preparation"
 
 type relayErrorResponsePreparation struct {
 	Err                *types.NewAPIError
+	PolicyErr          *types.NewAPIError
 	LogMessage         string
 	OriginalStatusCode int
 	OriginalMessage    string
@@ -511,7 +512,11 @@ func prepareRelayErrorResponse(c *gin.Context, err *types.NewAPIError, requestId
 			}
 		}
 	}
-	logMessage := err.Error()
+	// Match final response rules on the client detail. Keep provider diagnostics
+	// out of the error used by deferred refunds and request policy reporting.
+	policyErr := err
+	logMessage := policyErr.Error()
+	err = policyErr.ForClient()
 	originalMessage := logMessage
 	if originalErr := err.InternalError(); originalErr != nil {
 		originalMessage = originalErr.Error()
@@ -525,10 +530,16 @@ func prepareRelayErrorResponse(c *gin.Context, err *types.NewAPIError, requestId
 	}
 	setRelayResponseRequestId(err, requestId)
 	userMessage := err.Error()
-	if !messageReplaced {
+	if !messageReplaced && err != policyErr {
+		userMessage = err.MaskSensitiveError(common.UpstreamAddresses(c)...)
+	} else if !messageReplaced {
 		userMessage = common.MaskSensitiveInfo(userMessage, common.UpstreamAddresses(c)...)
 	}
-	preparation := &relayErrorResponsePreparation{Err: err, LogMessage: logMessage, OriginalStatusCode: originalStatusCode, OriginalMessage: originalMessage, UserStatusCode: err.StatusCode, UserMessage: userMessage, CustomErrorApplied: customErrorApplied}
+	preparation := &relayErrorResponsePreparation{
+		Err: err, PolicyErr: policyErr, LogMessage: logMessage,
+		OriginalStatusCode: originalStatusCode, OriginalMessage: originalMessage,
+		UserStatusCode: err.StatusCode, UserMessage: userMessage, CustomErrorApplied: customErrorApplied,
+	}
 	if c != nil {
 		c.Set(relayErrorResponsePreparationKey, preparation)
 	}
@@ -562,7 +573,7 @@ func formatRelayErrorLogContent(err *types.NewAPIError) string {
 func relayErrorLogDetails(c *gin.Context, err *types.NewAPIError) (int, string) {
 	if c != nil {
 		if value, exists := c.Get(relayErrorResponsePreparationKey); exists {
-			if preparation, ok := value.(*relayErrorResponsePreparation); ok && preparation != nil && preparation.Err == err {
+			if preparation, ok := value.(*relayErrorResponsePreparation); ok && preparation != nil && (preparation.PolicyErr == err || preparation.Err == err) {
 				return preparation.UserStatusCode, formatRelayErrorStatusMessage(
 					preparation.UserStatusCode,
 					preparation.UserMessage,
