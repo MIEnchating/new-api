@@ -438,6 +438,68 @@ func QueryGroupSummary(hours int, groups []string) (GroupSummaryResult, error) {
 	}
 }
 
+type GroupHealth struct {
+	Availability float64
+	LatencyMs    int64
+	CacheHitRate *float64
+}
+
+// QueryGroupHealth combines the current hour's persisted and in-flight
+// buckets. The caller supplies exact public group names, never a wildcard.
+func QueryGroupHealth(ctx context.Context, groups []string, modelName string) (map[string]GroupHealth, error) {
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	allowed := allowedGroupSet(groups)
+	for {
+		generation := metricsFlushGeneration()
+		start, end := queryWindow(perfMetricsNow(), 1)
+		rows, err := model.GetGroupHealthTotals(ctx, groups, modelName, start, end)
+		if err != nil {
+			return nil, err
+		}
+		totals := make(map[string]counters, len(groups))
+		for _, row := range rows {
+			if _, ok := allowed[row.GroupName]; !ok {
+				continue
+			}
+			totals[row.GroupName] = counters{requestCount: row.Requests, successCount: row.Successes, totalLatencyMs: row.LatencyMs, cacheTokenReadTokens: row.CacheReads, cacheTokenDenominator: row.CacheInputs}
+		}
+		hotBuckets.Range(func(key, value any) bool {
+			k := key.(bucketKey)
+			if _, ok := allowed[k.group]; !ok || k.bucketTs < start || k.bucketTs > end || (modelName != "" && k.model != modelName) {
+				return true
+			}
+			sample := value.(*atomicBucket).snapshot()
+			total := totals[k.group]
+			total.requestCount += sample.requestCount
+			total.successCount += sample.successCount
+			total.totalLatencyMs += sample.totalLatencyMs
+			total.cacheTokenReadTokens += sample.cacheTokenReadTokens
+			total.cacheTokenDenominator += sample.cacheTokenDenominator
+			totals[k.group] = total
+			return true
+		})
+		if generation != metricsFlushGeneration() {
+			continue
+		}
+		monitored := perf_metrics_setting.GetCacheMonitorGroups()
+		result := make(map[string]GroupHealth, len(totals))
+		for name, total := range totals {
+			if total.requestCount <= 0 {
+				continue
+			}
+			row := GroupHealth{Availability: successRate(total), LatencyMs: avg(total.totalLatencyMs, total.requestCount)}
+			if total.cacheTokenDenominator > 0 && (len(monitored) == 0 || slices.Contains(monitored, name)) {
+				rate := cacheHitRate(total)
+				row.CacheHitRate = &rate
+			}
+			result[name] = row
+		}
+		return result, nil
+	}
+}
+
 func QueryCache(hours int, groups []string, includeLegacy bool) (CacheQueryResult, error) {
 	for {
 		generation := metricsFlushGeneration()

@@ -24,6 +24,7 @@ import { parseQuotaFromDollars, quotaUnitsToDollars } from '@/lib/format'
 import { DEFAULT_GROUP } from '../constants'
 import {
   apiKeyGroupRouteSchema,
+  quotaResetPeriodSchema,
   type ApiKeyFormData,
   type ApiKey,
   type ApiKeyGroupRoute,
@@ -74,6 +75,8 @@ export function getApiKeyFormSchema(
           t('Please enter a name')
         ),
       remain_quota_dollars: z.number().optional(),
+      quota_reset_period: quotaResetPeriodSchema,
+      reset_quota: z.boolean(),
       expired_time: z.date().nullable(),
       unlimited_quota: z.boolean(),
       model_limits: z.array(z.string()),
@@ -141,6 +144,19 @@ export function getApiKeyFormSchema(
         })
       }
 
+      if (
+        (!batchFields || batchFields.includes('quota')) &&
+        !data.unlimited_quota &&
+        (data.reset_quota || data.quota_reset_period !== 'never') &&
+        parseQuotaFromDollars(data.remain_quota_dollars ?? 0) <= 0
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['remain_quota_dollars'],
+          message: t('Quota must be a positive number'),
+        })
+      }
+
       if (!validateRouting || data.routing_template_id) return
       if (!data.group_route_enabled) {
         if (!data.group?.trim() && !data.follow_user_group) {
@@ -204,6 +220,8 @@ export const API_KEY_FORM_DEFAULT_VALUES: ApiKeyFormValues = {
   routing_template_id: '',
   name: '',
   remain_quota_dollars: 10,
+  quota_reset_period: 'never',
+  reset_quota: false,
   expired_time: null,
   unlimited_quota: true,
   model_limits: [],
@@ -289,6 +307,10 @@ export function transformFormDataToPayload(
       ? Math.floor(data.expired_time.getTime() / 1000)
       : -1,
     unlimited_quota: data.unlimited_quota,
+    quota_reset_period: data.unlimited_quota
+      ? 'never'
+      : data.quota_reset_period,
+    ...(!data.unlimited_quota && data.reset_quota ? { reset_quota: true } : {}),
     model_limits_enabled: data.model_limits.length > 0,
     model_limits: data.model_limits.join(','),
     allow_ips: data.allow_ips || '',
@@ -340,7 +362,10 @@ export function transformFormDataToBatchPayload(
   if (fields.includes('quota')) {
     updates.unlimited_quota = payload.unlimited_quota
     // Unlimited mode only changes the flag; retain each key's remaining quota.
-    if (!payload.unlimited_quota) updates.remain_quota = payload.remain_quota
+    if (!payload.unlimited_quota) {
+      updates.remain_quota = payload.remain_quota
+      updates.quota_reset_period = payload.quota_reset_period
+    }
   }
   if (fields.includes('routing')) {
     updates.routing_template_id = payload.routing_template_id
@@ -383,7 +408,11 @@ export function transformApiKeyToFormDefaults(
     name: apiKey.name,
     remain_quota_dollars: apiKey.unlimited_quota
       ? 0
-      : quotaUnitsToDollars(apiKey.remain_quota),
+      : quotaUnitsToDollars(
+          apiKey.quota_limit || Math.max(0, apiKey.remain_quota)
+        ),
+    quota_reset_period: apiKey.quota_reset_period ?? 'never',
+    reset_quota: false,
     expired_time:
       apiKey.expired_time > 0 ? new Date(apiKey.expired_time * 1000) : null,
     unlimited_quota: apiKey.unlimited_quota,

@@ -25,7 +25,16 @@ const (
 
 // Aggregate all counters for one database row, including usage and requests.
 type batchRow struct{ kind, id int }
-type batchDelta struct{ quota, used, requests int }
+type batchDelta struct {
+	quota, used, requests int
+	// A reset can split a batch, including a retry from another period.
+	tokenChanges []tokenQuotaChange
+}
+
+type tokenQuotaChange struct {
+	at     int64
+	amount int
+}
 
 var (
 	batchUpdateMu     sync.Mutex
@@ -83,6 +92,8 @@ func addNewRecord(kind, id, value int) {
 	row := batchRow{kind, id}
 	delta := batchDelta{quota: value}
 	switch kind {
+	case BatchUpdateTypeTokenQuota:
+		delta.tokenChanges = []tokenQuotaChange{{at: time.Now().UnixMicro(), amount: value}}
 	case BatchUpdateTypeUsedQuota:
 		row.kind = BatchUpdateTypeUserQuota
 		delta = batchDelta{used: value}
@@ -101,6 +112,7 @@ func mergeBatchDelta(row batchRow, delta batchDelta) {
 	v.quota = sumBatchDelta(row.kind, row.id, v.quota, delta.quota)
 	v.used = sumBatchDelta(BatchUpdateTypeUsedQuota, row.id, v.used, delta.used)
 	v.requests = sumBatchDelta(BatchUpdateTypeRequestCount, row.id, v.requests, delta.requests)
+	v.tokenChanges = append(v.tokenChanges, delta.tokenChanges...)
 	batchUpdateStores[row] = v
 }
 
@@ -176,7 +188,7 @@ func flushBatch(ctx context.Context) (retryErr, commitErr error) {
 			var err error
 			switch row.kind {
 			case BatchUpdateTypeTokenQuota:
-				err = increaseTokenQuota(tx.Unscoped(), row.id, delta.quota)
+				err = applyBatchedTokenQuota(tx, row.id, delta)
 			case BatchUpdateTypeChannelUsedQuota:
 				err = updateChannelUsedQuota(tx, row.id, delta.quota)
 			case BatchUpdateTypeUserQuota:
@@ -209,6 +221,7 @@ func flushBatch(ctx context.Context) (retryErr, commitErr error) {
 			continue
 		}
 		if unknown {
+			delta.tokenChanges = nil
 			commitErr = ErrSettlementCommitUnknown
 			common.SysError(common.LogText("batch commit outcome unknown: type=%d id=%d delta=%v error=%v", row.kind, row.id, delta, err))
 		} else if retryErr == nil {

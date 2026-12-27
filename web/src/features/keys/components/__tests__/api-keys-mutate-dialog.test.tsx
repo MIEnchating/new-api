@@ -148,7 +148,10 @@ function installApiFixtures(
   }
 }
 
-async function renderCreateDialog(smartRoutingTemplates = true): Promise<void> {
+async function renderCreateDialog(
+  smartRoutingTemplates = true,
+  currentRow?: ApiKey
+): Promise<void> {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -221,7 +224,11 @@ async function renderCreateDialog(smartRoutingTemplates = true): Promise<void> {
     <QueryClientProvider client={queryClient}>
       <I18nextProvider i18n={i18n}>
         <ApiKeysProvider>
-          <ApiKeysMutateDialog open onOpenChange={() => undefined} />
+          <ApiKeysMutateDialog
+            open
+            currentRow={currentRow}
+            onOpenChange={() => undefined}
+          />
         </ApiKeysProvider>
       </I18nextProvider>
     </QueryClientProvider>
@@ -940,6 +947,85 @@ describe('API key expiry across editing sessions', () => {
       expect(payloads[0]?.expired_time).toBe(-1)
     }
   )
+})
+
+describe('API key quota resets', () => {
+  test('only limited keys can select a recurring reset when created', async () => {
+    const created: Array<Record<string, unknown>> = []
+    installApiFixtures(created)
+    await renderCreateDialog()
+    const user = userEvent.setup()
+    expect(screen.queryByLabelText('Reset Period')).toBeNull()
+    await user.click(screen.getByRole('switch', { name: 'Unlimited Quota' }))
+    const period = screen.getByLabelText('Reset Period')
+    expect(period).toHaveTextContent('No Reset')
+    await user.click(period)
+    await user.click(await screen.findByRole('option', { name: 'Weekly' }))
+    changeInput(getControlByLabel('Name'), 'weekly')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(created).toHaveLength(1))
+    expect(created[0]).toMatchObject({
+      quota_reset_period: 'weekly',
+      unlimited_quota: false,
+    })
+    expect(created[0].remain_quota).toBeGreaterThan(0)
+  })
+
+  test('restores an exhausted key to its saved limit only after saving', async () => {
+    installApiFixtures([], false)
+    const key: ApiKey = {
+      id: 12,
+      name: 'chat',
+      auto_groups: null,
+      key: '',
+      status: 4,
+      group: 'default',
+      remain_quota: 0,
+      quota_limit: 5000000,
+      quota_reset_period: 'daily',
+      quota_next_reset_at: 1900000000,
+      used_quota: 15000000,
+      unlimited_quota: false,
+      expired_time: -1,
+      created_time: 1,
+      accessed_time: 1,
+      model_limits_enabled: false,
+      model_limits: '',
+      allow_ips: '',
+      allow_user_quota_query: true,
+      cross_group_retry: false,
+      group_route_config: '',
+      group_route_sticky: false,
+    }
+    const get = apiClient.get
+    apiClient.get = async (url) =>
+      url === '/api/token/12'
+        ? { data: { success: true, data: key } }
+        : get(url)
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    await renderCreateDialog(false, key)
+    expect(await screen.findByLabelText('Reset Period')).toHaveTextContent(
+      'Daily'
+    )
+    const button = screen.getByRole('button', { name: 'Reset quota' })
+    fireEvent.click(button)
+    expect(button).toHaveAttribute('aria-pressed', 'true')
+    expect(put).not.toHaveBeenCalled()
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/token/',
+        expect.objectContaining({
+          id: 12,
+          quota_limit: 5000000,
+          quota_reset_period: 'daily',
+          reset_quota: true,
+        })
+      )
+    )
+  })
 })
 
 describe('API keys mutate dialog user quota query switch', () => {

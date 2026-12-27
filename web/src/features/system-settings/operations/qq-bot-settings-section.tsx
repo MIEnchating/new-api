@@ -24,7 +24,7 @@ import {
 } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, Settings2, Terminal } from 'lucide-react'
+import { Bell, MessageSquareText, Settings2, Terminal } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -105,6 +105,13 @@ export function QQBotSettingsSection() {
               <Settings2 aria-hidden='true' className='hidden sm:block' />
               {t('General Settings')}
             </TabsTrigger>
+            <TabsTrigger value='chat' className='h-8 px-3'>
+              <MessageSquareText
+                aria-hidden='true'
+                className='hidden sm:block'
+              />
+              {t('AI Chat')}
+            </TabsTrigger>
             <TabsTrigger value='commands' className='h-8 px-3'>
               <Terminal aria-hidden='true' className='hidden sm:block' />
               {t('Command control')}
@@ -157,15 +164,18 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
       managed_groups: managedQQGroups(props.settings),
       groups: props.settings.groups,
       notify_groups: props.settings.notify_groups ?? '',
+      ai_admission_enabled: props.settings.ai_admission_enabled ?? false,
       admission_groups: props.settings.admission_groups ?? '',
       group_remarks: props.settings.group_remarks ?? {},
       chat_model: props.settings.chat_model,
       chat_key: '',
       chat_source: props.settings.chat_source ?? 'disabled',
       chat_protocol: props.settings.chat_protocol ?? 'chat_completions',
+      chat_reasoning_effort: qqBotSettingsSchema.shape.chat_reasoning_effort
+        .catch('low')
+        .parse(props.settings.chat_reasoning_effort),
       chat_base_url: props.settings.chat_base_url ?? '',
       chat_token_id: props.settings.chat_token_id ?? 0,
-      chat_group: props.settings.chat_group ?? '',
     },
   })
   const save = useMutation({
@@ -183,12 +193,18 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
         qqGroupIDs(ids)
           .filter((id) => allowed.has(id))
           .join(',')
+      const admissionGroups = selected(values.admission_groups)
       const response = await api.put<SettingsResponse>(settingsPath, {
         ...values,
         managed_groups: [...managed],
         groups: [...allowed].join(','),
         notify_groups: selected(values.notify_groups),
-        admission_groups: selected(values.admission_groups),
+        admission_groups: admissionGroups,
+        ai_admission_enabled:
+          values.ai_admission_enabled &&
+          !!admissionGroups &&
+          values.chat_source !== 'disabled' &&
+          !!values.chat_model,
         group_remarks: Object.fromEntries(
           Object.entries(values.group_remarks).filter(
             ([id, remark]) => managed.has(id) && remark
@@ -280,13 +296,12 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
                 />
               </QQBotGroupFields>
             </section>
-            <section
-              aria-label={t('AI Chat')}
-              className='col-span-full grid min-w-0 gap-4 border-t pt-5 @min-[52rem]:grid-cols-2 @min-[52rem]:gap-x-12'
-            >
-              <QQBotHeading icon={AiChat02Icon} title={t('AI Chat')} />
-              <QQBotChatFields settings={props.settings} />
-            </section>
+          </div>
+        </TabsContent>
+        <TabsContent value='chat' keepMounted>
+          <div className='grid min-w-0 gap-4 @min-[52rem]:grid-cols-2 @min-[52rem]:gap-x-12'>
+            <QQBotHeading icon={AiChat02Icon} title={t('AI Chat')} />
+            <QQBotChatFields settings={props.settings} />
           </div>
         </TabsContent>
         <TabsContent value='commands'>

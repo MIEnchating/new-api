@@ -27,15 +27,16 @@ export const qqBotSettingsSchema = z.object({
   managed_groups: z.array(z.string()),
   groups: z.string().trim().max(8192),
   notify_groups: z.string().trim().max(2048),
+  ai_admission_enabled: z.boolean(),
   admission_groups: z.string().trim().max(2048),
   group_remarks: z.record(z.string(), z.string().trim().max(64)),
   chat_model: z.string().trim().max(256),
   chat_key: z.string().trim().max(1024),
   chat_source: z.enum(['disabled', 'builtin', 'external']),
   chat_protocol: z.enum(['chat_completions', 'responses', 'messages']),
+  chat_reasoning_effort: z.enum(['low', 'medium', 'high']),
   chat_base_url: z.string().trim().max(2048),
   chat_token_id: z.number().int().nonnegative(),
-  chat_group: z.string().trim().max(64),
 })
 
 export type QQBotFormValues = z.infer<typeof qqBotSettingsSchema>

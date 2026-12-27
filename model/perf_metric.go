@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/QuantumNous/new-api/common"
@@ -126,6 +127,38 @@ func GetPerfMetrics(modelName string, group string, startTs int64, endTs int64, 
 	query = scopePerfMetricGroups(query, allowedGroups, allowedGroups == nil)
 	err := query.Order("bucket_ts ASC").Find(&metrics).Error
 	return metrics, err
+}
+
+// GroupHealthTotals is restricted to counters needed for availability, latency
+// and the cache read share. An empty group allowlist never means all groups.
+type GroupHealthTotals struct {
+	GroupName   string
+	Requests    int64
+	Successes   int64
+	LatencyMs   int64
+	CacheReads  int64
+	CacheInputs int64
+}
+
+func GetGroupHealthTotals(ctx context.Context, groups []string, modelName string, start, end int64) ([]GroupHealthTotals, error) {
+	if len(groups) == 0 {
+		return nil, nil
+	}
+	group := perfMetricExactGroupColumn()
+	query := DB.WithContext(ctx).Model(&PerfMetric{}).
+		Select(group+" AS group_name, SUM(request_count) AS requests, SUM(success_count) AS successes, SUM(total_latency_ms) AS latency_ms, SUM(cache_token_read_tokens) AS cache_reads, SUM(cache_token_denominator) AS cache_inputs").
+		Where("bucket_ts >= ? AND bucket_ts <= ?", start, end)
+	query = scopePerfMetricGroups(query, groups, false)
+	if modelName != "" {
+		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+			query = query.Where("CAST(model_name AS BINARY) = ?", modelName)
+		} else {
+			query = query.Where("model_name = ?", modelName)
+		}
+	}
+	var rows []GroupHealthTotals
+	err := query.Group(group).Find(&rows).Error
+	return rows, err
 }
 
 func perfMetricExactGroupColumn() string {

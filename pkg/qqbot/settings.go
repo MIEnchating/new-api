@@ -46,15 +46,16 @@ type PublicSettingsFields struct {
 	AppID                 string            `json:"app_id"`
 	Groups                string            `json:"groups"`
 	NotifyGroups          string            `json:"notify_groups"`
+	AIAdmissionEnabled    bool              `json:"ai_admission_enabled"`
 	AdmissionGroups       string            `json:"admission_groups"`
 	ManagedGroups         []string          `json:"managed_groups,omitempty"`
 	GroupRemarks          map[string]string `json:"group_remarks,omitempty"`
 	ChatModel             string            `json:"chat_model"`
 	ChatSource            string            `json:"chat_source"`
 	ChatProtocol          string            `json:"chat_protocol"`
+	ChatReasoningEffort   string            `json:"chat_reasoning_effort"`
 	ChatBaseURL           string            `json:"chat_base_url"`
 	ChatTokenID           int               `json:"chat_token_id"`
-	ChatGroup             string            `json:"chat_group"`
 }
 
 type PublicSettings struct {
@@ -217,6 +218,9 @@ func (r *Runtime) PrepareUpdate(encoded string, input SettingsUpdate, ownerID in
 	input.Revision = ""
 	legacyRequest := input.ChatSource == ""
 	input.normalize()
+	if !validChatReasoningEffort(input.ChatReasoningEffort) {
+		return "", common.NewMessage("Invalid parameters")
+	}
 	switch {
 	case input.AppID == "":
 		input.AppSecret = ""
@@ -226,7 +230,8 @@ func (r *Runtime) PrepareUpdate(encoded string, input SettingsUpdate, ownerID in
 	input.ChatOwnerID = 0
 	switch input.ChatSource {
 	case ChatSourceDisabled:
-		input.ChatModel, input.ChatBaseURL, input.ChatKey, input.ChatGroup = "", "", "", ""
+		input.ChatModel, input.ChatBaseURL, input.ChatKey = "", "", ""
+		input.ChatReasoningEffort = defaultChatReasoningEffort
 		input.ChatTokenID = 0
 	case ChatSourceBuiltin:
 		input.ChatBaseURL = ""
@@ -235,18 +240,14 @@ func (r *Runtime) PrepareUpdate(encoded string, input SettingsUpdate, ownerID in
 			input.ChatKey = ""
 			input.ChatOwnerID = ownerID
 		case previous.ChatSource == ChatSourceBuiltin && previous.ChatTokenID == 0 && previous.ChatKey != "":
-			input.ChatGroup = ""
 			if !legacyRequest || input.ChatKey == "" {
 				input.ChatKey = previous.ChatKey
 			}
-		case legacyRequest && input.ChatKey != "":
-			input.ChatGroup = ""
-		default:
+		case !legacyRequest:
 			input.ChatKey = ""
 		}
 	case ChatSourceExternal:
 		input.ChatTokenID = 0
-		input.ChatGroup = ""
 		if input.ChatKey == "" && previous.ChatSource == ChatSourceExternal && previous.ChatBaseURL == input.ChatBaseURL {
 			input.ChatKey = previous.ChatKey
 		}
@@ -265,6 +266,7 @@ func (r *Runtime) PrepareUpdate(encoded string, input SettingsUpdate, ownerID in
 	if err != nil {
 		return "", err
 	}
+	input.AIAdmissionEnabled = cfg.aiAdmissionEnabled
 	// Older clients omit remarks. An explicit empty map clears them.
 	remarks := input.GroupRemarks
 	if remarks == nil && previous.AppID == input.AppID {
@@ -311,6 +313,10 @@ func (r *Runtime) read(encoded string) (SettingsUpdate, error) {
 		if err == nil {
 			var settings SettingsUpdate
 			if common.Unmarshal(data, &settings) == nil {
+				// Older saved settings allowed additional protocol-specific levels.
+				if !validChatReasoningEffort(settings.ChatReasoningEffort) {
+					settings.ChatReasoningEffort = defaultChatReasoningEffort
+				}
 				settings.normalize()
 				return settings, nil
 			}
@@ -339,6 +345,10 @@ func settingsRevision(encoded string) string {
 	return hex.EncodeToString(digest[:])
 }
 
+func validChatReasoningEffort(effort string) bool {
+	return effort == "low" || effort == "medium" || effort == "high"
+}
+
 func (s *SettingsUpdate) normalize() {
 	s.AppID = strings.TrimSpace(s.AppID)
 	s.AppSecret = strings.TrimSpace(s.AppSecret)
@@ -347,7 +357,9 @@ func (s *SettingsUpdate) normalize() {
 	s.AdmissionGroups = strings.TrimSpace(s.AdmissionGroups)
 	s.ChatModel = strings.TrimSpace(s.ChatModel)
 	s.ChatKey = strings.TrimSpace(s.ChatKey)
-	s.ChatGroup = strings.TrimSpace(s.ChatGroup)
+	if s.ChatReasoningEffort == "" {
+		s.ChatReasoningEffort = defaultChatReasoningEffort
+	}
 	s.ChatBaseURL = strings.TrimRight(strings.TrimSpace(s.ChatBaseURL), "/")
 	if s.ChatSource == "" {
 		s.ChatSource = ChatSourceDisabled
@@ -365,7 +377,8 @@ func (s SettingsUpdate) compile(host, port string) (config, error) {
 		appID: s.AppID, appSecret: s.AppSecret, groups: make(map[string]struct{}),
 		chatModel: s.ChatModel, chatKey: s.ChatKey,
 		chatProtocol: s.ChatProtocol, chatSource: s.ChatSource,
-		chatTokenID: s.ChatTokenID, chatOwnerID: s.ChatOwnerID, chatGroup: s.ChatGroup,
+		chatReasoningEffort: s.ChatReasoningEffort,
+		chatTokenID:         s.ChatTokenID, chatOwnerID: s.ChatOwnerID,
 	}
 	for _, key := range s.DisabledNotifications {
 		switch key {
@@ -450,6 +463,7 @@ func (s SettingsUpdate) compile(host, port string) (config, error) {
 		}
 		cfg.admissionGroups[group] = struct{}{}
 	}
+	cfg.aiAdmissionEnabled = s.AIAdmissionEnabled && len(cfg.admissionGroups) > 0 && s.ChatSource != ChatSourceDisabled
 	path := ChatPath(s.ChatProtocol)
 	if path == "" {
 		return config{}, common.NewMessage("Invalid parameters")
@@ -460,8 +474,8 @@ func (s SettingsUpdate) compile(host, port string) (config, error) {
 		return cfg, nil
 	case ChatSourceBuiltin:
 		if s.ChatTokenID > 0 {
-			if s.ChatGroup == "" || len(s.ChatGroup) > 64 || s.ChatModel == "" || s.ChatOwnerID <= 0 {
-				return config{}, common.NewMessage("Select an API key, group, and model.")
+			if s.ChatModel == "" || s.ChatOwnerID <= 0 {
+				return config{}, common.NewMessage("The chat model and API key must be configured together.")
 			}
 			cfg.chatURL = "http://localhost" + path
 			return cfg, nil

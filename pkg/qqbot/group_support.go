@@ -19,14 +19,20 @@ var (
 	credentialText    = regexp.MustCompile(`(?i)(sk-[a-z0-9_-]{10,}|bearer\s+\S+|authorization\s*[:=]|(api[_ -]?key|token|password|appsecret|cookie|密钥|密码)["']?\s*[:=：]\s*\S+|[a-z0-9_-]{43,})`)
 	requestID         = regexp.MustCompile(`\b[0-9]{23}[A-Za-z0-9]{16}\b`)
 	httpError         = regexp.MustCompile(`\b[45][0-9]{2}\b`)
-	errorQuestion     = regexp.MustCompile(`(?i)(报错|报錯|错误码|查错|查錯|请求失败|请求超时|请求[ _-]?(id|编号)|request[ _-]?id|status_code|error_code|http\s*[45][0-9]{2})`)
+	errorQuestion     = regexp.MustCompile(`(?i)(报错|报錯|错误|錯誤|查错|查錯|请求失败|请求[ _-]?(id|编号)|request[ _-]?id|status_code|error_code|http\s*[45][0-9]{2})`)
+	networkError      = regexp.MustCompile(`(?i)(connection\s+(failed|refused|reset)|error\s+sending\s+request|waiting\s+for\s+network|network\s+error|failed\s+to\s+fetch|连接失败|連線失敗|网络异常|網路異常|网络错误|網路錯誤)`)
+	timeoutError      = regexp.MustCompile(`(?i)(request\s+timed?\s*out|deadline exceeded|请求超时|請求逾時)`)
+	statusQuestion    = regexp.MustCompile(`(?i)(可用率|可用度|可用性|可用吗|状态|狀態|延迟|延遲|缓存|快取|成功率|availability|latency|cache hit|group status)`)
 	routeQuestion     = regexp.MustCompile(`(?i)(线路|線路|分组|分組|官\s*(方\s*)?(api\s*)?key|倍率|原厂|原廠|支持多少.*模型|official api key)`)
 )
 
 func supportQuestion(text string) (string, string) {
 	switch {
-	case requestID.MatchString(text), errorQuestion.MatchString(text), httpError.MatchString(text):
+	case requestID.MatchString(text), httpError.MatchString(text), networkError.MatchString(text), timeoutError.MatchString(text):
 		return "diagnose", text
+	case errorQuestion.MatchString(text):
+		// Respect the diagnosis switch even when only chat can answer.
+		return "diagnose", ""
 	case routeQuestion.MatchString(text):
 		return "route", text
 	}
@@ -73,17 +79,30 @@ func (b *Bot) publicRoute(ctx context.Context, question string) string {
 	return summary + "\n" + botText(i18n.MsgQQBotRouteDescription, map[string]any{"Description": qqLabel(desc)})
 }
 
+func generalErrorAdvice(text string) string {
+	header := botText(i18n.MsgQQBotDiagnoseGeneral) + "\n"
+	codes := httpError.FindAllString(text, 2)
+	switch {
+	case len(codes) == 1:
+		status, _ := strconv.Atoi(codes[0])
+		return header + "HTTP " + codes[0] + " · " + botText(errorAdvice(status, ""))
+	case networkError.MatchString(text):
+		return header + botText(i18n.MsgQQBotDiagnoseNetwork)
+	case timeoutError.MatchString(text):
+		return header + botText(i18n.MsgQQBotDiagnoseTimeout)
+	}
+	return ""
+}
+
 // Only the signed group identity can select the account. Never pass the
 // question, request ID, log or its free-form fields to a model.
 func (b *Bot) diagnose(event groupMessage, question string) string {
 	ids := requestID.FindAllString(question, 2)
 	if len(ids) == 0 {
-		codes := httpError.FindAllString(question, 2)
-		if len(codes) != 1 {
-			return botText(i18n.MsgQQBotDiagnoseUsage)
+		if advice := generalErrorAdvice(question); advice != "" {
+			return advice
 		}
-		status, _ := strconv.Atoi(codes[0])
-		return botText(i18n.MsgQQBotDiagnoseGeneral) + "\nHTTP " + codes[0] + " · " + botText(errorAdvice(status, ""))
+		return botText(i18n.MsgQQBotDiagnoseUsage)
 	}
 	if len(ids) != 1 {
 		return botText(i18n.MsgQQBotDiagnoseUsage)

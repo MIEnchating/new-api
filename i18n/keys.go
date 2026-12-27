@@ -1,6 +1,12 @@
 package i18n
 
 const (
+	MsgQQBotHealthHeading   = "qq_bot.health_heading"
+	MsgQQBotHealthLine      = "qq_bot.health_line"
+	MsgQQBotHistoryCleared  = "qq_bot.history_cleared"
+	MsgQQBotDiagnoseNetwork = "qq_bot.diagnose_network"
+	MsgQQBotChatUnsupported = "qq_bot.chat_unsupported"
+
 	MsgQQBotHelpRoute        = "qq_bot.help_route"
 	MsgQQBotHelpDiagnose     = "qq_bot.help_diagnose"
 	MsgQQBotSupportScope     = "qq_bot.support_scope"
@@ -110,6 +116,7 @@ const (
 	MsgQQBotBindGroupReceipt     = "qq_bot.bind_group_receipt"
 	MsgQQBotBindingInvalid       = "qq_bot.binding_invalid"
 	MsgQQBotBalance              = "qq_bot.balance"
+	MsgQQBotAdmissionForgot      = "qq_bot.admission_forgot"
 	MsgQQBotAdmissionDeclined    = "qq_bot.admission_declined"
 	MsgQQBotAdmissionHelp        = "qq_bot.admission_help"
 	MsgQQBotAdmissionUnavailable = "qq_bot.admission_unavailable"

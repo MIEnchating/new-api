@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -39,8 +40,11 @@ func (input *tokenAutoGroupsInput) UnmarshalJSON(data []byte) error {
 
 type tokenRequest struct {
 	model.Token
-	FollowUserGroup bool                 `json:"follow_user_group"`
-	AutoGroups      tokenAutoGroupsInput `json:"auto_groups"`
+	QuotaLimit       *int                 `json:"quota_limit"`
+	QuotaResetPeriod *string              `json:"quota_reset_period"`
+	ResetQuota       bool                 `json:"reset_quota"`
+	FollowUserGroup  bool                 `json:"follow_user_group"`
+	AutoGroups       tokenAutoGroupsInput `json:"auto_groups"`
 	// 指针区分“未传”和显式 false：新建时未传即开启，更新时未传则保留原值。
 	AllowUserQuotaQuery *bool   `json:"allow_user_quota_query"`
 	RoutingTemplateID   *string `json:"routing_template_id"`
@@ -822,6 +826,61 @@ func buildTokenUsageData(token *model.Token, accountQuota int, expiredAt int64, 
 	return data
 }
 
+// New editors send the saved limit separately. Legacy clients only send
+// remain_quota, which still means an explicit remaining-balance edit.
+func (request tokenRequest) configureQuota(target *model.Token, creating bool) error {
+	now := time.Now()
+	period := target.QuotaResetPeriod
+	if request.QuotaResetPeriod != nil {
+		period = *request.QuotaResetPeriod
+	}
+	if period == "" {
+		period = model.SubscriptionResetNever
+	}
+	if request.ResetQuota && (creating || request.UnlimitedQuota) {
+		return common.NewMessage("Invalid parameters")
+	}
+	if request.UnlimitedQuota {
+		target.QuotaLimit, target.QuotaNextResetAt = 0, 0
+		target.QuotaResetPeriod = model.SubscriptionResetNever
+		if request.QuotaLimit == nil || !target.UnlimitedQuota {
+			target.RemainQuota = request.RemainQuota
+		}
+		target.UnlimitedQuota = true
+		return nil
+	}
+	limit := request.RemainQuota
+	if request.QuotaLimit != nil {
+		limit = *request.QuotaLimit
+	} else if request.ResetQuota {
+		limit = target.QuotaLimit
+	}
+	if limit < 0 || limit > maxTokenQuota() || (request.ResetQuota && limit == 0) {
+		return common.NewMessage("Invalid parameters")
+	}
+	next, err := model.NextTokenQuotaReset(period, limit, now)
+	if err != nil {
+		return err
+	}
+	if creating || target.UnlimitedQuota || target.QuotaResetPeriod != period {
+		target.QuotaNextResetAt = next
+	}
+	changed := limit != target.RemainQuota
+	if request.QuotaLimit != nil {
+		changed = limit != target.QuotaLimit || (limit == 0 && request.RemainQuota == 0 && target.RemainQuota > 0)
+	}
+	if creating || target.UnlimitedQuota || request.ResetQuota || changed {
+		target.RemainQuota = limit
+		target.QuotaLimit = limit
+		if !creating {
+			target.QuotaResetAt = now.UnixMicro()
+		}
+	}
+	target.UnlimitedQuota = false
+	target.QuotaResetPeriod = period
+	return nil
+}
+
 func AddToken(c *gin.Context) {
 	request := tokenRequest{}
 	err := c.ShouldBindJSON(&request)
@@ -921,6 +980,10 @@ func AddToken(c *gin.Context) {
 		AutoGroups:         token.AutoGroups,
 	}
 	cleanToken.AllowUserQuotaQuery = request.AllowUserQuotaQuery == nil || *request.AllowUserQuotaQuery
+	if err := request.configureQuota(&cleanToken, true); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	err = cleanToken.Insert()
 	if err != nil {
 		common.ApiError(c, err)
@@ -993,7 +1056,7 @@ func UpdateToken(c *gin.Context) {
 	}
 	params["name"] = cleanToken.Name
 	previous := *cleanToken
-	if token.Status == common.TokenStatusEnabled {
+	if statusOnly != "" && token.Status == common.TokenStatusEnabled {
 		if cleanToken.Status == common.TokenStatusExpired && cleanToken.ExpiredTime <= common.GetTimestamp() && cleanToken.ExpiredTime != -1 {
 			common.ApiErrorT(c, "Token has expired and cannot be enabled. Please modify the expiration time or set it to never expire")
 			return
@@ -1038,8 +1101,10 @@ func UpdateToken(c *gin.Context) {
 		// If you add more fields, please also update token.Update()
 		cleanToken.Name = token.Name
 		cleanToken.ExpiredTime = token.ExpiredTime
-		cleanToken.RemainQuota = token.RemainQuota
-		cleanToken.UnlimitedQuota = token.UnlimitedQuota
+		if err := request.configureQuota(cleanToken, false); err != nil {
+			common.ApiError(c, err)
+			return
+		}
 		cleanToken.ModelLimitsEnabled = token.ModelLimitsEnabled
 		cleanToken.ModelLimits = token.ModelLimits
 		cleanToken.AllowIps = token.AllowIps
@@ -1060,7 +1125,11 @@ func UpdateToken(c *gin.Context) {
 			}
 		}
 	}
-	err = cleanToken.Update()
+	if statusOnly != "" {
+		err = cleanToken.SelectUpdate()
+	} else {
+		err = cleanToken.UpdateConfiguration(previous)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1077,6 +1146,9 @@ func UpdateToken(c *gin.Context) {
 			{"name", previous.Name != cleanToken.Name},
 			{"expired_time", previous.ExpiredTime != cleanToken.ExpiredTime},
 			{"remain_quota", previous.RemainQuota != cleanToken.RemainQuota},
+			{"quota_limit", request.QuotaLimit != nil && previous.QuotaLimit != cleanToken.QuotaLimit},
+			{"quota_reset_period", previous.QuotaResetPeriod != cleanToken.QuotaResetPeriod},
+			{"reset_quota", request.ResetQuota},
 			{"unlimited_quota", previous.UnlimitedQuota != cleanToken.UnlimitedQuota},
 			{"model_limits_enabled", previous.ModelLimitsEnabled != cleanToken.ModelLimitsEnabled},
 			{"model_limits", previous.ModelLimits != cleanToken.ModelLimits},
@@ -1113,6 +1185,7 @@ type tokenBatchUpdateFields struct {
 	Status              *int                 `json:"status"`
 	ExpiredTime         *int64               `json:"expired_time"`
 	RemainQuota         *int                 `json:"remain_quota"`
+	QuotaResetPeriod    *string              `json:"quota_reset_period"`
 	UnlimitedQuota      *bool                `json:"unlimited_quota"`
 	ModelLimitsEnabled  *bool                `json:"model_limits_enabled"`
 	ModelLimits         *string              `json:"model_limits"`
@@ -1187,6 +1260,23 @@ func UpdateTokenBatch(c *gin.Context) {
 	}
 	if patch.UnlimitedQuota != nil {
 		updates["unlimited_quota"] = *patch.UnlimitedQuota
+	}
+	if patch.QuotaResetPeriod != nil && (patch.RemainQuota == nil || patch.UnlimitedQuota == nil || *patch.UnlimitedQuota) {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	if patch.UnlimitedQuota != nil && *patch.UnlimitedQuota {
+		updates["quota_limit"], updates["quota_reset_period"], updates["quota_next_reset_at"] = 0, model.SubscriptionResetNever, 0
+	} else if patch.QuotaResetPeriod != nil {
+		period := *patch.QuotaResetPeriod
+		now := time.Now()
+		next, err := model.NextTokenQuotaReset(period, *patch.RemainQuota, now)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		updates["quota_limit"], updates["quota_reset_period"], updates["quota_next_reset_at"] = *patch.RemainQuota, period, next
+		updates["quota_reset_at"] = now.UnixMicro()
 	}
 	if patch.ModelLimitsEnabled != nil || patch.ModelLimits != nil {
 		if patch.ModelLimitsEnabled == nil || patch.ModelLimits == nil || (*patch.ModelLimitsEnabled && strings.TrimSpace(*patch.ModelLimits) == "") {

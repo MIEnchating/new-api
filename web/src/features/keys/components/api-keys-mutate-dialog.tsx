@@ -25,6 +25,7 @@ import {
   Layers3,
   Network,
   Plus,
+  RotateCcw,
   Settings2,
   Sparkles,
   Trash2,
@@ -83,10 +84,16 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { getTokenGroupMetrics } from '@/features/performance-metrics/api'
+import { getResetPeriodOptions } from '@/features/subscriptions/constants'
 import { RelatedPolicyLink } from '@/features/system-settings/request-policies/related-policy-link'
 import { useStatus } from '@/hooks/use-status'
 import { getUserModels, getUserGroups } from '@/lib/api'
-import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import {
+  formatQuotaWithCurrency,
+  getCurrencyDisplay,
+  getCurrencyLabel,
+} from '@/lib/currency'
+import { formatTimestamp } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   requireServerSuccess,
@@ -419,6 +426,8 @@ export function ApiKeysMutateDialog({
     })
   }, [open, groups, routableGroups, form, selectedGroup])
 
+  const savedKey = apiKeyData?.data
+  const quotaEdited = !!form.formState.dirtyFields.remain_quota_dollars
   const onSubmit = async (data: ApiKeyFormValues) => {
     if (
       isSubmitting ||
@@ -453,6 +462,15 @@ export function ApiKeysMutateDialog({
       } else if (isUpdate && currentRow) {
         const result = await updateApiKey({
           ...basePayload,
+          // A legacy key has a live balance but no stored limit. Don't turn
+          // that snapshot into a refill when editing unrelated fields.
+          quota_limit:
+            quotaEdited ||
+            data.reset_quota ||
+            data.quota_reset_period !== 'never' ||
+            savedKey?.unlimited_quota
+              ? basePayload.remain_quota
+              : (savedKey?.quota_limit ?? 0),
           id: currentRow.id,
         })
         if (result.success) {
@@ -528,6 +546,10 @@ export function ApiKeysMutateDialog({
     : t('Enter quota in {{currency}}', { currency: currencyLabel })
   const autoGroupsMode = form.watch('auto_groups_mode')
   const unlimitedQuota = form.watch('unlimited_quota')
+  const resetOptions = getResetPeriodOptions(t).filter(
+    (option) => option.value !== 'custom'
+  )
+  const resetPeriod = form.watch('quota_reset_period')
   const groupRouteEnabled = form.watch('group_route_enabled')
   const groupRoutes = form.watch('group_routes') || []
   const selectedSmartRoutingTemplateId = form.watch('routing_template_id')
@@ -1585,36 +1607,127 @@ export function ApiKeysMutateDialog({
                     iconTone='success'
                   />
                   {!unlimitedQuota && (
-                    <FormField
-                      control={form.control}
-                      name='remain_quota_dollars'
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>{quotaLabel}</FormLabel>
-                          <FormControl>
-                            <Input
-                              {...field}
-                              type='number'
-                              step={tokensOnly ? 1 : 0.01}
-                              placeholder={quotaPlaceholder}
-                              onChange={(e) =>
-                                field.onChange(
-                                  Number.parseFloat(e.target.value) || 0
-                                )
-                              }
-                            />
-                          </FormControl>
-                          <FormDescription>
-                            {tokensOnly
-                              ? t('Enter the quota amount in tokens')
-                              : t('Enter the quota amount in {{currency}}', {
-                                  currency: currencyLabel,
-                                })}
-                          </FormDescription>
-                          <FormMessage />
-                        </FormItem>
+                    <>
+                      <FormField
+                        control={form.control}
+                        name='remain_quota_dollars'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{quotaLabel}</FormLabel>
+                            <FormControl>
+                              <Input
+                                {...field}
+                                type='number'
+                                min={0}
+                                step={tokensOnly ? 1 : 'any'}
+                                placeholder={quotaPlaceholder}
+                                onChange={(e) =>
+                                  field.onChange(
+                                    Number.parseFloat(e.target.value) || 0
+                                  )
+                                }
+                              />
+                            </FormControl>
+                            <FormDescription>
+                              {tokensOnly
+                                ? t('Enter the quota amount in tokens')
+                                : t('Enter the quota amount in {{currency}}', {
+                                    currency: currencyLabel,
+                                  })}
+                            </FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name='quota_reset_period'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Reset Period')}</FormLabel>
+                            <Select
+                              items={resetOptions}
+                              value={field.value}
+                              onValueChange={field.onChange}
+                            >
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent alignItemWithTrigger={false}>
+                                <SelectGroup>
+                                  {resetOptions.map((option) => (
+                                    <SelectItem
+                                      key={option.value}
+                                      value={option.value}
+                                    >
+                                      {option.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectGroup>
+                              </SelectContent>
+                            </Select>
+                            {resetPeriod !== 'never' && (
+                              <FormDescription>
+                                {t(
+                                  'Resets at server midnight daily, on Mondays, or on the first of each month. Unused quota does not roll over.'
+                                )}
+                                {savedKey?.quota_reset_period === resetPeriod &&
+                                  !!savedKey.quota_next_reset_at && (
+                                    <span className='block'>
+                                      {t('Next reset')}{' '}
+                                      {formatTimestamp(
+                                        savedKey.quota_next_reset_at
+                                      )}
+                                    </span>
+                                  )}
+                              </FormDescription>
+                            )}
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      {isUpdate && savedKey && !savedKey.unlimited_quota && (
+                        <FormField
+                          control={form.control}
+                          name='reset_quota'
+                          render={({ field }) => (
+                            <FormItem>
+                              <div className='flex flex-wrap items-center justify-between gap-2'>
+                                <span className='text-sm'>
+                                  {t('Remaining')}{' '}
+                                  {formatQuotaWithCurrency(
+                                    savedKey.remain_quota
+                                  )}
+                                </span>
+                                <FormControl>
+                                  <Button
+                                    type='button'
+                                    size='sm'
+                                    variant='outline'
+                                    aria-pressed={field.value}
+                                    onClick={() => field.onChange(!field.value)}
+                                  >
+                                    <RotateCcw aria-hidden='true' />
+                                    {field.value ? t('Undo') : t('Reset quota')}
+                                  </Button>
+                                </FormControl>
+                              </div>
+                              <FormDescription>
+                                {field.value || quotaEdited
+                                  ? t(
+                                      'Saving restores the entered quota. Usage history and wallet balance stay unchanged.'
+                                    )
+                                  : t(
+                                      'Changing the limit or resetting restores the full quota on save.'
+                                    )}
+                              </FormDescription>
+                            </FormItem>
+                          )}
+                        />
                       )}
-                    />
+                    </>
                   )}
 
                   <FormField
@@ -1637,7 +1750,10 @@ export function ApiKeysMutateDialog({
                         <FormControl>
                           <Switch
                             checked={field.value}
-                            onCheckedChange={field.onChange}
+                            onCheckedChange={(checked) => {
+                              field.onChange(checked)
+                              if (checked) form.setValue('reset_quota', false)
+                            }}
                           />
                         </FormControl>
                       </FormItem>

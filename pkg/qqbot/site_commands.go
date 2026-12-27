@@ -37,6 +37,16 @@ func siteCommand(text string) (string, string) {
 		return "models", argument
 	case "price", "价格", "價格":
 		return "price", argument
+	case "全部分组状态", "全部分組狀態":
+		if argument == "" {
+			return "group-health", ""
+		}
+	case "分组状态", "分組狀態":
+		return "group-health", argument
+	case "模型状态", "模型狀態":
+		if argument != "" {
+			return "model-health", argument
+		}
 	case "status", "状态", "狀態", "网站状态", "網站狀態", "channels", "渠道状态", "渠道狀態":
 		return "status", argument
 	case "", "help", "帮助", "幫助", "菜单", "選單":
@@ -298,19 +308,19 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, group 
 		names = []string{group}
 	}
 	slices.SortFunc(names, func(a, b string) int {
-		return cmp.Or(cmp.Compare(status.Stats.ByGroup[b].OneHour.RequestCount, status.Stats.ByGroup[a].OneHour.RequestCount), strings.Compare(a, b))
+		return cmp.Or(cmp.Compare(status.Stats.ByGroup[b].ThirtyMinutes.RequestCount, status.Stats.ByGroup[a].ThirtyMinutes.RequestCount), strings.Compare(a, b))
 	})
 
 	caption := botText(i18n.MsgQQBotNoChannelSamples)
 	if group != "" {
-		caption = formatSiteStatus(group, status.Stats.ByGroup[group].OneHour)
-	} else if status.Stats.OneHour.HasData {
-		caption = formatSiteStatus(botText(i18n.MsgQQBotAllChannels), status.Stats.OneHour)
+		caption = formatSiteStatus(group, status.Stats.ByGroup[group].ThirtyMinutes)
+	} else if status.Stats.ThirtyMinutes.HasData {
+		caption = formatSiteStatus(botText(i18n.MsgQQBotAllChannels), status.Stats.ThirtyMinutes)
 	}
 	lines := []string{"【" + botText(i18n.MsgQQBotChannelStatusHeading) + "】", caption}
 	rows := make([]statusGroup, 0, min(len(names), maxStatusGroups))
 	for _, name := range names[:min(len(names), maxStatusGroups)] {
-		row := statusGroup{name: name, stats: status.Stats.ByGroup[name].OneHour, samples: timelines[name]}
+		row := statusGroup{name: name, stats: status.Stats.ByGroup[name].ThirtyMinutes, samples: timelines[name]}
 		var detail []string
 		if ratio, ok := pricing.GroupRatios[name]; ok {
 			detail = append(detail, botText(i18n.MsgQQBotStatusRatio, map[string]any{"Ratio": strconv.FormatFloat(ratio, 'f', -1, 64)}))
