@@ -175,6 +175,9 @@ it('requires a model and an auto-approval group before opting into AI admission'
     await user.type(screen.getByLabelText('Model'), 'test-model')
     await user.click(screen.getByRole('tab', { name: 'General Settings' }))
     expect(toggle).not.toHaveAttribute('aria-disabled', 'true')
+    expect(
+      screen.getByText(/After masking recognized account details/)
+    ).toBeVisible()
     expect(toggle).not.toBeChecked()
     toggle.focus()
     await user.keyboard(' ')
@@ -494,6 +497,9 @@ it('loads models directly from the key and clears them when switching to externa
     expect(screen.getByRole('heading', { name: 'AI Chat' })).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Built-in' }))
     expect(screen.getByText('OpenAI Chat Completions')).toBeTruthy()
+    expect(
+      screen.getByText(/attached images and recent messages/)
+    ).toBeVisible()
     expect(screen.queryByLabelText('API Base URL')).toBeNull()
     const key = await screen.findByRole('combobox', { name: 'API Key' })
     await waitFor(() => expect((key as HTMLInputElement).disabled).toBe(false))

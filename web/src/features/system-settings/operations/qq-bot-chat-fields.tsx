@@ -211,6 +211,11 @@ export function QQBotChatFields(props: { settings: QQBotSettings }) {
                   ))}
                 </SelectContent>
               </Select>
+              <FormDescription className='text-xs leading-5 wrap-anywhere'>
+                {t(
+                  'The model provider may receive questions, attached images and recent messages from the same group member. Usage may incur charges.'
+                )}
+              </FormDescription>
             </FormItem>
           )}
         />

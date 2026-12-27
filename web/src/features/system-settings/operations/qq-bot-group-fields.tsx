@@ -357,7 +357,7 @@ export function QQBotGroupFields(props: {
             description={
               canUseAI
                 ? t(
-                    'Unmatched answers may be sent to the chat provider. The server verifies the account and uses standard rules if AI is unavailable.'
+                    'After masking recognized account details, the bot may send unmatched answers to the model provider for a fee. The server checks the account locally.'
                   )
                 : t(
                     'Select a group for automatic admission and configure a model in AI Chat first.'
