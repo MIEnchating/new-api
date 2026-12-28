@@ -1,0 +1,63 @@
+# Included by ~/newapi/docker-compose.yml on SEA1. Paths are relative to this file.
+x-app: &app
+  restart: unless-stopped
+  pull_policy: never
+  command: --log-dir /app/logs
+  env_file: ../.env
+  stop_grace_period: 12m
+  expose: ["3000"]
+  depends_on:
+    redis: {condition: service_healthy}
+    postgres: {condition: service_healthy}
+  healthcheck:
+    test: ["CMD-SHELL", "wget -qO- http://localhost:3000/api/status | grep -qE '\"success\":[[:space:]]*true'"]
+    interval: 10s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+
+services:
+  new-api-blue:
+    <<: *app
+    container_name: new-api-blue
+    image: mienvirtuoso/new-api:sea1-blue
+    environment:
+      NODE_TYPE: master
+      SHUTDOWN_TIMEOUT_SECONDS: "600"
+    volumes:
+      - ../data:/data
+      - ../logs:/app/logs
+
+  # Serve the current release during replacement of the sole master.
+  new-api-green:
+    <<: *app
+    profiles: [rollout]
+    container_name: new-api-green
+    image: mienvirtuoso/new-api:sea1-green
+    environment:
+      NODE_NAME: sea1-green
+      NODE_TYPE: slave
+      FRONTEND_BASE_URL: ""
+      SHUTDOWN_TIMEOUT_SECONDS: "600"
+    volumes:
+      - ../data:/data
+      - ../logs/green:/app/logs
+
+  new-api-router:
+    image: nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    container_name: new-api-router
+    restart: unless-stopped
+    command: ["nginx", "-c", "/routing/nginx.conf", "-g", "daemon off;"]
+    ulimits:
+      nofile: {soft: 32768, hard: 32768}
+    volumes:
+      - ./routing:/routing:ro
+    networks:
+      default:
+        aliases: [new-api]
+    stop_grace_period: 12m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/status | grep -qE '\"success\":[[:space:]]*true'"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
