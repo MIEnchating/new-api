@@ -162,7 +162,14 @@ func (b *Bot) reply(ctx context.Context, event groupMessage, text string) {
 }
 
 func (b *Bot) replyMessage(ctx context.Context, event groupMessage, msg botMessage) {
-	if err := b.sendMessage(ctx, event, msg); err != nil && ctx.Err() == nil {
+	if ctx.Err() != nil {
+		return
+	}
+	err := b.sendMessage(ctx, event, msg)
+	if msg.turn.question != "" {
+		b.remember(ctx, event, msg.turn, "", err == nil)
+	}
+	if err != nil && ctx.Err() == nil {
 		logger.LogWarn(ctx, common.LogText("QQ bot reply failed: %v", err))
 	}
 }
@@ -172,7 +179,7 @@ func botText(key string, args ...map[string]any) string {
 }
 
 func (b *Bot) commandEnabled(private bool, command string) bool {
-	if command == "group-health" || command == "model-health" {
+	if command == "group-health" || command == "model-health" || command == "overview-page" {
 		command = "status"
 	}
 	// A group binding starts and finishes in private chat. Gate all steps together.
@@ -238,6 +245,11 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		}
 		return
 	}
+	if b.chatModel != "" {
+		var finish func()
+		ctx, finish = b.beginReply(ctx, event)
+		defer finish()
+	}
 	command, argument := siteCommand(text)
 	var imageURLs []string
 	for _, file := range event.Attachments {
@@ -282,9 +294,26 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		b.reply(ctx, event, botText(i18n.MsgQQBotSupportScope))
 		return
 	}
+	// Describe enabled commands from the same menu the member can use.
+	if event.Mentioned && len(imageURLs) == 0 && chatCapabilities.MatchString(strings.Join(strings.Fields(text), "")) {
+		if b.commandEnabled(false, "menu") {
+			b.replyGroupHelp(ctx, event)
+		}
+		return
+	}
 	hasRequestID := requestID.MatchString(text)
 	if b.canChat(event) && !hasRequestID && len(imageURLs) == 0 && !strings.HasPrefix(text, "/") && safeChatText(text) {
-		if b.replyShortStatus(ctx, event, text, command) {
+		if chatDeliveryQuestion.MatchString(strings.Join(strings.Fields(text), "")) {
+			key := i18n.MsgQQBotChatMissed
+			if b.conversation(event).failedStatus != nil && b.commandEnabled(false, "status") {
+				key = i18n.MsgQQBotStatusMissed
+			}
+			b.reply(ctx, event, botText(key))
+			return
+		}
+		if statusExplanation.MatchString(text) {
+			command, argument = "", ""
+		} else if b.replyShortStatus(ctx, event, text, command) {
 			return
 		}
 	}
@@ -330,13 +359,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		}
 		switch command {
 		case "group-health", "model-health":
-			if argument != "" {
-				b.replyChannelStatus(ctx, event, command, argument)
-				return
-			}
-			msg := b.groupHealth(ctx, "")
-			b.remember(event, chatTurn{question: text, answer: msg.text}, "")
-			b.replyMessage(ctx, event, msg)
+			b.replyChannelStatus(ctx, event, command, argument)
 		case "route":
 			if argument == "" {
 				b.reply(ctx, event, botText(i18n.MsgQQBotRouteMissing))
@@ -345,7 +368,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			b.replyChannelStatus(ctx, event, command, argument)
 		case "diagnose":
 			if ids := requestID.FindAllString(argument, 2); len(ids) == 1 {
-				b.remember(event, chatTurn{}, ids[0])
+				b.remember(ctx, event, chatTurn{}, ids[0], true)
 			}
 			b.replyMessage(ctx, event, groupAnswer(b.diagnose(event, argument)))
 		}
@@ -359,7 +382,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		} else {
 			b.replyMessage(ctx, event, b.modelPrice(ctx, argument))
 		}
-	case "status":
+	case "status", "overview-page":
 		b.replyChannelStatus(ctx, event, command, argument)
 	default:
 		if !b.canChat(event) || !safeChatText(text) || (strings.HasPrefix(text, "/") && len(imageURLs) == 0) {
@@ -396,6 +419,8 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			params = map[string]any{"Code": httpError.FindString(text)}
 		case fallback == "diagnose" || errorQuestion.MatchString(text):
 			ack = i18n.MsgQQBotChatTroubleshooting
+		case statusExplanation.MatchString(text):
+			ack = i18n.MsgQQBotChatThinking
 		case strings.Contains(text, "延迟") || strings.Contains(text, "延遲"):
 			ack = i18n.MsgQQBotChatLatency
 		case strings.Contains(text, "缓存") || strings.Contains(text, "快取"):
@@ -413,6 +438,9 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		// A timeout does not mean QQ failed to deliver the acknowledgement.
 		event.replySeq = 2
 		msg, err := b.chat(ctx, event, text, imageURLs...)
+		if ctx.Err() != nil {
+			return
+		}
 		if errors.Is(err, errUnsupportedQuestion) {
 			msg = groupAnswer(botText(i18n.MsgQQBotChatUnsupported))
 		} else if err != nil {

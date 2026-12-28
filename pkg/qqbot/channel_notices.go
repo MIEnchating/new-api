@@ -1,10 +1,12 @@
 package qqbot
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"image/color"
 	"maps"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -240,6 +242,17 @@ func (b *Bot) sendGroupNotice(ctx context.Context, group string, msg botMessage)
 	err := b.sendMessage(sendCtx, groupMessage{GroupID: group}, msg)
 	if err != nil && b.ctx.Err() == nil {
 		logger.LogWarn(ctx, common.LogText("QQ bot notification failed: %v", err))
+	}
+	// Stop scheduling this notice after permanent rejection or uncertain delivery.
+	// A new price or channel event will independently evaluate the current recipients.
+	if failure, ok := errors.AsType[*qqAPIError](err); ok {
+		code := cmp.Or(failure.ErrCode, failure.Code)
+		if failure.status == http.StatusTooManyRequests || code/10000000 == 4 {
+			return true
+		}
+		if code == 0 && failure.status/100 == 4 && failure.status != http.StatusRequestTimeout {
+			return true
+		}
 	}
 	return err == nil || errors.Is(err, errQQUnconfirmed)
 }

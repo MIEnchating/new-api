@@ -168,13 +168,9 @@ func (b *Bot) reviewJoin(ctx context.Context, request groupJoinRequest) {
 	}
 	// QQ only delivers this event to group admins and enforces that role again
 	// when the approval request is submitted.
-	var result struct {
-		Code    int `json:"code"`
-		ErrCode int `json:"err_code"`
-	}
-	status, err := b.postQQ(ctx, "/v2/groups/"+request.GroupID+"/approval_join_request/"+request.MemberID, payload, &result)
-	if (err != nil && status != http.StatusNoContent) || result.Code != 0 || result.ErrCode != 0 {
-		logger.LogWarn(ctx, common.LogText("QQ group approval failed (request %s, HTTP %d, codes %d/%d)", requestRef, status, result.Code, result.ErrCode))
+	result, err := b.postQQ(ctx, "/v2/groups/"+request.GroupID+"/approval_join_request/"+request.MemberID, payload)
+	if err != nil && result.status != http.StatusNoContent {
+		logger.LogWarn(ctx, common.LogText("QQ group approval failed (request %s, HTTP %d, codes %d/%d)", requestRef, result.status, result.Code, result.ErrCode))
 		return
 	}
 	if eligible {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -18,8 +17,8 @@ type chatTool struct {
 // No handler accepts a URL, query, account ID, QQ identity or arbitrary command.
 var chatTools = []chatTool{
 	{"lookup_error", "diagnose", "", "重新核对提问者在本群最近主动提供的本站请求 ID。没有提供时请提示发送「查错 请求ID」。"},
-	{"group_status", "status", "group", "查询一个公开分组本小时的可用率、平均延迟和缓存命中率。"},
-	{"all_groups_status", "status", "", "查询全部公开分组本小时的可用率、平均延迟和缓存命中率。"},
+	{"group_status", "status", "group", "查询指定公开分组及组内各模型的近 30 分钟可用率、本小时平均延迟和缓存命中率。"},
+	{"all_groups_status", "status", "", "用户要查看有哪些分组、哪些分组能用或比较各分组时，查询公开分组近 30 分钟可用率、本小时平均延迟和缓存命中率。"},
 	{"model_groups_status", "status", "model", "按用户给出的模型名或版本简称比较各公开分组近 30 分钟可用率、本小时平均延迟和缓存命中率。询问某个模型在哪个分组最稳定时用此工具。"},
 }
 
@@ -96,9 +95,7 @@ func (b *Bot) executeChatTool(ctx context.Context, event groupMessage, call chat
 			return groupAnswer(botText(i18n.MsgQQBotDiagnoseUsage)), nil
 		}
 		return groupAnswer(b.diagnose(event, id)), nil
-	case "group_status", "all_groups_status":
-		return b.groupHealth(ctx, value), nil
-	case "model_groups_status":
+	case "group_status", "all_groups_status", "model_groups_status":
 		var catalog sitePricing
 		if failure := b.publicSiteResponse(ctx, "/api/pricing", &catalog); failure != "" {
 			return groupAnswer(botText(failure)), nil
@@ -106,62 +103,16 @@ func (b *Bot) executeChatTool(ctx context.Context, event groupMessage, call chat
 		if !catalog.Success {
 			return groupAnswer(botText(i18n.MsgQQBotSiteQueryUnavailable)), nil
 		}
-		return b.modelStatus(ctx, catalog, catalog.statusModels(value), 1), nil
+		if call.name == "model_groups_status" {
+			return b.modelStatus(ctx, catalog, catalog.statusModels(value), 1), nil
+		}
+		// A tool argument cannot select groups outside the current guest catalog.
+		_, public := catalog.GroupRatios[value]
+		if len(catalog.GroupRatios) == 0 || value == "all" || value != "" && !public {
+			return groupAnswer(botText(i18n.MsgQQBotNoChannelSamples)), nil
+		}
+		return b.groupStatus(ctx, catalog, catalog.statusGroups(), value, 1), nil
 	default:
 		return botMessage{}, errUnsupportedQuestion
 	}
-}
-
-func (b *Bot) groupHealth(ctx context.Context, group string) botMessage {
-	var catalog struct {
-		Success bool
-		Groups  map[string]common.RawMessage `json:"group_ratio"`
-	}
-	if failure := b.publicSiteResponse(ctx, "/api/pricing", &catalog); failure != "" {
-		return groupAnswer(botText(failure))
-	}
-	if !catalog.Success {
-		return groupAnswer(botText(i18n.MsgQQBotSiteQueryUnavailable))
-	}
-	var groups []string
-	for name := range catalog.Groups {
-		if name == "all" || !publicMetricName(name) || (group != "" && name != group) {
-			continue
-		}
-		groups = append(groups, name)
-	}
-	if len(groups) == 0 {
-		return groupAnswer(botText(i18n.MsgQQBotNoChannelSamples))
-	}
-	var status struct{ Success bool }
-	if failure := b.publicSiteResponse(ctx, botStatusPath, &status); failure != "" {
-		return groupAnswer(botText(failure))
-	}
-	if !status.Success {
-		return groupAnswer(botText(i18n.MsgQQBotSiteQueryUnavailable))
-	}
-	slices.Sort(groups)
-	stats, err := b.queryHealth(ctx, groups, "")
-	if err != nil {
-		return groupAnswer(botText(i18n.MsgQQBotSiteQueryUnavailable))
-	}
-	header := botText(i18n.MsgQQBotHealthHeading)
-	if group != "" {
-		header += " · " + group
-	}
-	lines := []string{header}
-	for _, name := range groups {
-		row, ok := stats[name]
-		if !ok {
-			lines = append(lines, name+" · "+botText(i18n.MsgQQBotNoChannelSamples))
-			continue
-		}
-		cache := formatCacheRate(row.CacheHitRate)
-		lines = append(lines, botText(i18n.MsgQQBotHealthLine, map[string]any{
-			"Name": name, "Rate": strconv.FormatFloat(row.Availability, 'f', 1, 64), "Latency": row.LatencyMs, "Cache": cache,
-		}))
-	}
-	msg := groupAnswer(strings.Join(lines, "\n"))
-	msg.subject.group = group
-	return msg
 }

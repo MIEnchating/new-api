@@ -1,6 +1,7 @@
 package qqbot
 
 import (
+	"context"
 	"maps"
 	"regexp"
 	"slices"
@@ -18,6 +19,8 @@ type chatIdentity struct{ group, member string }
 // They are rechecked against the current guest catalog on every query.
 type statusSubject struct {
 	model, group string
+	overview     bool
+	page         int
 	choices      []string
 }
 
@@ -27,13 +30,40 @@ type chatTurn struct {
 }
 type conversation struct {
 	turns          []chatTurn
+	failedStatus   *statusSubject // Never sent to the model.
 	expires        time.Time
 	request        string // local reference only, never serialized into model input
 	requestExpires time.Time
+	lastLookup     bool // A request ID supersedes the last public status for retries.
 }
 type chatHistory struct {
 	mu      sync.Mutex
 	entries map[chatIdentity]conversation
+	active  map[context.Context]pendingReply
+}
+
+type pendingReply struct {
+	key    chatIdentity
+	cancel context.CancelFunc
+}
+
+// Only jobs currently being processed are tracked here. Clearing a conversation
+// also cancels in-flight answers, even if its first reply hasn't arrived yet.
+func (b *Bot) beginReply(parent context.Context, event groupMessage) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(parent)
+	h := &b.history
+	h.mu.Lock()
+	if h.active == nil {
+		h.active = make(map[context.Context]pendingReply)
+	}
+	h.active[ctx] = pendingReply{key: chatIdentity{event.GroupID, event.Author.OpenID}, cancel: cancel}
+	h.mu.Unlock()
+	return ctx, func() {
+		cancel()
+		h.mu.Lock()
+		delete(h.active, ctx)
+		h.mu.Unlock()
+	}
 }
 
 const conversationTTL = 15 * time.Minute
@@ -62,19 +92,25 @@ func (b *Bot) conversation(event groupMessage) conversation {
 
 // Keep only bounded, plain dialogue. Images, QQ URLs, account commands,
 // tool payloads and raw logs are never part of the transcript.
-func (b *Bot) remember(event groupMessage, turn chatTurn, id string) {
+func (b *Bot) remember(ctx context.Context, event groupMessage, turn chatTurn, id string, delivered bool) {
 	if event.Private || event.Author.OpenID == "" || b.chatModel == "" || (!event.Mentioned && id == "") {
 		return
 	}
 	if _, ok := b.groups[event.GroupID]; !ok {
 		return
 	}
-	if id == "" && (len(turn.question) > 2048 || len(turn.answer) > 4096 || turn.question == "" || turn.answer == "" || !safeChatText(turn.question) || !safeChatText(turn.answer)) {
+	if !delivered && !turn.subject.overview && turn.subject.group == "" && turn.subject.model == "" {
+		return
+	}
+	if delivered && id == "" && (len(turn.question) > 2048 || len(turn.answer) > 4096 || turn.question == "" || turn.answer == "" || !safeChatText(turn.question) || !safeChatText(turn.answer)) {
 		return
 	}
 	h := &b.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
 	now := b.now()
 	if h.entries == nil {
 		h.entries = make(map[chatIdentity]conversation)
@@ -92,7 +128,13 @@ func (b *Bot) remember(event groupMessage, turn chatTurn, id string) {
 		delete(h.entries, oldest)
 	}
 	c.expires = now.Add(conversationTTL)
-	if id != "" {
+	c.failedStatus = nil
+	c.lastLookup = id != ""
+	if !delivered {
+		// Keep only the public query target so an explicit retry can fetch fresh data.
+		subject := turn.subject
+		c.failedStatus = &subject
+	} else if id != "" {
 		c.request = id
 		c.requestExpires = c.expires
 	} else {
@@ -107,7 +149,13 @@ func (b *Bot) remember(event groupMessage, turn chatTurn, id string) {
 func (b *Bot) clearConversation(event groupMessage) {
 	b.history.mu.Lock()
 	defer b.history.mu.Unlock()
-	delete(b.history.entries, chatIdentity{event.GroupID, event.Author.OpenID})
+	key := chatIdentity{event.GroupID, event.Author.OpenID}
+	delete(b.history.entries, key)
+	for _, job := range b.history.active {
+		if job.key == key {
+			job.cancel()
+		}
+	}
 }
 
 func (c conversation) messages() []map[string]any {

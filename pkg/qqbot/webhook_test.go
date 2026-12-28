@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -620,12 +622,13 @@ func TestQQBotCatalogDelivery(t *testing.T) {
 	require.NoError(t, ratio_setting.UpdateGroupRatioScheduleByJSONString("{}"))
 
 	synctest.Test(t, func(t *testing.T) {
-		queries, price := 0, 1
+		var queries, price atomic.Int64
+		price.Store(1)
 		bot := newBot(config{
 			appID: testAppID, appSecret: testSecret, notifyGroups: []string{"ok", "retry", "unknown"},
 			gateway: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				queries++
-				value := price
+				queries.Add(1)
+				value := int(price.Load())
 				if ratio, _, active := ratio_setting.GetEffectiveGroupRatio("default", time.Now()); active {
 					value = int(ratio)
 				}
@@ -633,7 +636,13 @@ func TestQQBotCatalogDelivery(t *testing.T) {
 				_, _ = io.WriteString(w, `{"success":true,"group_ratio":{"default":`+strconv.Itoa(value)+`}}`)
 			}),
 		}, nil)
+		var mu sync.Mutex
 		attempts := map[string]int{}
+		snapshot := func() map[string]int {
+			mu.Lock()
+			defer mu.Unlock()
+			return maps.Clone(attempts)
+		}
 		bot.qqClient.Transport = modelListTransport(func(r *http.Request) (*http.Response, error) {
 			defer r.Body.Close()
 			response := `{"access_token":"qq-token","expires_in":"7200"}`
@@ -642,6 +651,8 @@ func TestQQBotCatalogDelivery(t *testing.T) {
 			}
 			if strings.HasSuffix(r.URL.Path, "/messages") {
 				group := strings.Split(r.URL.Path, "/")[3]
+				mu.Lock()
+				defer mu.Unlock()
 				attempts[group]++
 				response = `{"id":"ok"}`
 				if group == "retry" && attempts[group] == 1 {
@@ -664,31 +675,31 @@ func TestQQBotCatalogDelivery(t *testing.T) {
 		}
 		model.NotifyCatalogChange(model.SyncTopicAuthz)
 		advance(46 * time.Second)
-		require.Equal(t, 1, queries)
-		assert.Empty(t, attempts)
+		require.Equal(t, 1, int(queries.Load()))
+		assert.Empty(t, snapshot())
 
-		price = 2
+		price.Store(2)
 		model.NotifyCatalogChange(model.SyncTopicOptions)
 		advance(time.Second)
-		price = 3
+		price.Store(3)
 		model.NotifyCatalogChange(model.SyncTopicModels)
 		advance(999 * time.Millisecond)
-		assert.Equal(t, 1, queries)
+		assert.Equal(t, 1, int(queries.Load()))
 		advance(time.Millisecond)
-		assert.Equal(t, 2, queries)
-		assert.Equal(t, map[string]int{"ok": 1, "retry": 1, "unknown": 1}, attempts)
+		assert.Equal(t, 2, int(queries.Load()))
+		assert.Equal(t, map[string]int{"ok": 1, "retry": 1, "unknown": 1}, snapshot())
 		advance(5 * time.Second)
-		assert.Equal(t, map[string]int{"ok": 1, "retry": 2, "unknown": 1}, attempts)
+		assert.Equal(t, map[string]int{"ok": 1, "retry": 2, "unknown": 1}, snapshot())
 
 		model.NotifyCatalogChange(model.SyncTopicOptions)
 		advance(2 * time.Second)
-		assert.Equal(t, 4, queries)
-		assert.Equal(t, 1, attempts["ok"])
-		price = 4 // A missed event is recovered on the next reconciliation.
+		assert.Equal(t, 4, int(queries.Load()))
+		assert.Equal(t, 1, snapshot()["ok"])
+		price.Store(4) // A missed event is recovered on the next reconciliation.
 		advance(10*time.Minute - time.Second)
-		assert.Equal(t, 4, queries)
+		assert.Equal(t, 4, int(queries.Load()))
 		advance(time.Second)
-		assert.Equal(t, 2, attempts["ok"])
+		assert.Equal(t, 2, snapshot()["ok"])
 
 		start := time.Now().Truncate(time.Minute).Add(time.Minute)
 		hm := start.Format("15:04")
@@ -696,11 +707,11 @@ func TestQQBotCatalogDelivery(t *testing.T) {
 			`{"default":{"enabled":true,"periods":[{"start":"`+hm+`","end":"`+hm+`","ratio":7}]}}`))
 		model.NotifyCatalogChange(model.SyncTopicOptions)
 		advance(time.Until(start) - time.Millisecond)
-		assert.Equal(t, 2, attempts["ok"])
+		assert.Equal(t, 2, snapshot()["ok"])
 		advance(time.Millisecond)
-		assert.Equal(t, 3, attempts["ok"])
+		assert.Equal(t, 3, snapshot()["ok"])
 		advance(time.Minute)
-		assert.Equal(t, 4, attempts["ok"])
+		assert.Equal(t, 4, snapshot()["ok"])
 	})
 }
 
@@ -710,10 +721,16 @@ func TestQQBotChannelRecoverySupersedesRetry(t *testing.T) {
 	common.IsMasterNode = false
 	defer func() { common.IsMasterNode = master }()
 	synctest.Test(t, func(t *testing.T) {
-		bot := newBot(config{appID: testAppID, appSecret: testSecret, notifyGroups: []string{"one", "two"},
+		bot := newBot(config{appID: testAppID, appSecret: testSecret, notifyGroups: []string{"one", "two", "denied"},
 			gateway: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("non-master queried prices") }),
 		}, nil)
+		var mu sync.Mutex
 		var sent []string
+		snapshot := func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(sent)
+		}
 		bot.qqClient.Transport = modelListTransport(func(r *http.Request) (*http.Response, error) {
 			defer r.Body.Close()
 			response := `{"access_token":"qq-token","expires_in":"7200"}`
@@ -724,7 +741,12 @@ func TestQQBotChannelRecoverySupersedesRetry(t *testing.T) {
 				var payload struct{ Markdown struct{ Content string } }
 				assert.NoError(t, common.DecodeJsonBody(r.Body, &payload))
 				group := strings.Split(r.URL.Path, "/")[3]
+				mu.Lock()
 				sent = append(sent, group)
+				mu.Unlock()
+				if group == "denied" {
+					return &http.Response{StatusCode: http.StatusForbidden, Body: io.NopCloser(strings.NewReader(`{"err_code":40034105}`))}, nil
+				}
 				if group == "two" && strings.Contains(payload.Markdown.Content, "故障") {
 					return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
 				}
@@ -738,15 +760,15 @@ func TestQQBotChannelRecoverySupersedesRetry(t *testing.T) {
 		rt.QueueCatalogChange(model.SyncTopicOptions)
 		rt.QueueChannelNotice(3, "test", common.ChannelStatusAutoDisabled)
 		synctest.Wait()
-		assert.ElementsMatch(t, []string{"one", "two"}, sent)
+		assert.ElementsMatch(t, []string{"one", "two", "denied"}, snapshot())
 		time.Sleep(5 * time.Second)
 		synctest.Wait()
-		require.Len(t, sent, 3)
-		assert.Equal(t, "two", sent[2])
+		require.Len(t, snapshot(), 4)
+		assert.Equal(t, "two", snapshot()[3])
 		rt.QueueChannelNotice(3, "test", common.ChannelStatusEnabled)
 		time.Sleep(10 * time.Minute)
 		synctest.Wait()
-		assert.ElementsMatch(t, []string{"one", "two"}, sent[3:])
+		assert.ElementsMatch(t, []string{"one", "two", "denied"}, snapshot()[4:])
 	})
 }
 
@@ -1516,6 +1538,8 @@ func TestQQBotChatProtocolsAndExternalDestination(t *testing.T) {
 			answer, err := bot.chat(t.Context(), event, "test prompt")
 			require.NoError(t, err)
 			assert.Equal(t, "hello", answer.text)
+			bot.qqClient.Transport = modelListTransport(acceptQQReply)
+			bot.replyMessage(t.Context(), event, answer)
 			defaultPayload := <-requests
 			bot.chatReasoningEffort = "high"
 
@@ -1560,6 +1584,15 @@ func TestQQBotChatProtocolsAndExternalDestination(t *testing.T) {
 			assert.Equal(t, "hello", messages[len(messages)-2]["content"])
 		})
 	}
+}
+
+func acceptQQReply(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	body := `{"id":"accepted"}`
+	if req.URL.Path == "/app/getAppAccessToken" {
+		body = `{"access_token":"qq-token","expires_in":7200}`
+	}
+	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
 type modelListTransport func(*http.Request) (*http.Response, error)
@@ -1709,10 +1742,15 @@ func TestQQGroupInfo(t *testing.T) {
 	now := testTime
 	bot.now = func() time.Time { return now }
 	require.NoError(t, bot.discoverGroup(t.Context(), "discovered", now))
-	calls := 0
+	bot.accessToken, bot.tokenExpires = "expired", now.Add(time.Hour)
+	calls, refreshes := 0, 0
 	bot.qqClient.Transport = modelListTransport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Path == "/app/getAppAccessToken" {
+			refreshes++
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"access_token":"test","expires_in":7200}`))}, nil
+		}
+		if r.Header.Get("Authorization") == "QQBot expired" {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"err_code":40011027}`))}, nil
 		}
 		calls++
 		assert.Equal(t, "QQBot test", r.Header.Get("Authorization"))
@@ -1733,6 +1771,7 @@ func TestQQGroupInfo(t *testing.T) {
 		assert.False(t, ok)
 	}
 	assert.Zero(t, calls)
+	assert.Zero(t, refreshes)
 	for range 2 {
 		info, ok := state.GroupInfo(t.Context(), testAppID, "discovered")
 		require.True(t, ok)
@@ -1742,6 +1781,7 @@ func TestQQGroupInfo(t *testing.T) {
 		assert.Equal(t, 256, *info.MemberCount)
 	}
 	assert.Equal(t, 1, calls)
+	assert.Equal(t, 1, refreshes)
 	managed, ok := state.GroupInfo(t.Context(), testAppID, "managed")
 	require.True(t, ok)
 	assert.Equal(t, "Pending", managed.Name)
@@ -1875,7 +1915,7 @@ func TestQQBotCommandKeyboards(t *testing.T) {
 		data         []string
 	}{
 		{`{"op":0,"t":"C2C_MESSAGE_CREATE","d":{"id":"bind","content":"绑定","author":{"user_openid":"private-user"}}}`, "## 账号绑定\n\n> 选择绑定方式，补上网站用户名后发送。", []string{"绑定 私聊 ", "绑定 群聊 "}},
-		{`{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"menu","content":"菜单","group_openid":"allowed","author":{"member_openid":"member"}}}`, "<qqbot-at-user id=\"member\" />\n## 机器人菜单\n> 私聊发送「绑定」关联账号。", []string{"状态", "模型", "价格 ", "分组 ", "查错 ", "余额", "签到", "抽奖"}},
+		{`{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"menu","content":"菜单","group_openid":"allowed","author":{"member_openid":"member"}}}`, "<qqbot-at-user id=\"member\" />\n## 机器人菜单\n> 发「状态」看全部公开分组，发「状态 分组名」看组内模型，发「状态 模型名」比较各分组的可用率、延迟和缓存率。\n> 私聊发送「绑定」关联账号。", []string{"状态", "模型", "价格 ", "分组 ", "查错 ", "余额", "签到", "抽奖"}},
 	} {
 		ts, sig := signCallback(tc.body, testTime)
 		require.Equal(t, http.StatusOK, performCallback(bot, tc.body, testAppID, ts, sig).Code)
@@ -1918,11 +1958,20 @@ func TestQQBotStatusImage(t *testing.T) {
 		empty, reject, single bool
 	}{
 		{name: "history"}, {name: "no samples", empty: true}, {name: "media rejected", reject: true}, {name: "many groups"},
+		{name: "group status HTTP 500", reject: true},
 		{name: "group detail", single: true}, {name: "group text fallback", single: true, reject: true}, {name: "group missing metrics", single: true, empty: true, reject: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gateway := gin.New()
 			gateway.GET("/api/pricing", func(c *gin.Context) {
+				if tc.name == "many groups" {
+					ratios := gin.H{"default": 1}
+					for i := 1; i < 17; i++ {
+						ratios["model-"+strconv.Itoa(i)+"-标准"] = 1
+					}
+					c.JSON(200, gin.H{"success": true, "group_ratio": ratios})
+					return
+				}
 				c.Data(200, "application/json", []byte(`{"success":true,"group_ratio":{"default":1}}`))
 			})
 			gateway.GET("/api/uptime/status", func(c *gin.Context) {
@@ -1984,6 +2033,10 @@ func TestQQBotStatusImage(t *testing.T) {
 					assert.Equal(t, 1, reply.Seq)
 					if reply.Type == 7 {
 						assert.Equal(t, "png-handle", reply.Media["file_info"])
+						if tc.name == "group status HTTP 500" {
+							w.WriteHeader(http.StatusInternalServerError)
+							return
+						}
 						if tc.reject {
 							w.WriteHeader(403)
 							return
@@ -2004,7 +2057,7 @@ func TestQQBotStatusImage(t *testing.T) {
 			t.Cleanup(bot.Close)
 			bot.queryHealth = func(_ context.Context, groups []string, model string) (map[string]perfmetrics.GroupHealth, error) {
 				if tc.name == "many groups" {
-					assert.Empty(t, groups)
+					assert.Len(t, groups, 16)
 					return nil, nil
 				}
 				assert.Equal(t, []string{"default"}, groups)
@@ -2017,6 +2070,10 @@ func TestQQBotStatusImage(t *testing.T) {
 			}
 			bot.now, bot.qqAPI = func() time.Time { return testTime }, server.URL
 			body := `{"op":0,"t":"GROUP_AT_MESSAGE_CREATE","d":{"id":"status","content":"状态","group_openid":"allowed","author":{"member_openid":"member"}}}`
+			if tc.name == "group status HTTP 500" {
+				bot.chatModel = "test"
+				body = strings.Replace(body, "状态", "<@!bot> 分组状态", 1)
+			}
 			if tc.single {
 				body = strings.Replace(body, "状态", "状态 default", 1)
 			}
@@ -2031,7 +2088,7 @@ func TestQQBotStatusImage(t *testing.T) {
 			assert.NotContains(t, caption, "\n\n")
 			assert.True(t, strings.HasSuffix(caption, "\nhttps://dashboard.example/site-status"))
 			if tc.name == "many groups" {
-				assert.Equal(t, "\n近 30 分钟 · 可用率 92.0%\n另有 1 个分组，可发「状态 分组名」单独查看。\nhttps://dashboard.example/site-status", caption)
+				assert.Equal(t, "\n近 30 分钟 · 可用率 92.0% · 1/2\n发「全部分组状态 2」查看下一页。\nhttps://dashboard.example/site-status", caption)
 				assert.Less(t, img.Bounds().Dy(), img.Bounds().Dx()*3/2)
 				return
 			}
@@ -2070,6 +2127,57 @@ func TestQQBotStatusImage(t *testing.T) {
 	}
 }
 
+func TestQQBotOverviewPages(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	gateway := gin.New()
+	gateway.GET("/api/pricing", func(c *gin.Context) {
+		groups := gin.H{}
+		for i := range 17 {
+			groups["public-"+strconv.Itoa(i+10)] = 1
+		}
+		c.JSON(200, gin.H{"success": true, "group_ratio": groups})
+	})
+	gateway.GET("/api/uptime/status", func(c *gin.Context) {
+		c.JSON(200, gin.H{"success": true, "groups": gin.H{"internal": gin.H{"has_data": true, "success_rate": 94}}})
+	})
+	bot := newBot(config{appSecret: testSecret, gateway: gateway, groups: map[string]struct{}{"allowed": {}}, chatModel: "test"}, nil)
+	t.Cleanup(bot.Close)
+	bot.queryHealth = func(context.Context, []string, string) (map[string]perfmetrics.GroupHealth, error) { return nil, nil }
+	var reply string
+	bot.qqClient.Transport = modelListTransport(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/files") {
+			req.Body.Close()
+			return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
+		}
+		if strings.HasSuffix(req.URL.Path, "/messages") {
+			var msg struct {
+				Markdown struct{ Content string }
+				Content  string
+			}
+			require.NoError(t, common.DecodeJsonBody(req.Body, &msg))
+			reply = msg.Markdown.Content + msg.Content
+		}
+		return acceptQQReply(req)
+	})
+	for _, tc := range []struct{ member, query, want, exclude string }{
+		{"alice", "分组状态", "全部分组状态 2", "public-26"},
+		{"bob", "全部分组状态 2", "public-26", "public-10"},
+		{"alice", "下一页", "public-26", "public-10"},
+		{"bob", "上一页", "public-10", "public-26"},
+		{"alice", "再查一次", "public-26", "public-10"},
+		{"alice", "下一页", "分组总览只有 2 页", "public-10"},
+		{"alice", "/全部分组状态 999999999", "分组总览只有 2 页", "public-10"},
+	} {
+		reply = ""
+		event := groupMessage{GroupID: "allowed", ID: "page", Mentioned: true, Content: tc.query}
+		event.Author.OpenID = tc.member
+		bot.respond(t.Context(), event)
+		assert.Contains(t, reply, tc.want, tc.query)
+		assert.NotContains(t, reply, tc.exclude)
+		assert.NotContains(t, reply, "internal")
+	}
+}
+
 func TestQQBotGroupModelPages(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	gateway := gin.New()
@@ -2096,7 +2204,7 @@ func TestQQBotGroupModelPages(t *testing.T) {
 				"hidden": gin.H{"has_data": true, "success_rate": 15},
 			}})
 	})
-	bot := newBot(config{gateway: gateway, appSecret: testSecret, groups: map[string]struct{}{"allowed": {}}}, nil)
+	bot := newBot(config{gateway: gateway, appSecret: testSecret, groups: map[string]struct{}{"allowed": {}}, chatModel: "test"}, nil)
 	t.Cleanup(bot.Close)
 	bot.queryHealth = func(context.Context, []string, string) (map[string]perfmetrics.GroupHealth, error) { return nil, nil }
 	bot.queryModelHealth = func(_ context.Context, group string, names []string) (map[string]perfmetrics.GroupHealth, error) {
@@ -2139,13 +2247,19 @@ func TestQQBotGroupModelPages(t *testing.T) {
 	assert.Contains(t, reply, "状态 public 2")
 	assert.NotContains(t, reply, "hidden")
 	assert.NotContains(t, reply, "次请求")
-	event.Content = "状态 public 2"
+	event.Content = "下一页"
 	bot.respond(t.Context(), event)
 	assert.Equal(t, []string{"m"}, requested)
 	assert.Contains(t, reply, "m · 可用率 —")
 	assert.NotContains(t, reply, "a · 可用率")
 	require.Len(t, heights, 2)
 	assert.Greater(t, heights[0], heights[1])
+	event.Content = "上一页"
+	bot.respond(t.Context(), event)
+	assert.Contains(t, reply, "a · 可用率 95.0%")
+	event.Content = "状态 public 2"
+	bot.respond(t.Context(), event)
+	assert.Equal(t, []string{"m"}, requested)
 	event.Content = "状态 public 3"
 	bot.respond(t.Context(), event)
 	assert.Equal(t, "这个分组只有 2 页。", reply)
@@ -2333,6 +2447,10 @@ func TestQQBotDisabledCommands(t *testing.T) {
 		assert.Equal(t, want, rows[i].Buttons[0].Action.Data)
 	}
 	assert.Equal(t, "【机器人菜单】\n模型 [关键词]\n签到\n@ 我可发送文字或图片提问。图片会发给模型，请先遮住敏感信息。", (<-sent).Content)
+	send(groupAtMessageCreate, "你有哪些功能？")
+	require.Len(t, sent, 2)
+	assert.NotContains(t, (<-sent).Markdown.Content, "分组")
+	assert.NotContains(t, (<-sent).Content, "状态")
 	send(privateMessageCreate, "帮助")
 	send(privateMessageCreate, "用量")
 	require.Len(t, sent, 2)
@@ -2340,6 +2458,7 @@ func TestQQBotDisabledCommands(t *testing.T) {
 	assert.Equal(t, "请登录网站查看用量。", (<-sent).Content)
 	bot.disabledCommands = append(bot.disabledCommands, "group.menu", "private.menu")
 	send(groupAtMessageCreate, "/help")
+	send(groupAtMessageCreate, "你可以干什么")
 	send(groupAtMessageCreate, "")
 	send(privateMessageCreate, "菜单")
 	require.Empty(t, sent)
@@ -2450,18 +2569,26 @@ func TestQQBotConversationalStatus(t *testing.T) {
 	now := testTime
 	bot.now = func() time.Time { return now }
 	var queries []string
+	bot.queryModelHealth = func(_ context.Context, group string, models []string) (map[string]perfmetrics.GroupHealth, error) {
+		require.Equal(t, "codex", group)
+		assert.Contains(t, models, "gpt-6.3-astra")
+		return nil, nil
+	}
 	bot.queryHealth = func(_ context.Context, groups []string, model string) (map[string]perfmetrics.GroupHealth, error) {
 		require.Equal(t, []string{"codex"}, groups)
 		queries = append(queries, model)
 		return map[string]perfmetrics.GroupHealth{"codex": {LatencyMs: 326}}, nil
 	}
 	var replies []string
+	var uploads, chatCalls int
+	var failDelivery bool
 	bot.qqClient.Transport = modelListTransport(func(req *http.Request) (*http.Response, error) {
 		defer req.Body.Close()
 		switch req.URL.Path {
 		case "/app/getAppAccessToken":
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"access_token":"qq-token","expires_in":"7200"}`))}, nil
 		case "/v2/groups/allowed/files":
+			uploads++
 			return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
 		}
 		var msg struct {
@@ -2469,32 +2596,101 @@ func TestQQBotConversationalStatus(t *testing.T) {
 			Content  string
 		}
 		require.NoError(t, common.DecodeJsonBody(req.Body, &msg))
+		if failDelivery {
+			return &http.Response{StatusCode: 429, Body: http.NoBody}, nil
+		}
 		replies = append(replies, msg.Content+msg.Markdown.Content)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"ok"}`))}, nil
 	})
 	bot.chatClient.Transport = modelListTransport(func(req *http.Request) (*http.Response, error) {
 		defer req.Body.Close()
+		chatCalls++
 		raw, err := io.ReadAll(req.Body)
 		require.NoError(t, err)
 		assert.NotContains(t, string(raw), "private")
 		assert.NotContains(t, string(raw), "staff")
+		var payload struct{ Messages []struct{ Content string } }
+		require.NoError(t, common.Unmarshal(raw, &payload))
+		require.NotEmpty(t, payload.Messages)
+		current := payload.Messages[len(payload.Messages)-1].Content
+		if current == "缓存率是什么意思？" || current == "什么是缓存率？" || current == "缓存率是什么？" {
+			assert.NotContains(t, string(raw), `"tools"`)
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"缓存率表示输入中命中缓存的比例。"}}]}`))}, nil
+		}
+		if strings.Contains(current, "想比较一下各组的表现") {
+			const all = `{"choices":[{"message":{"tool_calls":[{"type":"function","function":{"name":"all_groups_status","arguments":"{}"}}]}}]}`
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(all))}, nil
+		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"请问你用的是哪个模型？"}}]}`))}, nil
 	})
 	send := func(member, text string) {
 		replies = nil
+		uploads, chatCalls = 0, 0
 		queries = nil
 		now = now.Add(10 * time.Second)
 		event := groupMessage{ID: "question", GroupID: "allowed", Mentioned: true, Content: "<@!bot> " + text}
 		event.Author.OpenID = member
 		bot.respond(t.Context(), event)
 	}
-	for _, text := range []string{"分组状态", "分组", "状态", "帮我看看分组状态？"} {
+	// The status query succeeded locally, but QQ didn't accept the reply.
+	failDelivery = true
+	send("alice", "分组状态")
+	require.Equal(t, []string{""}, queries)
+	require.Empty(t, replies)
+	alice := groupMessage{GroupID: "allowed", Mentioned: true}
+	alice.Author.OpenID = "alice"
+	assert.Empty(t, bot.conversation(alice).messages())
+	failDelivery = false
+	now = now.Add(7 * time.Minute)
+	send("bob", "你怎么没回复我？")
+	assert.Equal(t, []string{botText(i18n.MsgQQBotChatMissed)}, replies)
+	assert.Empty(t, queries)
+	for _, text := range []string{"你为什么不说话", "刚才怎么没回复？", "怎么不理我了"} {
+		send("alice", text)
+		assert.Equal(t, []string{botText(i18n.MsgQQBotStatusMissed)}, replies)
+		assert.Zero(t, chatCalls)
+		assert.Empty(t, queries)
+	}
+	send("alice", "再查一次")
+	require.Len(t, replies, 1)
+	assert.Equal(t, []string{""}, queries)
+	assert.Equal(t, 1, uploads)
+	overview := replies[0]
+	send("alice", "你为什么不说话")
+	assert.Equal(t, []string{botText(i18n.MsgQQBotChatMissed)}, replies)
+	assert.Empty(t, queries)
+	send("carol", "想比较一下各组的表现，有没有哪组不太稳定？")
+	require.Len(t, replies, 2)
+	assert.Equal(t, 1, chatCalls)
+	assert.Equal(t, []string{""}, queries)
+	assert.Equal(t, 1, uploads)
+	assert.Equal(t, strings.Replace(overview, `id="alice"`, `id="carol"`, 1), replies[1])
+	for _, text := range []string{"缓存率是什么意思？", "什么是缓存率？", "缓存率是什么？"} {
+		send("carol", text)
+		require.Len(t, replies, 2, text)
+		assert.Contains(t, replies[1], "输入中命中缓存的比例")
+		assert.Empty(t, queries)
+		assert.Zero(t, uploads)
+	}
+	send("carol", "codex 分组状态是什么？")
+	require.Len(t, replies, 1)
+	assert.Contains(t, replies[0], "gpt-6.3-astra")
+	assert.Equal(t, []string{""}, queries)
+	for _, text := range []string{"你可以干什么", "你能做什么？", "你能查些什么", "有哪些功能"} {
+		send("alice", text)
+		require.Len(t, replies, 1, text)
+		assert.Contains(t, replies[0], "分组和模型状态")
+		assert.Contains(t, replies[0], "gpt-6.3")
+		assert.Contains(t, replies[0], "可用率、延迟和缓存率")
+		assert.Empty(t, queries)
+	}
+	for _, text := range []string{"分组状态", "分组", "状态", "帮我看看分组状态？", "全部状态", "哪些分组状态", "哪些分组能用？", "现在有哪些分组可用", "现在有哪些分组？", "各个分组的状态怎么样"} {
 		send("alice", text)
 		require.Len(t, replies, 1, text)
 		assert.Contains(t, replies[0], "近 30 分钟 · 可用率 97.0%", text)
 		assert.Equal(t, []string{""}, queries)
 	}
-	for _, text := range []string{"gpt-6.3", "那 GPT 6.3 呢？", "gpt6.3的分组", "分组状态 gpt-6.3", "缓存率呢"} {
+	for _, text := range []string{"gpt-6.3", "那 GPT 6.3 呢？", "gpt6.3的分组", "分组状态 gpt-6.3", "缓存率呢", "gpt-6.3 的状态是什么？"} {
 		send("alice", text)
 		require.Len(t, replies, 1, text)
 		assert.Contains(t, replies[0], "gpt-6.3-astra", text)
@@ -2521,6 +2717,12 @@ func TestQQBotConversationalStatus(t *testing.T) {
 	send("alice", "gpt-6.3")
 	assert.Empty(t, queries)
 	require.Len(t, replies, 2)
+	bot.disabledCommands = []string{"group.route"}
+	send("bob", "分组")
+	assert.Equal(t, []string{""}, queries)
+	send("bob", "线路 codex")
+	assert.Empty(t, replies)
+	assert.Empty(t, queries)
 	bot.disabledCommands = []string{"group.status"}
 	for _, text := range []string{"分组", "分组状态", "gpt-6.3", "缓存呢"} {
 		send("bob", text)
@@ -2574,18 +2776,19 @@ func TestQQBotStatusTools(t *testing.T) {
 					c.Data(200, "application/json", []byte(`{"success":true,"groups":{"a":{"has_data":true,"success_rate":91},"b":{"has_data":true,"success_rate":100}}}`))
 					return
 				}
-				c.Data(200, "application/json", []byte(`{"success":true}`))
+				c.Data(200, "application/json", []byte(`{"success":true,"overall":{"has_data":true,"success_rate":96},"groups":{"a":{"has_data":true,"success_rate":81},"b":{"has_data":true,"success_rate":100},"internal":{"has_data":true,"success_rate":90}},"models":{"text/v1":{"has_data":true,"success_rate":91}}}`))
 			})
 			bot := newBot(config{appID: testAppID, appSecret: testSecret, chatModel: "test", gateway: gateway, groups: map[string]struct{}{"allowed": {}}}, nil)
 			t.Cleanup(bot.Close)
 			event := groupMessage{GroupID: "allowed", Mentioned: true}
 			event.Author.OpenID = "member"
-			const header = "分组状态 · 本小时"
-			const groupA = "a · 可用率 80.0% · 平均延迟 200 ms · 缓存命中率 40.0%"
-			const groupB = "b · 可用率 100.0% · 平均延迟 20 ms · 缓存命中率 —"
+			const header = "近 30 分钟 · a · 可用率 81.0% · 本小时缓存 40.0%"
+			const groupA = "• a · 可用率 81.0% · 本小时缓存 40.0% · 本小时平均延迟 200 ms"
+			const groupB = "• b · 可用率 100.0% · 本小时平均延迟 20 ms"
+			const modelLine = "• text/v1 · 可用率 91.0% · 本小时缓存命中率 60.0% · 平均延迟 120 ms"
 			for _, tc := range []struct{ name, args, want string }{
-				{"group_status", `{"group":"a"}`, header + " · a\n" + groupA},
-				{"all_groups_status", "{}", header + "\n" + groupA + "\n" + groupB + "\nc · 暂无样本"},
+				{"group_status", `{"group":"a"}`, header + "\n" + modelLine},
+				{"all_groups_status", "{}", "近 30 分钟 · 可用率 96.0%\n" + groupA + "\n" + groupB + "\n• c · 暂无样本 · 本小时平均延迟 —"},
 				{"model_groups_status", `{"model":"text/v1"}`, "text/v1 · 近 30 分钟 · 「b」可用率最高，达 100.0%。\n• b · 可用率 100.0% · 本小时缓存命中率 — · 平均延迟 20 ms\n• a · 可用率 91.0% · 本小时缓存命中率 60.0% · 平均延迟 120 ms"},
 				{"group_status", `{"group":"internal"}`, "暂无样本"},
 				{"model_groups_status", `{"model":"other"}`, "没有找到匹配的公开模型。"},
@@ -2593,6 +2796,12 @@ func TestQQBotStatusTools(t *testing.T) {
 				value, err := bot.executeChatTool(t.Context(), event, chatToolCall{tc.name, tc.args})
 				require.NoError(t, err)
 				assert.Equal(t, tc.want, value.text)
+				if strings.Contains(tc.want, "可用率") {
+					_, err := png.DecodeConfig(bytes.NewReader(value.image))
+					require.NoError(t, err)
+				}
+				assert.NotContains(t, value.text, "internal")
+				assert.NotContains(t, value.text, "次请求")
 			}
 			var reply string
 			var followUpSeq []int
@@ -2600,6 +2809,9 @@ func TestQQBotStatusTools(t *testing.T) {
 				defer req.Body.Close()
 				if req.URL.Path == "/app/getAppAccessToken" {
 					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"access_token":"qq-token","expires_in":"7200"}`))}, nil
+				}
+				if strings.HasSuffix(req.URL.Path, "/files") {
+					return &http.Response{StatusCode: 403, Body: http.NoBody}, nil
 				}
 				var msg struct {
 					Content  string
@@ -2627,7 +2839,7 @@ func TestQQBotStatusTools(t *testing.T) {
 				bot.respond(t.Context(), event)
 				assert.Contains(t, reply, "可用率")
 				assert.Contains(t, reply, "平均延迟")
-				assert.Contains(t, reply, "缓存命中率")
+				assert.Contains(t, reply, "缓存")
 				assert.NotContains(t, reply, "internal")
 			}
 			bot.chatURL = "https://model.example/chat"
@@ -2643,7 +2855,7 @@ func TestQQBotStatusTools(t *testing.T) {
 			event.ID, event.Content = "follow-up", "那 a 分组的延迟怎么样"
 			bot.respond(t.Context(), event)
 			assert.Equal(t, []int{1, 2}, followUpSeq)
-			assert.Equal(t, "<qqbot-at-user id=\"member\" />\n**"+header+" · a**\n> "+groupA, reply)
+			assert.Equal(t, "<qqbot-at-user id=\"member\" />\n**"+header+"**\n- "+strings.TrimPrefix(modelLine, "• "), reply)
 			event.ID, event.Content = "clear", "清空上下文"
 			bot.respond(t.Context(), event)
 			assert.Empty(t, bot.conversation(event).turns)
@@ -2696,10 +2908,118 @@ func TestQQBotGroupMarkdownFallback(t *testing.T) {
 	assert.Equal(t, sent[2].Sequence, sent[1].Sequence)
 }
 
+func TestQQBotRefreshesRejectedCredentialOnce(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    int
+		permanent bool
+	}{
+		{"expired", http.StatusUnauthorized, false},
+		{"expired in success body", http.StatusOK, false},
+		{"still expired", http.StatusUnauthorized, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bot := newBot(config{appSecret: testSecret}, nil)
+			t.Cleanup(bot.Close)
+			var tokens, sends int
+			bot.qqClient.Transport = modelListTransport(func(req *http.Request) (*http.Response, error) {
+				defer req.Body.Close()
+				if req.URL.Path == "/app/getAppAccessToken" {
+					tokens++
+					require.LessOrEqual(t, tokens, 2)
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"access_token":"token-` + strconv.Itoa(tokens) + `","expires_in":7200}`))}, nil
+				}
+				sends++
+				assert.Equal(t, "QQBot token-"+strconv.Itoa(sends), req.Header.Get("Authorization"))
+				raw, err := io.ReadAll(req.Body)
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"msg_id":"original","msg_seq":2,"msg_type":0,"content":"hello"}`, string(raw))
+				if sends == 1 || tc.permanent {
+					return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(`{"err_code":40011027,"message":"token-1"}`))}, nil
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"ok"}`))}, nil
+			})
+			err := bot.sendMessage(t.Context(), groupMessage{ID: "original", GroupID: "group", replySeq: 2}, botMessage{text: "hello"})
+			if tc.permanent {
+				require.ErrorContains(t, err, "40011027")
+				assert.NotContains(t, err.Error(), "token-")
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, 2, tokens)
+			assert.Equal(t, 2, sends)
+		})
+	}
+}
+
+func TestQQBotReplyDeliveryFailures(t *testing.T) {
+	const trace = "4a8a61565b909f199b1ec169fdd6f49e"
+	for _, tc := range []struct {
+		name      string
+		status    int
+		body      string
+		wantTypes []int
+	}{
+		{"transient", 503, `{"err_code":50000001}`, []int{2, 0}},
+		{"business failure", 200, `{"err_code":50000001}`, []int{2, 0}},
+		{"markdown disabled", 403, `{"err_code":40034012}`, []int{2, 0}},
+		{"expired", 400, `{"err_code":40034005}`, []int{2}},
+		{"duplicate", 200, `{"code":40054005}`, []int{2}},
+		{"throttled", 429, "", []int{2}},
+		{"throttled on server error", 500, `{"err_code":40034133}`, []int{2}},
+		{"no confirmation", 200, "{}", []int{2}},
+		{"timeout", 0, "", []int{2}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				bot := newBot(config{appSecret: testSecret}, nil)
+				defer bot.Close()
+				var sent []int
+				bot.qqClient.Transport = modelListTransport(func(req *http.Request) (*http.Response, error) {
+					defer req.Body.Close()
+					if req.URL.Path == "/app/getAppAccessToken" {
+						return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"access_token":"qq-token","expires_in":7200}`))}, nil
+					}
+					var msg struct {
+						ID      string `json:"msg_id"`
+						Seq     int    `json:"msg_seq"`
+						Type    int    `json:"msg_type"`
+						Content string
+					}
+					require.NoError(t, common.DecodeJsonBody(req.Body, &msg))
+					assert.Equal(t, "question", msg.ID)
+					assert.Equal(t, 2, msg.Seq)
+					sent = append(sent, msg.Type)
+					require.LessOrEqual(t, len(sent), 2)
+					if msg.Type == 0 {
+						assert.Equal(t, "分组状态\n可用率 98%", msg.Content)
+						header := make(http.Header)
+						header.Set("X-Tps-trace-ID", trace)
+						return &http.Response{StatusCode: 500, Header: header, Body: io.NopCloser(strings.NewReader(`{"err_code":50000003,"message":"secret-user-data","trace_id":"secret-user-data"}`))}, nil
+					}
+					if tc.status == 0 {
+						return nil, context.DeadlineExceeded
+					}
+					return &http.Response{StatusCode: tc.status, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+				})
+				err := bot.sendMessage(t.Context(), groupMessage{ID: "question", GroupID: "allowed", replySeq: 2}, groupAnswer("分组状态\n可用率 98%"))
+				require.Error(t, err)
+				require.Equal(t, tc.wantTypes, sent)
+				if len(sent) == 2 {
+					assert.ErrorContains(t, err, "msg_type=0: HTTP 500 err_code=50000003")
+					assert.ErrorContains(t, err, trace)
+					assert.NotContains(t, err.Error(), "secret-user-data")
+				}
+			})
+		})
+	}
+}
+
 func TestQQBotPlainChatAnswers(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	bot := newBot(config{appSecret: testSecret, groups: map[string]struct{}{"group": {}}, chatModel: "test", chatURL: "https://model.example/chat"}, nil)
 	t.Cleanup(bot.Close)
+	bot.qqClient.Transport = modelListTransport(acceptQQReply)
 	event := groupMessage{GroupID: "group", Mentioned: true}
 	event.Author.OpenID = "member"
 	for _, tc := range []struct{ raw, want string }{
@@ -2723,6 +3043,7 @@ func TestQQBotPlainChatAnswers(t *testing.T) {
 		value, err := bot.chat(t.Context(), event, "帮我看看")
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, value.text)
+		bot.replyMessage(t.Context(), event, value)
 	}
 	turns := bot.conversation(event).turns
 	require.Len(t, turns, 5)
@@ -2741,15 +3062,49 @@ func TestQQBotPlainChatAnswers(t *testing.T) {
 		value, err := bot.chat(t.Context(), event, tc.question)
 		require.NoError(t, err)
 		assert.Equal(t, tc.want, value.text)
+		bot.replyMessage(t.Context(), event, value)
 		turns = bot.conversation(event).turns
 		assert.Equal(t, tc.want, turns[len(turns)-1].answer)
 	}
+}
+
+func TestQQBotClearPendingReply(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	bot := newBot(config{appSecret: testSecret, groups: map[string]struct{}{"group": {}}, chatModel: "test", chatURL: "https://model.example/chat"}, nil)
+	t.Cleanup(bot.Close)
+	event := groupMessage{GroupID: "group", Mentioned: true, ID: "pending", Content: "如何使用本站 API？"}
+	event.Author.OpenID = "alice"
+	var replies []string
+	bot.qqClient.Transport = modelListTransport(func(req *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(req.URL.Path, "/messages") {
+			var payload struct{ Content string }
+			require.NoError(t, common.DecodeJsonBody(req.Body, &payload))
+			replies = append(replies, payload.Content)
+		}
+		return acceptQQReply(req)
+	})
+	bot.chatClient.Transport = modelListTransport(func(req *http.Request) (*http.Response, error) {
+		defer req.Body.Close()
+		clear := event
+		clear.ID, clear.Content = "clear", "清空上下文"
+		clear.Author.OpenID = "bob"
+		bot.respond(t.Context(), clear)
+		assert.NoError(t, req.Context().Err())
+		clear.Author.OpenID = "alice"
+		bot.respond(t.Context(), clear)
+		assert.ErrorIs(t, req.Context().Err(), context.Canceled)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"迟到的旧回复"}}]}`))}, nil
+	})
+	bot.respond(t.Context(), event)
+	assert.Equal(t, []string{botText(i18n.MsgQQBotChatThinking), botText(i18n.MsgQQBotHistoryCleared), botText(i18n.MsgQQBotHistoryCleared)}, replies)
+	assert.Empty(t, bot.conversation(event).messages())
 }
 
 func TestQQBotChatBoundaries(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	bot := newBot(config{appID: testAppID, appSecret: testSecret, groups: map[string]struct{}{"first": {}, "second": {}}, chatModel: "test", chatURL: "https://model.example/chat"}, nil)
 	t.Cleanup(bot.Close)
+	bot.qqClient.Transport = modelListTransport(acceptQQReply)
 	now := testTime
 	bot.now = func() time.Time { return now }
 	alice := groupMessage{GroupID: "first", Mentioned: true}
@@ -2787,16 +3142,19 @@ func TestQQBotChatBoundaries(t *testing.T) {
 		prompt = string(raw)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(response))}, nil
 	})
-	_, err := bot.chat(t.Context(), alice, "previous topic")
+	first, err := bot.chat(t.Context(), alice, "previous topic")
 	require.NoError(t, err)
+	bot.replyMessage(t.Context(), alice, first)
 	for _, event := range []groupMessage{bob, other, alice} {
-		_, err = bot.chat(t.Context(), event, "follow up")
+		msg, err := bot.chat(t.Context(), event, "follow up")
 		require.NoError(t, err)
+		bot.replyMessage(t.Context(), event, msg)
 		assert.Equal(t, event.GroupID == "first" && event.Author.OpenID == "alice", strings.Contains(prompt, "previous topic"))
 	}
 	bot.clearConversation(alice)
-	_, err = bot.chat(t.Context(), alice, "start over")
+	fresh, err := bot.chat(t.Context(), alice, "start over")
 	require.NoError(t, err)
+	bot.replyMessage(t.Context(), alice, fresh)
 	assert.NotContains(t, prompt, "previous topic")
 	assert.NotEmpty(t, bot.conversation(bob).turns)
 	now = now.Add(16 * time.Minute)

@@ -877,6 +877,8 @@
   "QQ bot configuration failed: %v": "QQ 机器人配置失败：%v",
   "QQ bot discovered group OpenID %s": "QQ 机器人发现群 OpenID %s",
   "QQ bot reply failed: %v": "QQ 机器人回复失败：%v",
+  "QQ bot image upload failed: %v": "QQ 机器人图片上传失败：%v",
+  "QQ bot message failed, sending plain text: %v": "QQ 机器人消息发送失败，尝试发送纯文字：%v",
   "QQ group admission lookup failed (request %s)": "QQ 入群审批查询失败（请求 %s）",
   "QQ group admission declined (request %s)": "QQ 入群审批已拒绝（请求 %s）",
   "QQ group admission approved (request %s)": "QQ 入群审批已通过（请求 %s）",

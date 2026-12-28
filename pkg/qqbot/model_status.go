@@ -74,7 +74,7 @@ func (b *Bot) modelStatus(ctx context.Context, catalog sitePricing, matches []st
 			lines = append(lines, botText(i18n.MsgQQBotModelOverflow, map[string]any{"Count": len(matches) - len(choices)}))
 		}
 		msg := groupAnswer(strings.Join(lines, "\n"))
-		msg.subject.choices = slices.Clone(choices)
+		msg.turn.subject.choices = slices.Clone(choices)
 		return msg
 	}
 	if len(matches) == 0 {
@@ -170,7 +170,7 @@ func (b *Bot) modelStatus(ctx context.Context, catalog sitePricing, matches []st
 		lines = append(lines, row.summary())
 	}
 	msg := groupAnswer(strings.Join(lines, "\n"))
-	msg.subject.model = model
+	msg.turn = chatTurn{question: "模型状态 " + model, answer: caption, subject: statusSubject{model: model, page: page}}
 	if len(groups) == 1 {
 		row := rows[0]
 		row.detail = botText(i18n.MsgQQBotTargetGroup, map[string]any{"Group": first})

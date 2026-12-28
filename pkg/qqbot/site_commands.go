@@ -41,6 +41,9 @@ func siteCommand(text string) (string, string) {
 		if argument == "" {
 			return "group-health", ""
 		}
+		if page, err := strconv.Atoi(argument); err == nil && page > 0 {
+			return "overview-page", argument
+		}
 	case "分组状态", "分組狀態":
 		return "group-health", argument
 	case "模型状态", "模型狀態":
@@ -280,27 +283,31 @@ func SelectedStatusGroups(ctx context.Context) (string, []string) {
 	return selected.model, selected.names
 }
 
+func (pricing sitePricing) statusGroups() map[string][]string {
+	models := make(map[string][]string)
+	for name := range pricing.GroupRatios {
+		models[name] = nil
+	}
+	for _, item := range pricing.Data {
+		if !publicMetricName(item.Name) {
+			continue
+		}
+		for _, name := range item.Groups {
+			if _, ok := pricing.GroupRatios[name]; pricing.GroupRatios != nil && !ok && name != "all" {
+				continue
+			}
+			models[name] = append(models[name], item.Name)
+		}
+	}
+
+	return models
+}
+
 // A bare name in conversation may be unrelated to status. Return false
 // for an unrecognized phrase so chat can interpret the original message.
 func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, command, group string) bool {
-	models := make(map[string][]string)
 	var pricing sitePricing
-	if failure := b.publicSiteResponse(ctx, "/api/pricing", &pricing); failure == "" && pricing.Success {
-		for name := range pricing.GroupRatios {
-			models[name] = nil
-		}
-		for _, item := range pricing.Data {
-			if !publicMetricName(item.Name) {
-				continue
-			}
-			for _, name := range item.Groups {
-				if _, ok := pricing.GroupRatios[name]; pricing.GroupRatios != nil && !ok && name != "all" {
-					continue
-				}
-				models[name] = append(models[name], item.Name)
-			}
-		}
-	} else {
+	if failure := b.publicSiteResponse(ctx, "/api/pricing", &pricing); failure != "" || !pricing.Success {
 		if command == "conversation" && !modelVersion.MatchString(group) {
 			return false
 		}
@@ -313,10 +320,12 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 		}
 		pricing = sitePricing{}
 	}
-	globalModels := models["all"]
-	delete(models, "all")
-	page, pages := 1, 1
-	var selection statusSelection
+	models := pricing.statusGroups()
+	page := 1
+	if command == "overview-page" {
+		page, _ = strconv.Atoi(group)
+		group = ""
+	}
 	if group != "" {
 		// Try full catalog names before treating a trailing number as a page.
 		_, exactGroup := models[group]
@@ -357,8 +366,9 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 				return true
 			}
 			msg := b.modelStatus(ctx, pricing, matches, page)
-			if msg.subject.model != "" || len(msg.subject.choices) > 0 {
-				b.remember(event, chatTurn{question: "模型状态 " + group, answer: msg.text, subject: msg.subject}, "")
+			if len(msg.turn.subject.choices) > 0 {
+				msg.turn.question = "模型状态 " + group
+				msg.turn.answer = msg.text
 			}
 			b.replyMessage(ctx, event, msg)
 			return true
@@ -375,6 +385,18 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 			b.reply(ctx, event, botText(i18n.MsgQQBotNoChannelSamples))
 			return true
 		}
+	}
+	b.replyMessage(ctx, event, b.groupStatus(ctx, pricing, models, group, page))
+	return true
+}
+
+// Commands and AI tools share the same guest-visible status, time windows and card.
+func (b *Bot) groupStatus(ctx context.Context, pricing sitePricing, models map[string][]string, group string, page int) botMessage {
+	globalModels := models["all"]
+	delete(models, "all")
+	pages := 1
+	var selection statusSelection
+	if group != "" {
 		if items, ok := models[group]; ok {
 			items = append(items, globalModels...)
 			slices.Sort(items)
@@ -382,8 +404,7 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 			models[group] = items
 			pages = max(1, (len(items)+statusRowsPerPage-1)/statusRowsPerPage)
 			if page > pages {
-				b.reply(ctx, event, botText(i18n.MsgQQBotStatusPageMissing, map[string]any{"Pages": pages}))
-				return true
+				return groupAnswer(botText(i18n.MsgQQBotStatusPageMissing, map[string]any{"Pages": pages}))
 			}
 			start := (page - 1) * statusRowsPerPage
 			if len(items) > 0 {
@@ -399,15 +420,13 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 		Models  map[string]perfmetrics.AvailabilitySummary
 	}
 	if failure := b.publicSiteResponse(ctx, botStatusPath, &status); failure != "" {
-		b.reply(ctx, event, botText(failure))
-		return true
+		return groupAnswer(botText(failure))
 	}
 	if !status.Success {
-		b.reply(ctx, event, botText(i18n.MsgQQBotSiteQueryUnavailable))
-		return true
+		return groupAnswer(botText(i18n.MsgQQBotSiteQueryUnavailable))
 	}
 	for name := range status.Groups {
-		if _, ok := models[name]; !ok {
+		if _, ok := models[name]; !ok && pricing.GroupRatios == nil {
 			models[name] = nil
 		}
 	}
@@ -423,8 +442,7 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 			if pricing.Success {
 				key = i18n.MsgQQBotStatusUnknown
 			}
-			b.reply(ctx, event, botText(key))
-			return true
+			return groupAnswer(botText(key))
 		}
 		names = []string{group}
 	}
@@ -438,7 +456,15 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 		}
 		return cmp.Or(cmp.Compare(left.SuccessRate, right.SuccessRate), strings.Compare(a, b))
 	})
-	visible := names[:min(len(names), maxStatusGroups)]
+	visible := names
+	if group == "" {
+		pages = max(1, (len(names)+maxStatusGroups-1)/maxStatusGroups)
+		if page < 1 || page > pages {
+			return groupAnswer(botText(i18n.MsgQQBotOverviewPageMissing, map[string]any{"Pages": pages}))
+		}
+		start := (page - 1) * maxStatusGroups
+		visible = names[start:min(start+maxStatusGroups, len(names))]
+	}
 	var healthGroups []string
 	for _, name := range visible {
 		if _, ok := pricing.GroupRatios[name]; ok {
@@ -479,7 +505,7 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 		}
 		row.detail = strings.Join(detail, " · ")
 		rows = append(rows, row)
-		if group == "" && len(lines) < siteResultLimit+1 {
+		if group == "" {
 			lines = append(lines, "• "+formatSiteStatus(name, row.stats, row.cache)+" · "+botText(i18n.MsgQQBotStatusGroupLatency)+" "+row.latency)
 		}
 	}
@@ -491,17 +517,18 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 				hourly = nil
 			}
 		}
-		b.remember(event, chatTurn{question: "分组状态 " + group, answer: caption, subject: statusSubject{group: group}}, "")
-		b.replyMessage(ctx, event, selection.message(b.now(), rows[0], caption, status.Models, hourly))
-		return true
+		msg := selection.message(b.now(), rows[0], caption, status.Models, hourly)
+		msg.turn = chatTurn{question: "分组状态 " + group, answer: caption, subject: statusSubject{group: group, page: page}}
+		return msg
 	}
-	if extra := len(names) - len(rows); extra > 0 {
-		caption += "\n" + botText(i18n.MsgQQBotMoreChannels, map[string]any{"Count": extra})
+	if group == "" && pages > 1 {
+		caption += " · " + strconv.Itoa(page) + "/" + strconv.Itoa(pages)
+		if page < pages {
+			caption += "\n" + botText(i18n.MsgQQBotOverviewNextPage, map[string]any{"Page": page + 1})
+		}
+		lines[0] = caption
 	} else if len(names) > 1 {
 		caption += "\n" + botText(i18n.MsgQQBotStatusHint)
-	}
-	if extra := len(names) - siteResultLimit; extra > 0 {
-		lines = append(lines, botText(i18n.MsgQQBotMoreChannels, map[string]any{"Count": extra}))
 	}
 	msg := groupAnswer(withSiteLink(strings.Join(lines, "\n"), "site-status"))
 	if len(rows) > 0 {
@@ -516,15 +543,12 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 		msg.filename = "status.png"
 		msg.caption = withSiteLink(caption, "site-status")
 	}
-	if group == "" {
-		if len(healthGroups) > 0 {
-			b.remember(event, chatTurn{question: "分组状态", answer: strings.Join(healthGroups, "、")}, "")
-		}
-	} else if _, ok := pricing.GroupRatios[group]; ok {
-		b.remember(event, chatTurn{question: "分组状态 " + group, answer: caption, subject: statusSubject{group: group}}, "")
+	if group == "" && len(healthGroups) > 0 {
+		msg.turn = chatTurn{question: "分组状态", answer: lines[0], subject: statusSubject{overview: true, page: page}}
+	} else if _, ok := pricing.GroupRatios[group]; group != "" && ok {
+		msg.turn = chatTurn{question: "分组状态 " + group, answer: lines[0], subject: statusSubject{group: group}}
 	}
-	b.replyMessage(ctx, event, msg)
-	return true
+	return msg
 }
 
 func (selection statusSelection) message(now time.Time, detail statusGroup, caption string, stats map[string]perfmetrics.AvailabilitySummary, hourly map[string]perfmetrics.GroupHealth) botMessage {
