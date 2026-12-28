@@ -70,13 +70,17 @@ const (
 type cardFaces struct{ heading, emphasis, body, small font.Face }
 
 func newCardFaces() (cardFaces, error) {
+	return newCardFacesWithSizes([4]float64{54, 36, 32, 27})
+}
+
+func newCardFacesWithSizes(sizes [4]float64) (cardFaces, error) {
 	f, err := cardFont()
 	if err != nil {
 		return cardFaces{}, err
 	}
 	var faces cardFaces
 	for i, target := range []*font.Face{&faces.heading, &faces.emphasis, &faces.body, &faces.small} {
-		*target, err = opentype.NewFace(f, &opentype.FaceOptions{Size: []float64{54, 36, 32, 27}[i], DPI: 72})
+		*target, err = opentype.NewFace(f, &opentype.FaceOptions{Size: sizes[i], DPI: 72})
 		if err != nil {
 			faces.close()
 			return cardFaces{}, err

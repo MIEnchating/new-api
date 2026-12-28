@@ -13,7 +13,18 @@ import (
 // The enclosing Bot is replaced when the app, model or settings change.
 // A group member's OpenID is meaningful only within this app and group.
 type chatIdentity struct{ group, member string }
-type chatTurn struct{ question, answer string }
+
+// Only locally resolved public names can be reused by a short follow-up.
+// They are rechecked against the current guest catalog on every query.
+type statusSubject struct {
+	model, group string
+	choices      []string
+}
+
+type chatTurn struct {
+	question, answer string
+	subject          statusSubject
+}
 type conversation struct {
 	turns          []chatTurn
 	expires        time.Time

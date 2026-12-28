@@ -161,6 +161,20 @@ func GetGroupHealthTotals(ctx context.Context, groups []string, modelName string
 	return rows, err
 }
 
+// GetModelHealthMetrics returns the minimum hourly fields for an exact group
+// and explicit page of model names. Never expand an empty selection.
+func GetModelHealthMetrics(ctx context.Context, group string, names []string, start, end int64) ([]PerfMetric, error) {
+	if group == "" || len(names) == 0 {
+		return nil, nil
+	}
+	query := DB.WithContext(ctx).Model(&PerfMetric{}).
+		Select("group", "model_name", "request_count", "success_count", "total_latency_ms", "cache_token_read_tokens", "cache_token_denominator").
+		Where("bucket_ts >= ? AND bucket_ts <= ? AND model_name IN ?", start, end, names)
+	var rows []PerfMetric
+	err := scopePerfMetricGroups(query, []string{group}, false).Find(&rows).Error
+	return rows, err
+}
+
 func perfMetricExactGroupColumn() string {
 	// Match the case-sensitive group permission check used for in-memory metrics.
 	if common.UsingMainDatabase(common.DatabaseTypeMySQL) {

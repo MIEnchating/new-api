@@ -471,13 +471,7 @@ func QueryGroupHealth(ctx context.Context, groups []string, modelName string) (m
 				return true
 			}
 			sample := value.(*atomicBucket).snapshot()
-			total := totals[k.group]
-			total.requestCount += sample.requestCount
-			total.successCount += sample.successCount
-			total.totalLatencyMs += sample.totalLatencyMs
-			total.cacheTokenReadTokens += sample.cacheTokenReadTokens
-			total.cacheTokenDenominator += sample.cacheTokenDenominator
-			totals[k.group] = total
+			mergeHealthTotals(totals, k.group, sample)
 			return true
 		})
 		if generation != metricsFlushGeneration() {
@@ -489,12 +483,73 @@ func QueryGroupHealth(ctx context.Context, groups []string, modelName string) (m
 			if total.requestCount <= 0 {
 				continue
 			}
-			row := GroupHealth{Availability: successRate(total), LatencyMs: avg(total.totalLatencyMs, total.requestCount)}
-			if total.cacheTokenDenominator > 0 && (len(monitored) == 0 || slices.Contains(monitored, name)) {
-				rate := cacheHitRate(total)
-				row.CacheHitRate = &rate
+			result[name] = total.health(len(monitored) == 0 || slices.Contains(monitored, name))
+		}
+		return result, nil
+	}
+}
+
+func mergeHealthTotals(totals map[string]counters, name string, sample counters) {
+	total := totals[name]
+	total.requestCount += sample.requestCount
+	total.successCount += sample.successCount
+	total.totalLatencyMs += sample.totalLatencyMs
+	total.cacheTokenReadTokens += sample.cacheTokenReadTokens
+	total.cacheTokenDenominator += sample.cacheTokenDenominator
+	totals[name] = total
+}
+
+func (total counters) health(cacheEnabled bool) GroupHealth {
+	row := GroupHealth{Availability: successRate(total), LatencyMs: avg(total.totalLatencyMs, total.requestCount)}
+	if cacheEnabled && total.cacheTokenDenominator > 0 {
+		rate := cacheHitRate(total)
+		row.CacheHitRate = &rate
+	}
+	return row
+}
+
+// QueryModelHealth reads a page of guest-visible models in one group in one
+// batch, merging persisted and not-yet-flushed counters for the current hour.
+func QueryModelHealth(ctx context.Context, group string, names []string) (map[string]GroupHealth, error) {
+	if group == "" || len(names) == 0 {
+		return nil, nil
+	}
+	for {
+		generation := metricsFlushGeneration()
+		start, end := queryWindow(perfMetricsNow(), 1)
+		rows, err := model.GetModelHealthMetrics(ctx, group, names, start, end)
+		if err != nil {
+			return nil, err
+		}
+		totals := make(map[string]counters, len(names))
+		for _, row := range rows {
+			if row.Group != group || !slices.Contains(names, row.ModelName) {
+				continue
 			}
-			result[name] = row
+			mergeHealthTotals(totals, row.ModelName, counters{
+				requestCount: row.RequestCount, successCount: row.SuccessCount, totalLatencyMs: row.TotalLatencyMs,
+				cacheTokenReadTokens: row.CacheTokenReadTokens, cacheTokenDenominator: row.CacheTokenDenominator,
+			})
+		}
+		hotBuckets.Range(func(key, value any) bool {
+			k := key.(bucketKey)
+			if k.group != group || k.bucketTs < start || k.bucketTs > end || !slices.Contains(names, k.model) {
+				return true
+			}
+			sample := value.(*atomicBucket).snapshot()
+			mergeHealthTotals(totals, k.model, sample)
+			return true
+		})
+		if generation != metricsFlushGeneration() {
+			continue
+		}
+		monitored := perf_metrics_setting.GetCacheMonitorGroups()
+		cacheEnabled := len(monitored) == 0 || slices.Contains(monitored, group)
+		result := make(map[string]GroupHealth, len(totals))
+		for name, total := range totals {
+			if total.requestCount > 0 {
+				result[name] = total.health(cacheEnabled)
+			}
 		}
 		return result, nil
 	}
@@ -955,6 +1010,24 @@ func newRequestStatusAccumulator(now int64) *requestStatusAccumulator {
 	}
 }
 
+func (stats RecentRequestStats) AvailabilitySummary() AvailabilitySummary {
+	return AvailabilitySummary{
+		HasData:     stats.ThirtyMinutes.HasData,
+		SuccessRate: math.Round(stats.ThirtyMinutes.SuccessRate*10) / 10,
+		Minutes:     stats.minutes,
+	}
+}
+
+// ModelAvailability projects a single exact catalog name. Raw names in the log
+// and the underlying counters are never published as a list.
+func (stats RecentRequestStats) ModelAvailability(name string) AvailabilitySummary {
+	m := stats.byModel[name]
+	if m.total == 0 {
+		return AvailabilitySummary{}
+	}
+	return AvailabilitySummary{HasData: true, SuccessRate: math.Round(float64(m.successful)/float64(m.total)*1000) / 10, Minutes: m.minutes}
+}
+
 func (a *requestStatusAccumulator) add(row model.RelayRequestSample) {
 	// Rows arrive newest first. Only the final log contributes to the rate and timeline.
 	if _, exists := a.seen[row.RequestId]; exists {
@@ -966,11 +1039,35 @@ func (a *requestStatusAccumulator) add(row model.RelayRequestSample) {
 		group = "default"
 	}
 	groupStats := a.stats.ByGroup[group]
+	// Aggregate the entire window before applying the website's sample cap.
+	// Give failures precedence over slow successes within each minute.
+	state := uint8(MinuteSuccess)
+	if row.Type != model.LogTypeConsume {
+		state = MinuteFailed
+	} else if row.UseTime >= 10 {
+		state = MinuteSlow
+	}
+	minute := max(0, len(groupStats.minutes)-1-int((a.now-row.CreatedAt)/60))
 	for _, target := range []*RecentRequestStats{&a.stats, &groupStats} {
+		if minute < len(target.minutes) {
+			target.minutes[minute] = max(target.minutes[minute], state)
+		}
 		target.ThirtyMinutes.addRequest(row)
 		if row.CreatedAt >= a.now-5*60 {
 			target.FiveMinutes.addRequest(row)
 		}
+	}
+	if row.ModelName != "" && minute < len(groupStats.minutes) {
+		if groupStats.byModel == nil {
+			groupStats.byModel = make(map[string]modelAvailability)
+		}
+		m := groupStats.byModel[row.ModelName]
+		m.minutes[minute] = max(m.minutes[minute], state)
+		m.total++
+		if row.Type == model.LogTypeConsume {
+			m.successful++
+		}
+		groupStats.byModel[row.ModelName] = m
 	}
 	if len(groupStats.Samples) < 288 {
 		groupStats.Samples = append(groupStats.Samples, RequestSample{

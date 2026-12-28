@@ -28,6 +28,7 @@ const (
 var challengeToken = regexp.MustCompile(`^[A-Za-z0-9_=-]{1,128}$`)
 
 type groupMessage struct {
+	replySeq    int    // Local sequence for replies to the same QQ message.
 	ID          string `json:"id"`
 	GroupID     string `json:"group_openid"`
 	Content     string `json:"content"`

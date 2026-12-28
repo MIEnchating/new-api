@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/go-redis/redis/v8"
 )
@@ -50,13 +51,15 @@ type config struct {
 // Bot accepts signed QQ callbacks and sends group or private messages.
 type Bot struct {
 	config
-	qqAPI       string
-	signingKey  ed25519.PrivateKey
-	qqClient    *http.Client
-	chatClient  *http.Client
-	imageClient *http.Client
-	now         func() time.Time
-	redis       *redis.Client
+	qqAPI            string
+	signingKey       ed25519.PrivateKey
+	qqClient         *http.Client
+	chatClient       *http.Client
+	imageClient      *http.Client
+	queryModelHealth func(context.Context, string, []string) (map[string]perfmetrics.GroupHealth, error)
+	queryHealth      func(context.Context, []string, string) (map[string]perfmetrics.GroupHealth, error)
+	now              func() time.Time
+	redis            *redis.Client
 
 	claims    *callbackClaims
 	history   chatHistory
@@ -94,20 +97,22 @@ func newBot(cfg config, redisClient *redis.Client) *Bot {
 		chatClient.Transport = builtinChatTransport{gateway: cfg.gateway, ownerID: cfg.chatOwnerID, tokenID: cfg.chatTokenID}
 	}
 	return &Bot{
-		config:      cfg,
-		qqAPI:       qqAPI,
-		signingKey:  ed25519.NewKeyFromSeed(seed),
-		qqClient:    &http.Client{Timeout: 8 * time.Second, CheckRedirect: noRedirect},
-		chatClient:  chatClient,
-		imageClient: service.NewPublicHTTPSClient(),
-		now:         time.Now,
-		redis:       redisClient,
-		claims:      &callbackClaims{expires: make(map[string]time.Time)},
-		discovery:   &groupDiscovery{},
-		ctx:         ctx,
-		cancel:      cancel,
-		slots:       make(chan struct{}, 8),
-		tokenGate:   make(chan struct{}, 1),
+		config:           cfg,
+		qqAPI:            qqAPI,
+		signingKey:       ed25519.NewKeyFromSeed(seed),
+		qqClient:         &http.Client{Timeout: 8 * time.Second, CheckRedirect: noRedirect},
+		chatClient:       chatClient,
+		imageClient:      service.NewPublicHTTPSClient(),
+		queryHealth:      perfmetrics.QueryGroupHealth,
+		queryModelHealth: perfmetrics.QueryModelHealth,
+		now:              time.Now,
+		redis:            redisClient,
+		claims:           &callbackClaims{expires: make(map[string]time.Time)},
+		discovery:        &groupDiscovery{},
+		ctx:              ctx,
+		cancel:           cancel,
+		slots:            make(chan struct{}, 8),
+		tokenGate:        make(chan struct{}, 1),
 	}
 }
 
@@ -243,32 +248,77 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 	if len(imageURLs) > 0 && text == "" {
 		command = ""
 	}
+	if event.Mentioned && len(imageURLs) == 0 && (text == "" || chatGreeting.MatchString(text) || chatThanks.MatchString(text)) {
+		if !b.commandEnabled(false, "menu") {
+			return
+		}
+		key := i18n.MsgQQBotChatGreeting
+		if chatThanks.MatchString(text) {
+			key = i18n.MsgQQBotChatThanks
+		} else if len(b.conversation(event).turns) > 0 {
+			key = i18n.MsgQQBotChatFollowup
+		} else if text != "" && !strings.HasPrefix(text, "在") {
+			key = i18n.MsgQQBotChatHello
+		}
+		b.reply(ctx, event, botText(key))
+		return
+	}
 	if len(text) > 8000 {
 		b.reply(ctx, event, botText(i18n.MsgQQBotInputTooLong))
 		return
 	}
+	// Refuse restricted questions before sending an acknowledgement or downloading images.
+	switch {
+	case credentialText.MatchString(text) || personalText.MatchString(text):
+		b.reply(ctx, event, botText(i18n.MsgQQBotSensitiveInput))
+		return
+	case requestVolume.MatchString(text):
+		b.reply(ctx, event, botText(i18n.MsgQQBotVolumeDenied))
+		return
+	case userStatistics.MatchString(text):
+		b.reply(ctx, event, botText(i18n.MsgQQBotUserStatsDenied))
+		return
+	case sensitiveQuestion.MatchString(text):
+		b.reply(ctx, event, botText(i18n.MsgQQBotSupportScope))
+		return
+	}
+	hasRequestID := requestID.MatchString(text)
+	if b.canChat(event) && !hasRequestID && len(imageURLs) == 0 && !strings.HasPrefix(text, "/") && safeChatText(text) {
+		if b.replyShortStatus(ctx, event, text, command) {
+			return
+		}
+	}
+	// "分组 怎么选" is a question, while "/分组 名称" forces the exact command.
+	if argument != "" && !hasRequestID && !strings.HasPrefix(text, "/") && b.canChat(event) && commandQuestion.MatchString(argument) {
+		if !b.commandEnabled(false, command) {
+			return
+		}
+		command = ""
+	}
 	naturalQuestion := command == ""
+	asksStatus := naturalQuestion && !hasRequestID && statusQuestion.MatchString(text)
 	if naturalQuestion {
 		command, argument = supportQuestion(text)
-		if statusQuestion.MatchString(text) && !requestID.MatchString(text) {
+		if asksStatus {
 			if !b.commandEnabled(false, "status") {
 				return
 			}
-			command, argument = "", ""
+			if command == "route" {
+				command, argument = "", ""
+			}
 		}
 	}
 	if !b.commandEnabled(false, command) {
 		return
 	}
-	if naturalQuestion || command == "route" || command == "diagnose" {
-		if sensitiveQuestion.MatchString(text) || credentialText.MatchString(text) {
-			b.reply(ctx, event, botText(i18n.MsgQQBotSupportScope))
-			return
-		}
-	}
-	// Only a typed request ID can select an account-scoped lookup.
-	imageQuestion := len(imageURLs) > 0 && (naturalQuestion || command == "diagnose") && !requestID.MatchString(text)
+	// Keep explicit commands and requests containing an ID on the local path.
+	// For free-form questions the matching rule is only a fallback if AI fails.
+	fallback := ""
+	imageQuestion := len(imageURLs) > 0 && (naturalQuestion || command == "diagnose") && !hasRequestID
 	if imageQuestion || (naturalQuestion && command == "diagnose" && argument == "") {
+		command = ""
+	} else if naturalQuestion && !hasRequestID && b.canChat(event) {
+		fallback = command
 		command = ""
 	}
 	switch command {
@@ -280,20 +330,24 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		}
 		switch command {
 		case "group-health", "model-health":
-			group, modelName := argument, ""
-			if command == "model-health" {
-				group, modelName = "", argument
+			if argument != "" {
+				b.replyChannelStatus(ctx, event, command, argument)
+				return
 			}
-			value := b.groupHealth(ctx, group, modelName)
-			b.remember(event, chatTurn{text, value}, "")
-			b.reply(ctx, event, value)
+			msg := b.groupHealth(ctx, "")
+			b.remember(event, chatTurn{question: text, answer: msg.text}, "")
+			b.replyMessage(ctx, event, msg)
 		case "route":
-			b.reply(ctx, event, b.publicRoute(ctx, argument))
+			if argument == "" {
+				b.reply(ctx, event, botText(i18n.MsgQQBotRouteMissing))
+				return
+			}
+			b.replyChannelStatus(ctx, event, command, argument)
 		case "diagnose":
 			if ids := requestID.FindAllString(argument, 2); len(ids) == 1 {
 				b.remember(event, chatTurn{}, ids[0])
 			}
-			b.reply(ctx, event, b.diagnose(event, argument))
+			b.replyMessage(ctx, event, groupAnswer(b.diagnose(event, argument)))
 		}
 	case "menu":
 		b.replyGroupHelp(ctx, event)
@@ -306,9 +360,9 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			b.replyMessage(ctx, event, b.modelPrice(ctx, argument))
 		}
 	case "status":
-		b.replyChannelStatus(ctx, event, argument)
+		b.replyChannelStatus(ctx, event, command, argument)
 	default:
-		if b.chatModel == "" || (strings.HasPrefix(text, "/") && len(imageURLs) == 0) {
+		if !b.canChat(event) || !safeChatText(text) || (strings.HasPrefix(text, "/") && len(imageURLs) == 0) {
 			b.reply(ctx, event, botText(i18n.MsgQQBotChatUnsupported))
 			return
 		}
@@ -330,16 +384,50 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			b.reply(ctx, event, botText(i18n.MsgQQBotChatCooldown))
 			return
 		}
-		answer, err := b.chat(ctx, event, text, imageURLs...)
+		ack := i18n.MsgQQBotChatThinking
+		var params map[string]any
+		switch {
+		case len(imageURLs) > 0:
+			ack = i18n.MsgQQBotChatLooking
+		case networkError.MatchString(text):
+			ack = i18n.MsgQQBotChatNetwork
+		case httpError.MatchString(text):
+			ack = i18n.MsgQQBotChatCode
+			params = map[string]any{"Code": httpError.FindString(text)}
+		case fallback == "diagnose" || errorQuestion.MatchString(text):
+			ack = i18n.MsgQQBotChatTroubleshooting
+		case strings.Contains(text, "延迟") || strings.Contains(text, "延遲"):
+			ack = i18n.MsgQQBotChatLatency
+		case strings.Contains(text, "缓存") || strings.Contains(text, "快取"):
+			ack = i18n.MsgQQBotChatCache
+		case asksStatus:
+			ack = i18n.MsgQQBotChatChecking
+		case fallback == "route":
+			ack = i18n.MsgQQBotChatComparing
+		case chatFollowup.MatchString(text) && len(b.conversation(event).turns) > 0:
+			ack = i18n.MsgQQBotChatPrevious
+		}
+		ackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		b.reply(ackCtx, event, botText(ack, params))
+		cancel()
+		// A timeout does not mean QQ failed to deliver the acknowledgement.
+		event.replySeq = 2
+		msg, err := b.chat(ctx, event, text, imageURLs...)
 		if errors.Is(err, errUnsupportedQuestion) {
-			answer = botText(i18n.MsgQQBotChatUnsupported)
+			msg = groupAnswer(botText(i18n.MsgQQBotChatUnsupported))
 		} else if err != nil {
 			logger.LogWarn(ctx, common.LogText("QQ bot chat failed: %v", err))
-			answer = botText(i18n.MsgQQBotChatUnavailable)
+			msg = groupAnswer(botText(i18n.MsgQQBotChatUnavailable))
+			switch fallback {
+			case "diagnose":
+				msg = groupAnswer(b.diagnose(event, argument))
+			case "route":
+				msg = groupAnswer(b.publicRoute(ctx, argument))
+			}
 		}
-		if credentialText.MatchString(answer) {
-			answer = botText(i18n.MsgQQBotSupportScope)
+		if credentialText.MatchString(msg.text) {
+			msg = groupAnswer(botText(i18n.MsgQQBotSupportScope))
 		}
-		b.reply(ctx, event, answer)
+		b.replyMessage(ctx, event, msg)
 	}
 }

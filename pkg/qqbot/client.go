@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -94,16 +95,74 @@ func (b *Bot) token(ctx context.Context) (string, error) {
 // A rich message always carries a plain alternative for QQ clients or
 // groups where the requested message type is unavailable.
 type botMessage struct {
+	subject           statusSubject
 	text, markdown    string
 	keyboard          []map[string]any
 	filename, caption string
 	image             []byte
 }
 
+var (
+	blankReplyLines = regexp.MustCompile(`\n(?:[ \t\r]*\n)+`)
+	qqInteraction   = regexp.MustCompile(`(?i)<\s*/?\s*(?:qqbot-|@)[^>]*>|@everyone\b`)
+)
+
+func compactGroupReply(text string) string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = qqInteraction.ReplaceAllString(text, "")
+	return strings.TrimSpace(blankReplyLines.ReplaceAllString(text, "\n"))
+}
+
+// Only the bot constructs QQ markup. Model output and public labels are
+// ordinary text, even when they contain QQ interaction tags.
+func groupAnswer(text string) botMessage {
+	text = compactGroupReply(text)
+	msg := botMessage{text: text}
+	if !strings.Contains(text, "\n") {
+		return msg
+	}
+	var body, links []string
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.HasPrefix(line, "https://") && !strings.ContainsAny(line, " \t<>") {
+			links = append(links, line)
+			continue
+		}
+		body = append(body, line)
+	}
+	msg.text = strings.Join(append(body, links...), "\n")
+	var md []string
+	for i, line := range body {
+		line = markdownEscape.Replace(line)
+		line = strings.ReplaceAll(strings.ReplaceAll(line, "<", "＜"), ">", "＞")
+		switch {
+		case i == 0:
+			md = append(md, "**"+line+"**")
+		case strings.HasPrefix(line, "• "):
+			md = append(md, "- "+strings.TrimPrefix(line, "• "))
+		default:
+			md = append(md, "> "+line)
+		}
+	}
+	msg.markdown = strings.Join(append(md, links...), "\n")
+	return msg
+}
+
 func (b *Bot) sendMessage(ctx context.Context, event groupMessage, msg botMessage) error {
 	path := "/v2/groups/" + event.GroupID + "/messages"
 	if event.Private {
 		path = "/v2/users/" + event.Author.UserOpenID + "/messages"
+	} else if event.ID != "" {
+		// QQ handles passive text/media mentions. Only Markdown supports
+		// explicitly tagging the member from the signed group callback.
+		msg.text = compactGroupReply(msg.text)
+		msg.caption = compactGroupReply(msg.caption)
+		msg.markdown = compactGroupReply(msg.markdown)
+		if msg.markdown != "" && groupOpenID.MatchString(event.Author.OpenID) {
+			msg.markdown = `<qqbot-at-user id="` + event.Author.OpenID + `" />` + "\n" + msg.markdown
+		}
+		if msg.caption != "" {
+			msg.caption = "\n" + msg.caption
+		}
 	}
 	var payload map[string]any
 	if len(msg.image) > 0 && !event.Private {
@@ -122,13 +181,13 @@ func (b *Bot) sendMessage(ctx context.Context, event groupMessage, msg botMessag
 		}
 	}
 	if payload != nil {
-		status, err := b.sendQQMessage(ctx, path, payload, event.ID)
+		status, err := b.sendQQMessage(ctx, path, payload, event)
 		// Never double-send after an ambiguous timeout or server error.
 		if err == nil || (status != http.StatusBadRequest && status != http.StatusForbidden && !errors.Is(err, errQQRejected)) {
 			return err
 		}
 	}
-	return b.sendQQText(ctx, path, msg.text, event.ID)
+	return b.sendQQText(ctx, path, msg.text, event)
 }
 
 var errQQUnconfirmed = errors.New("QQ delivery unconfirmed")
@@ -151,12 +210,12 @@ func qqLabel(value string) string {
 
 const qqTextLimit = 1800
 
-func (b *Bot) sendQQText(ctx context.Context, path, text, incomingID string) error {
+func (b *Bot) sendQQText(ctx context.Context, path, text string, event groupMessage) error {
 	// QQ group text messages have a 2,000-character limit.
 	if runes := []rune(text); len(runes) > qqTextLimit {
 		text = string(runes[:qqTextLimit-1]) + "…"
 	}
-	_, err := b.sendQQMessage(ctx, path, map[string]any{"msg_type": 0, "content": text}, incomingID)
+	_, err := b.sendQQMessage(ctx, path, map[string]any{"msg_type": 0, "content": text}, event)
 	return err
 }
 
@@ -342,15 +401,15 @@ func (b *Bot) postQQ(ctx context.Context, path string, payload map[string]any, r
 	return status, err
 }
 
-func (b *Bot) sendQQMessage(ctx context.Context, path string, payload map[string]any, incomingID string) (int, error) {
+func (b *Bot) sendQQMessage(ctx context.Context, path string, payload map[string]any, event groupMessage) (int, error) {
 	var result struct {
 		ID      string `json:"id"`
 		ErrCode int    `json:"err_code"`
 		Code    int    `json:"code"`
 	}
-	if incomingID != "" {
-		payload["msg_id"] = incomingID
-		payload["msg_seq"] = 1
+	if event.ID != "" {
+		payload["msg_id"] = event.ID
+		payload["msg_seq"] = max(1, event.replySeq)
 	}
 	status, err := b.postQQ(ctx, path, payload, &result)
 	if err != nil {
