@@ -163,7 +163,7 @@ export async function updateApiKeyGroupRoutes(
 
 // Delete a single API key
 export async function deleteApiKey(id: number): Promise<ApiResponse> {
-  const res = await api.delete(`/api/token/${id}/`)
+  const res = await api.post(`/api/token/${id}/delete`)
   return res.data
 }
 

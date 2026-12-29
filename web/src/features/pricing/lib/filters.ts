@@ -32,10 +32,15 @@ import { visitExpression } from './billing-expression/types'
 import {
   getCardExamplePrice,
   getDynamicPricingSummary,
+  hasProviderGroups,
   hasTaskUsageSchema,
   isUnconfiguredTaskUsageModel,
 } from './dynamic-price'
-import { isTokenBasedModel } from './model-helpers'
+import {
+  getDisplayGroupRatio,
+  getDisplayRequestPrice,
+  isTokenBasedModel,
+} from './model-helpers'
 import { withBasePricing } from './plugin-pricing'
 import { calculateTokenPrice } from './price'
 
@@ -73,18 +78,24 @@ function filterByVendor(
 /**
  * Filter models by group
  */
-function filterByGroup(models: PricingModel[], group: string): PricingModel[] {
+export function filterByGroup(
+  models: PricingModel[],
+  group: string
+): PricingModel[] {
   if (group === FILTER_ALL) return models
   return models.filter((m) => m.enable_groups?.includes(group))
 }
 
 /** Pricing category of the active configuration, shared by filters and counts. */
 export function getModelQuotaType(
-  listedModel: PricingModel
+  listedModel: PricingModel,
+  selectedGroup?: string
 ): Exclude<QuotaTypeOption, 'all'> | undefined {
-  const model = withBasePricing(listedModel)
+  const model = withBasePricing(listedModel, selectedGroup)
   // Task-usage models retain their own category.
-  if (hasTaskUsageSchema(model)) return QUOTA_TYPES.TASK
+  if (model.price_unavailable || hasTaskUsageSchema(model)) {
+    return QUOTA_TYPES.TASK
+  }
 
   if (model.billing_mode === 'tiered_expr' && model.billing_expr) {
     const compiled = compileBillingExpression(model.billing_expr)
@@ -117,10 +128,13 @@ export function getModelQuotaType(
  */
 function filterByQuotaType(
   models: PricingModel[],
-  quotaType: string
+  quotaType: string,
+  selectedGroup?: string
 ): PricingModel[] {
   if (quotaType === QUOTA_TYPES.ALL) return models
-  return models.filter((model) => getModelQuotaType(model) === quotaType)
+  return models.filter(
+    (model) => getModelQuotaType(model, selectedGroup) === quotaType
+  )
 }
 
 /**
@@ -150,38 +164,64 @@ const PRICE_SORTS: Partial<
 }
 
 /**
- * Base USD price shown on the model card: input/output per 1M tokens, request
+ * USD price shown on the model card: input/output per 1M tokens, request
  * per call (task models use their first usage example). Undefined when the
  * model has no price of that kind.
  */
 function getSortPrice(
   listedModel: PricingModel,
-  kind: SortPriceKind
+  kind: SortPriceKind,
+  selectedGroup?: string
 ): number | undefined {
-  const model = withBasePricing(listedModel)
-  if (kind === 'request') {
-    const example = getCardExamplePrice(model, { tokenUnit: 'M' })
-    if (example) return example.total
+  const model = withBasePricing(listedModel, selectedGroup)
+  if (model.price_unavailable) return undefined
+  const allGroups = !selectedGroup || selectedGroup === FILTER_ALL
+  const useProviderGroups = allGroups && hasProviderGroups(model)
+  // Compare final prices. A group override replaces the multiplier, even
+  // when its price is zero. Provider ranges include their own group rates.
+  const ratio = getDisplayGroupRatio(model, selectedGroup)
+  const options = {
+    tokenUnit: 'M' as const,
+    useProviderGroups: allGroups,
+    selectedGroup,
   }
-  const summary = getDynamicPricingSummary(model, { tokenUnit: 'M' })
   if (kind === 'request') {
-    if (summary) {
-      return summary.entries.find(
-        (entry) => entry.field === 'fixedPrice' || entry.field === 'modelPrice'
-      )?.value
+    const example = getCardExamplePrice(model, options)
+    if (example) {
+      if (allGroups && model.billing_plugin_variants?.length) {
+        return example.total
+      }
+      return example.total * ratio
     }
-    return isTokenBasedModel(model) ? undefined : model.model_price
   }
+  const summary = getDynamicPricingSummary(model, options)
   if (summary) {
     const field = kind === 'input' ? 'inputPrice' : 'outputPrice'
-    return summary.entries.find(
-      (entry) => entry.field === field && entry.unit === 'token'
-    )?.value
+    const price = summary.entries.find((entry) =>
+      kind === 'request'
+        ? entry.field === 'fixedPrice' || entry.field === 'modelPrice'
+        : entry.field === field && entry.unit === 'token'
+    )
+    if (!price) return undefined
+    if (
+      useProviderGroups ||
+      (model.group_request_prices &&
+        (model.billing_plugin_variants?.length || price.field === 'fixedPrice'))
+    ) {
+      return price.value
+    }
+    return price.value * ratio
+  }
+  if (kind === 'request') {
+    if (isTokenBasedModel(model) || model.model_price === undefined) {
+      return undefined
+    }
+    return getDisplayRequestPrice(model, model.model_price, selectedGroup)
   }
   if (!isTokenBasedModel(model) || isUnconfiguredTaskUsageModel(model)) {
     return undefined
   }
-  return calculateTokenPrice(model, kind, 1)
+  return calculateTokenPrice(model, kind, ratio)
 }
 
 export function sortPricingVendors<T extends PricingVendor>(
@@ -222,7 +262,8 @@ export function sortModels(
   models: PricingModel[],
   sortBy: string,
   modelOrder?: ModelOrder,
-  orderedVendors: readonly PricingVendor[] = []
+  orderedVendors: readonly PricingVendor[] = [],
+  selectedGroup?: string
 ): PricingModel[] {
   const sorted = [...models]
 
@@ -230,7 +271,7 @@ export function sortModels(
   if (priceSort) {
     // Extracting the price parses the billing expression, so compute once
     const price = new Map(
-      sorted.map((m) => [m, getSortPrice(m, priceSort.kind)])
+      sorted.map((m) => [m, getSortPrice(m, priceSort.kind, selectedGroup)])
     )
     // Models without this kind of price stay last in both directions
     sorted.sort((a, b) => {
@@ -301,14 +342,15 @@ export function filterAndSortModels(
   let result = filterBySearch(models, filters.search)
   result = filterByVendor(result, filters.vendor)
   result = filterByGroup(result, filters.group)
-  result = filterByQuotaType(result, filters.quotaType)
+  result = filterByQuotaType(result, filters.quotaType, filters.group)
   result = filterByEndpointType(result, filters.endpointType)
   result = filterByTag(result, filters.tag)
   result = sortModels(
     result,
     filters.sortBy,
     filters.modelOrder,
-    orderedVendors
+    orderedVendors,
+    filters.group
   )
 
   return result

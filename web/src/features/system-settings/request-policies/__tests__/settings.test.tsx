@@ -142,7 +142,7 @@ beforeEach(() => {
       },
     ]),
   }
-  vi.spyOn(api, 'patch').mockResolvedValue({
+  vi.spyOn(api, 'post').mockResolvedValue({
     data: {
       success: true,
       data: { options: {} },
@@ -378,7 +378,7 @@ describe('request policy settings', () => {
         screen.getByRole('button', { name: 'Save Changes' })
       )
       await waitFor(() =>
-        expect(api.patch).toHaveBeenCalledExactlyOnceWith(
+        expect(api.post).toHaveBeenCalledExactlyOnceWith(
           '/api/option/request_policy',
           { options: { [key]: String(value) } }
         )
