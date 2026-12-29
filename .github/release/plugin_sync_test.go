@@ -50,8 +50,8 @@ func checkIndexedFile(t *testing.T, repo *os.Root, file indexedFile, wantPath st
 // to either side require review, including a return to the vendor source.
 var forkSources = map[string]struct{ upstream, local string }{
 	"doubao": {
-		"8db924578e2b6d9b36e22880d64b59fa74ab6652da65f24a763b6695698edbaf",
-		"6bdc77420506a606a08c89e42ba3f8ad8e3a1bfc8aec9cb7c1ba827b583b5a63",
+		"73c3c8c1b9bba9d45ef88d5184602f9c602e6becfa988b02d38bd44c91577306",
+		"0e2736824a1ac1cc0ba092928b86eaa7307f88f1fa0400de67d9d9aeaf84c3ea",
 	},
 	"kling": {
 		"050cb857bea1b03141ab2053e7d963a679217f5b32af5032604f2d3ec6c72097",
@@ -70,13 +70,13 @@ var forkSources = map[string]struct{ upstream, local string }{
 		"1911396fb21b79803824f87e687caabb5d3d22133bdcdc66eadab61126f737b9",
 	},
 	"v1.md": {
-		"e802a62dba5f6d94b856b99778e379f2ddc49229cc87419825a5afa52ba363c6",
-		"502da21e89ad5bf1f52af8674286e117b8892d43c368ea3bac867869240e855e",
+		"e4a3ba198cc995be57407077945a225b32101351556ac816b4dd45aaaa130ecd",
+		"63c4c0fe66d6276eeca9fa46d7fdd57ae29c0eb3971189f5a4dcb01d7980d147",
 	},
 }
 
-// Marketplace 18cb3a3 still serves the exact parents of upstream 159636f1d
-// (Google) and 96fbc6bb1 (API contract). Require both ends of each transition.
+// Marketplace 18cb3a3 still serves earlier official snapshots. Pin the
+// reviewed transitions, including the API documentation update ec2452faf.
 // Once published, the normal equality checks apply without a second CI edit.
 var marketplaceLag = map[string]struct{ previous, current string }{
 	"google": {
@@ -85,7 +85,7 @@ var marketplaceLag = map[string]struct{ previous, current string }{
 	},
 	"v1.md": {
 		"78dc783173b86ad6594ab049d56c6414bef1e9e02de787f45cf40d231fd1e72a",
-		"e802a62dba5f6d94b856b99778e379f2ddc49229cc87419825a5afa52ba363c6",
+		"e4a3ba198cc995be57407077945a225b32101351556ac816b4dd45aaaa130ecd",
 	},
 	"v1.d.ts": {
 		"be241caee7ca365724d78e4eb4924eb0669c32747561545362a18cef90a3ca45",
@@ -97,14 +97,42 @@ var marketplaceLag = map[string]struct{ previous, current string }{
 	},
 }
 
-func checkPublishedSource(t *testing.T, key string, source, published []byte) {
+// Doubao 1.5.1 on the marketplace is the exact parent of 51e3b48e0.
+// Never apply its source digest to an entry advertised as 1.6.0.
+func expectedMarketplaceSource(key, builtin, latest string) (string, bool) {
+	if key == "doubao" && builtin == "1.6.0" && latest == "1.5.1" {
+		return "8db924578e2b6d9b36e22880d64b59fa74ab6652da65f24a763b6695698edbaf", true
+	}
+	return forkSources[key].upstream, builtin == latest
+}
+
+func TestMarketplaceVersionTransition(t *testing.T) {
+	previous, ok := expectedMarketplaceSource("doubao", "1.6.0", "1.5.1")
+	require.True(t, ok)
+	current, ok := expectedMarketplaceSource("doubao", "1.6.0", "1.6.0")
+	require.True(t, ok)
+	assert.NotEmpty(t, previous)
+	assert.NotEmpty(t, current)
+	assert.NotEqual(t, previous, current)
+	for _, versions := range [][3]string{
+		{"doubao", "1.6.0", "1.5.0"},
+		{"doubao", "1.6.1", "1.5.1"},
+		{"doubao", "1.6.0", "1.6.1"},
+		{"google", "1.6.0", "1.5.1"},
+	} {
+		_, allowed := expectedMarketplaceSource(versions[0], versions[1], versions[2])
+		assert.False(t, allowed, "%v", versions)
+	}
+}
+
+func checkPublishedSource(t *testing.T, key, expected string, source, published []byte) {
 	t.Helper()
 	local := fmt.Sprintf("%x", sha256.Sum256(source))
 	remote := fmt.Sprintf("%x", sha256.Sum256(published))
-	expected := local
 	if pair, ok := forkSources[key]; ok {
 		assert.Equal(t, pair.local, local, "fork source changed for %s", key)
-		expected = pair.upstream
+	} else {
+		expected = local
 	}
 	if lag, ok := marketplaceLag[key]; ok && expected == lag.current && remote == lag.previous {
 		t.Logf("verified pending marketplace sync for %s", key)
@@ -144,21 +172,22 @@ func TestPluginSync(t *testing.T) {
 		t.Run(key+"@"+want, func(t *testing.T) {
 			p, ok := byKey[key]
 			require.True(t, ok, "missing plugin %s in index.json", key)
-			require.Equal(t, want, p.Latest, "marketplace latest must match the built-in version")
+			expected, allowed := expectedMarketplaceSource(key, want, p.Latest)
+			require.True(t, allowed, "unexpected marketplace version %s for %s@%s", p.Latest, key, want)
 			var matches []version
 			for _, v := range p.Versions {
-				if v.Version == want {
+				if v.Version == p.Latest {
 					matches = append(matches, v)
 				}
 			}
-			require.Len(t, matches, 1, "expected exactly one index entry for %s@%s", key, want)
+			require.Len(t, matches, 1, "expected exactly one index entry for %s@%s", key, p.Latest)
 			v := matches[0]
 			base := path.Join("plugins/tasks", key)
-			published := checkIndexedFile(t, repo, v.indexedFile, path.Join(base, want, "plugin.js"))
+			published := checkIndexedFile(t, repo, v.indexedFile, path.Join(base, v.Version, "plugin.js"))
 			source, err := plugins.Source(key)
 			require.NoError(t, err)
-			checkPublishedSource(t, key, []byte(source), published)
-			checkIndexedFile(t, repo, v.Changelog, path.Join(base, want, "CHANGELOG.md"))
+			checkPublishedSource(t, key, expected, []byte(source), published)
+			checkIndexedFile(t, repo, v.Changelog, path.Join(base, v.Version, "CHANGELOG.md"))
 
 			if mediaType, icon, ok := plugins.Icon(key); ok {
 				name := "icon.svg"
@@ -177,7 +206,7 @@ func TestPluginSync(t *testing.T) {
 			require.NoError(t, err)
 			published, err := repo.ReadFile(path.Join("docs/plugin-api", name))
 			require.NoError(t, err)
-			checkPublishedSource(t, name, source, published)
+			checkPublishedSource(t, name, forkSources[name].upstream, source, published)
 		})
 	}
 }
