@@ -28,6 +28,7 @@ export interface AliyunCaptchaConfig {
   region: 'cn' | 'sgp'
   prefix: string
   scene_id: string
+  encrypted?: boolean
 }
 
 export interface LoginPayload {

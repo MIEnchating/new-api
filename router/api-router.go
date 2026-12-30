@@ -34,6 +34,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.GET("/setup", controller.GetSetup)
 		apiRouter.POST("/setup", anonymousRequestBodyLimit, controller.PostSetup)
 		apiRouter.GET("/status", controller.GetStatus)
+		apiRouter.GET("/captcha/aliyun/scene", middleware.DisableCache(), middleware.CaptchaSceneRateLimit(), controller.GetAliyunCaptchaScene)
 		apiRouter.GET("/uptime/status", middleware.SiteStatusTabAuth("uptime"), controller.GetUptimeKumaStatus)
 		apiRouter.GET("/status-monitor/cache", middleware.UserAuth(), controller.GetCacheMetrics)
 		apiRouter.PUT("/status-monitor/cache/baseline", middleware.AdminAuth(), controller.UpdateCacheHitRateBaseline)

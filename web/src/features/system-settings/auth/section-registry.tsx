@@ -112,6 +112,11 @@ const AUTH_SECTIONS = [
           AliyunCaptchaRegion: settings.AliyunCaptchaRegion,
           AliyunCaptchaPrefix: settings.AliyunCaptchaPrefix,
           AliyunCaptchaSceneId: settings.AliyunCaptchaSceneId,
+          AliyunCaptchaEncryptionEnabled:
+            settings.AliyunCaptchaEncryptionEnabled,
+          AliyunCaptchaEncryptionTTL: settings.AliyunCaptchaEncryptionTTL,
+          AliyunCaptchaEKeyConfigured: settings.AliyunCaptchaEKeyConfigured,
+          AliyunCaptchaEKey: '',
           AliyunCaptchaCredentialsConfigured:
             settings.AliyunCaptchaCredentialsConfigured,
           AliyunCaptchaAccessKeyId: '',

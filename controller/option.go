@@ -88,7 +88,8 @@ func GetOptions(c *gin.Context) {
 	optionValues := make(map[string]string)
 	common.OptionMapRWMutex.Lock()
 	for k, v := range common.OptionMap {
-		if k == common.AliyunCaptchaCredentialsOption || k == "AliyunCaptchaCredentialsConfigured" {
+		if k == common.AliyunCaptchaCredentialsOption || k == "AliyunCaptchaCredentialsConfigured" ||
+			k == common.AliyunCaptchaEncryptionOption || k == "AliyunCaptchaEKeyConfigured" {
 			continue
 		}
 		if k == "theme.frontend" || k == "billing_setting.billing_mode" || k == "billing_setting.billing_expr" || k == "ResendKeyConfigured" {
@@ -116,10 +117,14 @@ func GetOptions(c *gin.Context) {
 		Key: "ResendKeyConfigured", Value: strconv.FormatBool(strings.TrimSpace(common.OptionMap["ResendApiKey"]) != ""),
 	})
 	sealedCaptcha := common.OptionMap[common.AliyunCaptchaCredentialsOption]
+	sealedEKey := common.OptionMap[common.AliyunCaptchaEncryptionOption]
 	common.OptionMapRWMutex.Unlock()
 	_, configured := common.OpenAliyunCaptchaCredentials(sealedCaptcha)
 	options = append(options, &model.Option{
 		Key: "AliyunCaptchaCredentialsConfigured", Value: strconv.FormatBool(configured),
+	})
+	options = append(options, &model.Option{
+		Key: "AliyunCaptchaEKeyConfigured", Value: strconv.FormatBool(common.AliyunCaptchaEKeyConfigured(sealedEKey)),
 	})
 	// Display the same effective expressions used by pricing and settlement,
 	// including built-in defaults absent from persisted administrator options.
@@ -340,8 +345,31 @@ func UpdateOption(c *gin.Context) {
 		return
 	}
 	switch option.Key {
-	case "AliyunCaptchaCredentialsConfigured", "AliyunCaptchaAccessKeyId", "AliyunCaptchaAccessKeySecret":
+	case "AliyunCaptchaCredentialsConfigured", "AliyunCaptchaAccessKeyId", "AliyunCaptchaAccessKeySecret",
+		"AliyunCaptchaEKeyConfigured", "AliyunCaptchaEKey", "AliyunCaptchaEncryptionEnabled", "AliyunCaptchaEncryptionTTL":
 		common.ApiErrorT(c, "Invalid parameters")
+		return
+	case common.AliyunCaptchaEncryptionOption:
+		raw, ok := option.Value.(string)
+		var update common.AliyunCaptchaEncryptionUpdate
+		if !ok || len(raw) > 512 || common.UnmarshalJsonStr(raw, &update) != nil {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		common.OptionMapRWMutex.RLock()
+		previous := common.OptionMap[common.AliyunCaptchaEncryptionOption]
+		common.OptionMapRWMutex.RUnlock()
+		options, err := update.Options(previous)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		if err := model.UpdateOptionsBulk(options); err != nil {
+			common.ApiErrorT(c, "Failed to update setting")
+			return
+		}
+		recordManageAudit(c, "option.update", gin.H{"key": option.Key})
+		common.ApiSuccess(c, nil)
 		return
 	case common.AliyunCaptchaCredentialsOption:
 		raw, ok := option.Value.(string)

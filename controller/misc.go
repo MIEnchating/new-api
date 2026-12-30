@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -38,6 +39,27 @@ func TestStatus(c *gin.Context) {
 		"http_stats": httpStats,
 	})
 	return
+}
+
+// Keep short-lived scene ciphertext out of the cached public status snapshot.
+func GetAliyunCaptchaScene(c *gin.Context) {
+	common.OptionMapRWMutex.RLock()
+	provider, config := common.CaptchaSettingsLocked()
+	enabled := common.TurnstileCheckEnabled
+	sealed := common.OptionMap[common.AliyunCaptchaEncryptionOption]
+	lifetime := common.OptionMap["AliyunCaptchaEncryptionTTL"]
+	common.OptionMapRWMutex.RUnlock()
+	ttl, err := strconv.Atoi(lifetime)
+	if !enabled || provider != "aliyun" || err != nil {
+		common.ApiErrorT(c, "Verification failed. Please try again.")
+		return
+	}
+	encrypted, ok := config.EncryptedSceneID(sealed, ttl)
+	if !ok {
+		common.ApiErrorT(c, "Verification failed. Please try again.")
+		return
+	}
+	common.ApiSuccess(c, gin.H{"encrypted_scene_id": encrypted})
 }
 
 func GetStatus(c *gin.Context) {

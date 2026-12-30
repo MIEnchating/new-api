@@ -203,6 +203,11 @@ func GlobalAPIRateLimit() func(c *gin.Context) {
 	return defNext
 }
 
+// Widget initialization must not consume the login attempt budget.
+func CaptchaSceneRateLimit() gin.HandlerFunc {
+	return rateLimitFactory(30, 60, "CAPTCHA")
+}
+
 func CriticalRateLimit() func(c *gin.Context) {
 	if common.CriticalRateLimitEnable {
 		return rateLimitFactory(common.CriticalRateLimitNum, common.CriticalRateLimitDuration, "CT")

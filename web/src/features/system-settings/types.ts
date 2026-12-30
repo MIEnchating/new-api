@@ -211,6 +211,10 @@ export type AuthSettings = {
   AliyunCaptchaRegion: 'cn' | 'sgp'
   AliyunCaptchaPrefix: string
   AliyunCaptchaSceneId: string
+  AliyunCaptchaEncryptionEnabled: boolean
+  AliyunCaptchaEncryptionTTL: number
+  AliyunCaptchaEKeyConfigured: boolean
+  AliyunCaptchaEKey: string
   AliyunCaptchaCredentialsConfigured: boolean
   AliyunCaptchaAccessKeyId: string
   AliyunCaptchaAccessKeySecret: string

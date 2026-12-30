@@ -21,6 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import type { AliyunCaptchaConfig } from '@/features/auth/types'
+import { api } from '@/lib/api'
 
 type CaptchaInstance = { hide?: () => void }
 
@@ -29,12 +30,13 @@ declare global {
     AliyunCaptchaConfig?: Pick<AliyunCaptchaConfig, 'region' | 'prefix'>
     initAliyunCaptcha?: (options: {
       SceneId: string
+      EncryptedSceneId?: string
       mode: 'popup'
       element: string
       button: string
       language: string
       success: (token: string) => void
-      fail: () => void
+      fail?: () => void
       onError: () => void
       getInstance: (instance: CaptchaInstance) => void
     }) => void
@@ -102,7 +104,7 @@ interface CaptchaProps {
 export function AliyunCaptchaButton(props: CaptchaProps) {
   const { t, i18n } = useTranslation()
   const id = `aliyun-${useId().replaceAll(/[^a-z0-9_-]/gi, '')}`
-  const { region, prefix, scene_id } = props.config
+  const { region, prefix, scene_id, encrypted } = props.config
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [attempt, setAttempt] = useState(0)
   const verified = useEffectEvent(props.onVerify)
@@ -110,21 +112,46 @@ export function AliyunCaptchaButton(props: CaptchaProps) {
 
   useEffect(() => {
     let active = true
+    const controller = new AbortController()
     let instance: CaptchaInstance | undefined
     const fail = () => {
       if (!active) return
       active = false
       window.clearTimeout(timer)
+      controller.abort()
       instance?.hide?.()
       setState('failed')
     }
     const timer = window.setTimeout(fail, 20000)
     setState('loading')
     loadCaptcha(region, prefix)
-      .then(() => {
+      .then(async () => {
         if (!active) return
+        let encryptedSceneId: string | undefined
+        if (encrypted) {
+          const { data } = await api.get<{
+            success: boolean
+            data?: { encrypted_scene_id: string }
+          }>('/api/captcha/aliyun/scene', {
+            signal: controller.signal,
+            disableDuplicate: true,
+            skipAuthRefresh: true,
+            skipBusinessError: true,
+            skipErrorHandler: true,
+          })
+          if (!active) return
+          encryptedSceneId = data.data?.encrypted_scene_id
+          if (
+            !data.success ||
+            typeof encryptedSceneId !== 'string' ||
+            !encryptedSceneId.trim()
+          ) {
+            return fail()
+          }
+        }
         window.initAliyunCaptcha?.({
           SceneId: scene_id,
+          ...(encryptedSceneId && { EncryptedSceneId: encryptedSceneId }),
           mode: 'popup',
           element: `#${id}`,
           button: `#${id}-button`,
@@ -140,7 +167,8 @@ export function AliyunCaptchaButton(props: CaptchaProps) {
             active = false
             verified(token)
           },
-          fail,
+          // The SDK can follow a failed invisible check with a slider.
+          // Leave challenge retries to it and only abort on SDK errors.
           onError: fail,
         })
       })
@@ -148,9 +176,10 @@ export function AliyunCaptchaButton(props: CaptchaProps) {
     return () => {
       active = false
       window.clearTimeout(timer)
+      controller.abort()
       if (instance) instance.hide?.()
     }
-  }, [attempt, id, language, prefix, region, scene_id])
+  }, [attempt, encrypted, id, language, prefix, region, scene_id])
 
   if (state === 'failed') {
     return (
@@ -173,17 +202,19 @@ export function AliyunCaptchaButton(props: CaptchaProps) {
   return (
     <>
       <div id={id} />
-      <Button
-        key={attempt}
-        type='button'
-        id={`${id}-button`}
-        variant={props.label ? 'default' : 'outline'}
-        disabled={props.disabled || state !== 'ready'}
-      >
-        {state === 'loading'
-          ? t('Loading...')
-          : props.label || t('Security Check')}
-      </Button>
+      {/* The SDK owns onclick. React updates the Button's handler when it
+          becomes enabled, so let clicks bubble to a separate SDK target. */}
+      <div key={attempt} id={`${id}-button`} className='contents'>
+        <Button
+          type='button'
+          variant={props.label ? 'default' : 'outline'}
+          disabled={props.disabled || state !== 'ready'}
+        >
+          {state === 'loading'
+            ? t('Loading...')
+            : props.label || t('Security Check')}
+        </Button>
+      </div>
     </>
   )
 }

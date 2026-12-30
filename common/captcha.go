@@ -1,6 +1,7 @@
 package common
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/aes"
 	"crypto/cipher"
@@ -9,24 +10,28 @@ import (
 	"errors"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // AliyunCaptcha contains only the public Web/H5 widget settings.
 type AliyunCaptcha struct {
-	Region  string `json:"region"`
-	Prefix  string `json:"prefix"`
-	SceneID string `json:"scene_id"`
+	Region    string `json:"region"`
+	Prefix    string `json:"prefix"`
+	SceneID   string `json:"scene_id"`
+	Encrypted bool   `json:"encrypted,omitempty"`
 }
 
 // CaptchaSettingsLocked must be called under OptionMapRWMutex. The legacy
 // TurnstileCheckEnabled option remains the master switch for both providers.
 func CaptchaSettingsLocked() (string, AliyunCaptcha) {
 	return cmp.Or(OptionMap["CaptchaProvider"], "turnstile"), AliyunCaptcha{
-		Region:  cmp.Or(OptionMap["AliyunCaptchaRegion"], "cn"),
-		Prefix:  OptionMap["AliyunCaptchaPrefix"],
-		SceneID: OptionMap["AliyunCaptchaSceneId"],
+		Region:    cmp.Or(OptionMap["AliyunCaptchaRegion"], "cn"),
+		Prefix:    OptionMap["AliyunCaptchaPrefix"],
+		SceneID:   OptionMap["AliyunCaptchaSceneId"],
+		Encrypted: OptionMap["AliyunCaptchaEncryptionEnabled"] == "true",
 	}
 }
 
@@ -37,7 +42,10 @@ func (config AliyunCaptcha) Valid() bool {
 		captchaIdentifier.MatchString(config.Prefix) && captchaIdentifier.MatchString(config.SceneID)
 }
 
-const AliyunCaptchaCredentialsOption = "AliyunCaptchaCredentialsSecret"
+const (
+	AliyunCaptchaCredentialsOption = "AliyunCaptchaCredentialsSecret"
+	AliyunCaptchaEncryptionOption  = "AliyunCaptchaEncryptionSecret"
+)
 
 type AliyunCaptchaCredentials struct {
 	ID     string `json:"access_key_id"`
@@ -93,30 +101,102 @@ func (credentials AliyunCaptchaCredentials) Seal() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return sealCaptchaSecret(AliyunCaptchaCredentialsOption, payload)
+}
+
+func sealCaptchaSecret(option string, payload []byte) (string, error) {
 	aead, err := captchaCipher(true)
 	if err != nil {
 		return "", NewMessage("Unable to save CAPTCHA credentials. Check the server data directory.")
 	}
-	sealed := aead.Seal(nil, nil, payload, []byte(AliyunCaptchaCredentialsOption))
+	sealed := aead.Seal(nil, nil, payload, []byte(option))
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-func OpenAliyunCaptchaCredentials(encoded string) (AliyunCaptchaCredentials, bool) {
+func openCaptchaSecret(option, encoded string) ([]byte, bool) {
 	if encoded == "" || len(encoded) > 4096 {
-		return AliyunCaptchaCredentials{}, false
+		return nil, false
 	}
 	sealed, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
-		return AliyunCaptchaCredentials{}, false
+		return nil, false
 	}
 	aead, err := captchaCipher(false)
 	if err != nil {
-		return AliyunCaptchaCredentials{}, false
+		return nil, false
 	}
-	payload, err := aead.Open(nil, nil, sealed, []byte(AliyunCaptchaCredentialsOption))
+	payload, err := aead.Open(nil, nil, sealed, []byte(option))
+	return payload, err == nil
+}
+
+func OpenAliyunCaptchaCredentials(encoded string) (AliyunCaptchaCredentials, bool) {
+	payload, ok := openCaptchaSecret(AliyunCaptchaCredentialsOption, encoded)
 	var credentials AliyunCaptchaCredentials
-	if err != nil || Unmarshal(payload, &credentials) != nil || credentials.ID == "" || credentials.Secret == "" {
+	if !ok || Unmarshal(payload, &credentials) != nil || credentials.ID == "" || credentials.Secret == "" {
 		return AliyunCaptchaCredentials{}, false
 	}
 	return credentials, true
+}
+
+func AliyunCaptchaEKeyConfigured(sealed string) bool {
+	key, ok := openCaptchaSecret(AliyunCaptchaEncryptionOption, sealed)
+	return ok && len(key) == 32
+}
+
+// AliyunCaptchaEncryptionUpdate changes the mode and lifetime together. An
+// omitted key keeps the stored one, independently of the RAM credentials.
+type AliyunCaptchaEncryptionUpdate struct {
+	Enabled    *bool  `json:"enabled"`
+	ExpireTime int    `json:"expire_time"`
+	EKey       string `json:"ekey"`
+}
+
+func (update AliyunCaptchaEncryptionUpdate) Options(previous string) (map[string]string, error) {
+	if update.Enabled == nil || update.ExpireTime < 1 || update.ExpireTime > 86400 {
+		return nil, NewMessage("Invalid parameters")
+	}
+	options := map[string]string{
+		"AliyunCaptchaEncryptionEnabled": strconv.FormatBool(*update.Enabled),
+		"AliyunCaptchaEncryptionTTL":     strconv.Itoa(update.ExpireTime),
+	}
+	if raw := strings.TrimSpace(update.EKey); raw != "" {
+		key, err := base64.StdEncoding.Strict().DecodeString(raw)
+		if err != nil || len(key) != 32 || strings.ContainsAny(raw, "\r\n") {
+			return nil, NewMessage("Enter a valid Alibaba Cloud CAPTCHA encryption key (ekey).")
+		}
+		sealed, err := sealCaptchaSecret(AliyunCaptchaEncryptionOption, key)
+		if err != nil {
+			return nil, err
+		}
+		options[AliyunCaptchaEncryptionOption] = sealed
+	} else if *update.Enabled && !AliyunCaptchaEKeyConfigured(previous) {
+		return nil, NewMessage("Enter a valid Alibaba Cloud CAPTCHA encryption key (ekey).")
+	}
+	return options, nil
+}
+
+// EncryptedSceneID implements Alibaba Cloud's Web/H5 V3 wire format.
+// https://help.aliyun.com/zh/captcha/captcha2-0/user-guide/encrypted-mode-access-boot
+func (config AliyunCaptcha) EncryptedSceneID(sealed string, ttl int) (string, bool) {
+	if !config.Encrypted || !config.Valid() || ttl < 1 || ttl > 86400 {
+		return "", false
+	}
+	key, ok := openCaptchaSecret(AliyunCaptchaEncryptionOption, sealed)
+	if !ok || len(key) != 32 {
+		return "", false
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", false
+	}
+	data := []byte(config.SceneID + "&" + strconv.FormatInt(time.Now().Unix(), 10) + "&" + strconv.Itoa(ttl))
+	padding := aes.BlockSize - len(data)%aes.BlockSize
+	data = append(data, bytes.Repeat([]byte{byte(padding)}, padding)...)
+	result := make([]byte, aes.BlockSize+len(data))
+	iv := result[:aes.BlockSize]
+	if _, err := rand.Read(iv); err != nil {
+		return "", false
+	}
+	cipher.NewCBCEncrypter(block, iv).CryptBlocks(result[aes.BlockSize:], data)
+	return base64.StdEncoding.EncodeToString(result), true
 }

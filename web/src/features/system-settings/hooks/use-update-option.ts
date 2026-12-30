@@ -67,6 +67,7 @@ const STATUS_RELATED_KEYS = new Set([
   'AliyunCaptchaRegion',
   'AliyunCaptchaPrefix',
   'AliyunCaptchaSceneId',
+  'AliyunCaptchaEncryptionSecret',
   'TurnstileCheckEnabled',
   'TurnstileSiteKey',
   'HeaderNavModules',

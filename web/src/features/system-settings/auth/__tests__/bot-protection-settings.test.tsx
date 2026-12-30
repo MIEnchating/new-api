@@ -23,7 +23,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance, type i18n } from 'i18next'
 import { useState } from 'react'
@@ -43,6 +43,10 @@ const defaults = {
   AliyunCaptchaPrefix: '',
   AliyunCaptchaSceneId: '',
   AliyunCaptchaCredentialsConfigured: false,
+  AliyunCaptchaEncryptionEnabled: false,
+  AliyunCaptchaEncryptionTTL: 300,
+  AliyunCaptchaEKeyConfigured: false,
+  AliyunCaptchaEKey: '',
   AliyunCaptchaAccessKeyId: '',
   AliyunCaptchaAccessKeySecret: '',
   TurnstileCheckEnabled: false,
@@ -159,6 +163,33 @@ describe('Bot Protection settings saves', () => {
       TurnstileCheckEnabled: true,
     })
   })
+})
+
+it('translates the Alibaba Cloud setup instructions and fields when switching to Chinese', async () => {
+  const user = userEvent.setup()
+  await renderSettings()
+  await user.click(screen.getByRole('combobox', { name: 'Provider' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'Alibaba Cloud CAPTCHA 2.0' })
+  )
+  expect(screen.getByText(/Use a live Web\/H5 scene/)).toBeVisible()
+
+  await act(async () => {
+    await testI18n.changeLanguage('zh')
+  })
+  expect(screen.getByText(/data\/aliyun-captcha\.key/)).toHaveTextContent(
+    /场景.*加密.*备份/
+  )
+  expect(screen.getByLabelText('验证码身份标识前缀')).toBeVisible()
+  expect(screen.getByLabelText('场景标识')).toBeVisible()
+  expect(screen.getByLabelText('访问密钥标识')).toHaveAttribute(
+    'placeholder',
+    '请输入访问密钥标识'
+  )
+  expect(screen.getByLabelText('访问密钥值')).toHaveAttribute(
+    'placeholder',
+    '请输入访问密钥值'
+  )
 })
 
 it('requires a Web scene before enabling Alibaba Cloud and defaults to Shanghai', async () => {
@@ -287,4 +318,47 @@ it('requires both credentials and preserves the active provider on failed creden
       access_key_secret: 'ram-test-secret',
     }),
   })
+})
+
+it('requires an ekey before enabling scene encryption and keeps the saved key on lifetime edits', async () => {
+  const user = userEvent.setup()
+  await renderSettings()
+  await user.click(screen.getByRole('combobox', { name: 'Provider' }))
+  await user.click(
+    await screen.findByRole('option', { name: 'Alibaba Cloud CAPTCHA 2.0' })
+  )
+  await user.click(screen.getByRole('switch', { name: 'Encrypt scene ID' }))
+  const save = screen.getByRole('button', { name: 'Save Changes' })
+  await user.click(save)
+  expect(
+    await screen.findByText(
+      'Enter a valid Alibaba Cloud CAPTCHA encryption key (ekey).'
+    )
+  ).toBeVisible()
+  expect(api.put).not.toHaveBeenCalled()
+  const key = screen.getByLabelText('Scene encryption key (ekey)')
+  const ekey = btoa('x'.repeat(32))
+  await user.click(key)
+  await user.paste(ekey)
+  await user.click(save)
+  await waitFor(() => expect(key).toHaveValue(''))
+  const saved = vi.mocked(api.put)
+  expect(saved.mock.calls[0][1]).toEqual({
+    key: 'AliyunCaptchaEncryptionSecret',
+    value: JSON.stringify({ enabled: true, expire_time: 300, ekey }),
+  })
+  const ttl = screen.getByRole('spinbutton', {
+    name: 'Encrypted scene ID lifetime (seconds)',
+  })
+  fireEvent.change(ttl, { target: { value: '0' } })
+  await user.click(save)
+  expect(ttl).toHaveAttribute('aria-invalid', 'true')
+  fireEvent.change(ttl, { target: { value: '600' } })
+  await user.click(save)
+  await waitFor(() =>
+    expect(saved).toHaveBeenCalledWith('/api/option/', {
+      key: 'AliyunCaptchaEncryptionSecret',
+      value: JSON.stringify({ enabled: true, expire_time: 600 }),
+    })
+  )
 })

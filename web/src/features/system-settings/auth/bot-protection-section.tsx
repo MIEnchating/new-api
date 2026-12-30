@@ -51,6 +51,13 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import { safeNumberFieldProps } from '../utils/numeric-field'
+
+// The console issues a standard Base64 string encoding a 32-byte AES key.
+const sceneKeySchema = z
+  .base64()
+  .length(44)
+  .regex(/[^=]=$/)
 
 const botProtectionSchema = z.object({
   AliyunCaptchaRegion: z.enum(['cn', 'sgp']),
@@ -58,6 +65,10 @@ const botProtectionSchema = z.object({
   AliyunCaptchaSceneId: z.string().trim(),
   AliyunCaptchaAccessKeyId: z.string(),
   AliyunCaptchaAccessKeySecret: z.string(),
+  AliyunCaptchaEncryptionEnabled: z.boolean(),
+  AliyunCaptchaEncryptionTTL: z.number(),
+  AliyunCaptchaEKeyConfigured: z.boolean(),
+  AliyunCaptchaEKey: z.string(),
   AliyunCaptchaCredentialsConfigured: z.boolean(),
   TurnstileSiteKey: z.string().optional(),
   TurnstileSecretKey: z.string().optional(),
@@ -84,6 +95,7 @@ export function BotProtectionSection({
   const previousDefaultValues = useRef(defaultValues)
 
   const isAliyun = form.watch('CaptchaProvider') === 'aliyun'
+  const encryptScene = form.watch('AliyunCaptchaEncryptionEnabled')
   const providers = [
     { value: 'turnstile', label: 'Cloudflare Turnstile' },
     { value: 'aliyun', label: t('Alibaba Cloud CAPTCHA 2.0') },
@@ -108,6 +120,39 @@ export function BotProtectionSection({
       : ['TurnstileSiteKey', 'TurnstileSecretKey']
     const accessKeyId = data.AliyunCaptchaAccessKeyId.trim()
     const accessKeySecret = data.AliyunCaptchaAccessKeySecret.trim()
+    const encrypted = aliyun && data.AliyunCaptchaEncryptionEnabled
+    const ekey = encrypted ? data.AliyunCaptchaEKey.trim() : ''
+    const lifetime = encrypted
+      ? data.AliyunCaptchaEncryptionTTL
+      : defaultValues.AliyunCaptchaEncryptionTTL
+    if (
+      encrypted &&
+      (!Number.isInteger(lifetime) || lifetime < 1 || lifetime > 86400)
+    ) {
+      form.setError(
+        'AliyunCaptchaEncryptionTTL',
+        { message: t('Enter a whole number from 1 to 86400.') },
+        { shouldFocus: true }
+      )
+      return
+    }
+    if (
+      encrypted &&
+      (ekey
+        ? !sceneKeySchema.safeParse(ekey).success
+        : !data.AliyunCaptchaEKeyConfigured)
+    ) {
+      form.setError(
+        'AliyunCaptchaEKey',
+        {
+          message: t(
+            'Enter a valid Alibaba Cloud CAPTCHA encryption key (ekey).'
+          ),
+        },
+        { shouldFocus: true }
+      )
+      return
+    }
     if (Boolean(accessKeyId) !== Boolean(accessKeySecret)) {
       form.setError(
         accessKeyId
@@ -183,6 +228,30 @@ export function BotProtectionSection({
         return
       }
     }
+    if (
+      aliyun &&
+      (ekey ||
+        encrypted !== defaultValues.AliyunCaptchaEncryptionEnabled ||
+        lifetime !== defaultValues.AliyunCaptchaEncryptionTTL)
+    ) {
+      try {
+        await updateOption.mutateAsync({
+          key: 'AliyunCaptchaEncryptionSecret',
+          value: JSON.stringify({
+            enabled: encrypted,
+            expire_time: lifetime,
+            ekey: ekey || undefined,
+          }),
+        })
+        form.setValue(
+          'AliyunCaptchaEKeyConfigured',
+          data.AliyunCaptchaEKeyConfigured || Boolean(ekey)
+        )
+        form.setValue('AliyunCaptchaEKey', '')
+      } catch {
+        return
+      }
+    }
     if (data.CaptchaProvider !== defaultValues.CaptchaProvider) {
       try {
         await updateOption.mutateAsync({
@@ -206,6 +275,10 @@ export function BotProtectionSection({
 
     form.reset({
       ...data,
+      AliyunCaptchaEncryptionTTL: lifetime,
+      AliyunCaptchaEKeyConfigured:
+        data.AliyunCaptchaEKeyConfigured || Boolean(ekey),
+      AliyunCaptchaEKey: '',
       AliyunCaptchaCredentialsConfigured:
         data.AliyunCaptchaCredentialsConfigured ||
         Boolean(accessKeyId && accessKeySecret),
@@ -386,6 +459,81 @@ export function BotProtectionSection({
                   </FormItem>
                 )}
               />
+              <FormField
+                control={form.control}
+                name='AliyunCaptchaEncryptionEnabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Encrypt scene ID')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Save and test login before enabling encryption in Alibaba Cloud. To turn it off, disable it in Alibaba Cloud first.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+              {encryptScene && (
+                <>
+                  <FormField
+                    control={form.control}
+                    name='AliyunCaptchaEKey'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Scene encryption key (ekey)')}
+                        </FormLabel>
+                        <FormControl>
+                          <PasswordInput
+                            {...field}
+                            autoComplete='new-password'
+                            placeholder={
+                              form.getValues('AliyunCaptchaEKeyConfigured')
+                                ? t('Configured')
+                                : undefined
+                            }
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Copy the ekey from the CAPTCHA overview. Leave blank to keep the saved key.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name='AliyunCaptchaEncryptionTTL'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>
+                          {t('Encrypted scene ID lifetime (seconds)')}
+                        </FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            min={1}
+                            max={86400}
+                            step={1}
+                            {...safeNumberFieldProps(field)}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </>
+              )}
             </>
           ) : (
             <>
