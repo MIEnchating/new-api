@@ -47,6 +47,7 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/user/groups",
 
 	// Anonymous account entry points.
+	"GET /api/captcha/aliyun/scene",
 	"GET /api/verification",
 	"GET /api/reset_password",
 	"POST /api/user/reset",
@@ -120,6 +121,38 @@ func newAccessTokenScopeTestEngine(t *testing.T) *gin.Engine {
 		SetTaskRouter(engine)
 	})
 	return engine
+}
+
+func TestAliyunCaptchaSceneBeforeLogin(t *testing.T) {
+	t.Chdir(t.TempDir())
+	oldOptions, oldEnabled, oldRedis := common.OptionMap, common.TurnstileCheckEnabled, common.RedisEnabled
+	t.Cleanup(func() {
+		common.OptionMap, common.TurnstileCheckEnabled, common.RedisEnabled = oldOptions, oldEnabled, oldRedis
+	})
+	enabled := true
+	key := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 32))
+	options, err := (common.AliyunCaptchaEncryptionUpdate{Enabled: &enabled, ExpireTime: 300, EKey: key}).Options("")
+	require.NoError(t, err)
+	options["CaptchaProvider"] = "aliyun"
+	options["AliyunCaptchaPrefix"] = "test"
+	options["AliyunCaptchaSceneId"] = "test_scene"
+	common.OptionMap, common.TurnstileCheckEnabled, common.RedisEnabled = options, enabled, false
+
+	engine := newAccessTokenScopeTestEngine(t)
+	w := httptest.NewRecorder()
+	engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/captcha/aliyun/scene", nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Header().Get("Cache-Control"), "no-store")
+	assert.NotContains(t, w.Body.String(), key)
+	assert.NotContains(t, w.Body.String(), options[common.AliyunCaptchaEncryptionOption])
+	var result struct {
+		Success bool              `json:"success"`
+		Data    map[string]string `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(w.Body.Bytes(), &result))
+	require.True(t, result.Success)
+	require.Len(t, result.Data, 1)
+	require.NotEmpty(t, result.Data["encrypted_scene_id"])
 }
 
 func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
