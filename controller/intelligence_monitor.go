@@ -1611,7 +1611,7 @@ func runIntelligenceRequest(ctx context.Context, channel *model.Channel, userID 
 		row.noRetry = true
 		return row
 	}
-	response := testChannelWithProbe(ctx, channel, userID, config.Model, config.Endpoint, true, &channelTestProbe{
+	response := runChannelTest(ctx, channel, userID, config.Model, config.Endpoint, true, false, &channelTestProbe{
 		RequestID: row.RequestID, Group: config.Group, Prompt: question.Prompt, ReasoningEffort: reasoning.Effort(config.ReasoningEffort),
 	})
 	if response.context != nil {

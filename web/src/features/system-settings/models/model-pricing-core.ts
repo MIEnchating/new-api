@@ -69,6 +69,9 @@ export type LaneKey =
 
 export type ModelRatioData = {
   groupRequestPrices?: Record<string, number>
+  // A provider edit must not materialize a default, including a zero-price
+  // visual-editor placeholder or a built-in expression.
+  providerPricesOnly?: boolean
   pluginBillingExpr?: Record<string, string>
   name: string
   price?: string

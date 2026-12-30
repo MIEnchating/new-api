@@ -119,7 +119,11 @@ func ListCodexModels(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	names, _, err := visibleModelNames(c)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": "get user group failed", "type": "server_error"}})
+		message := "get user group failed"
+		if err == errModelPricing {
+			message = err.Error()
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"message": message, "type": "server_error"}})
 		return
 	}
 	// Preferences are optional hints for already authorized IDs. They never

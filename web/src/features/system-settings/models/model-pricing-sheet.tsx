@@ -65,6 +65,7 @@ import {
   previewModelPricing,
   previewModelPricingConversion,
   type ModelPricingPluginVariant,
+  type ModelPricingEntry,
 } from '@/features/model-pricing/api'
 import {
   getSitePricingCurrency,
@@ -127,6 +128,7 @@ type ModelPricingSheetProps = {
   isSaving?: boolean
   usageSchema?: BillingUsageSchema
   pluginVariants?: ModelPricingPluginVariant[]
+  pricingEntry?: ModelPricingEntry
   onDirtyChange?: (dirty: boolean) => void
   scrollHeader?: ReactNode
   editGroupRequestPrices?: boolean
@@ -158,6 +160,7 @@ export const ModelPricingSheet = forwardRef<
     isSaving,
     usageSchema,
     pluginVariants,
+    pricingEntry,
     onDirtyChange,
     scrollHeader,
     editGroupRequestPrices,
@@ -184,6 +187,7 @@ export const ModelPricingSheet = forwardRef<
           editGroupRequestPrices={editGroupRequestPrices}
           usageSchema={usageSchema}
           pluginVariants={pluginVariants}
+          pricingEntry={pricingEntry}
           onDirtyChange={onDirtyChange}
           scrollHeader={scrollHeader}
           onSave={onSave}
@@ -206,6 +210,7 @@ export const ModelPricingEditorPanel = forwardRef<
     isSaving,
     usageSchema,
     pluginVariants,
+    pricingEntry,
     onDirtyChange,
     embedded = false,
     editGroupRequestPrices = false,
@@ -235,6 +240,8 @@ export const ModelPricingEditorPanel = forwardRef<
     ...EMPTY_LANE_ENABLED,
   })
   const [billingExpr, setBillingExpr] = useState(DEFAULT_TOKEN_BILLING_EXPR)
+  const [needsOrdinaryRate, setNeedsOrdinaryRate] = useState(false)
+  const [showLegacy, setShowLegacy] = useState(false)
   const [conversionReason, setConversionReason] = useState('')
   const [wasConverted, setWasConverted] = useState(false)
   const conversionGeneration = useRef(0)
@@ -291,47 +298,50 @@ export const ModelPricingEditorPanel = forwardRef<
     },
   })
   const watchedValues = form.watch()
-  let previewRequest = ''
-  if (pricingMode === 'per-token' && watchedValues.name.trim()) {
-    try {
-      previewRequest = JSON.stringify({
-        model_name: watchedValues.name.trim(),
-        pricing: pricingFromDraft({
-          ...watchedValues,
-          billingMode: 'per-token',
-        }),
-      })
-    } catch {
-      // Incomplete numeric input is validated by the editor before saving.
-    }
-  }
-  const debouncedPreviewRequest = useDebounce(previewRequest, 250)
-  const pricePreview = useQuery({
-    queryKey: ['model-pricing-preview', debouncedPreviewRequest],
-    queryFn: () => previewModelPricing(JSON.parse(debouncedPreviewRequest)),
-    enabled:
-      Boolean(debouncedPreviewRequest) &&
-      debouncedPreviewRequest === previewRequest,
-    retry: false,
-    refetchOnWindowFocus: false,
-    meta: { errorToast: false },
-  })
-  const effectivePreview =
-    previewRequest === debouncedPreviewRequest ? pricePreview.data : undefined
   const modelsByName = useMemo(
     () => new Map(pricingModels.map((model) => [model.model_name, model])),
     [pricingModels]
   )
   const pricingModel = modelsByName.get(watchedValues.name.trim())
+  const scoped =
+    pricingEntry?.ordinary_channel_ids !== undefined && !!pluginVariants?.length
+  const primary =
+    pluginVariants?.find(
+      (variant) =>
+        !variant.stale &&
+        variant.channel_ids?.length &&
+        !Object.hasOwn(editData?.pluginBillingExpr ?? {}, variant.plugin_key)
+    ) ??
+    pluginVariants?.find(
+      (variant) => !variant.stale && variant.channel_ids?.length
+    )
+  // A catalog schema may belong to an unbound provider. Once the server
+  // supplies channel bindings, only a serving task can select the editor.
   const taskUsageSchema =
-    usageSchema ??
-    pluginVariants?.find((variant) => !variant.stale)?.usage_schema ??
-    pricingModel?.billing_usage_schema
+    pricingEntry?.ordinary_channel_ids !== undefined
+      ? primary?.usage_schema
+      : (usageSchema ??
+        pluginVariants?.find((variant) => !variant.stale)?.usage_schema ??
+        pricingModel?.billing_usage_schema)
   const taskUsageExamples =
+    primary?.usage_examples ??
     pricingModel?.billing_usage_examples ??
     pluginVariants?.find((variant) => !variant.stale)?.usage_examples
+  const modelEdited =
+    form.formState.isDirty ||
+    pricingMode !== initialPricingMode ||
+    billingExpr !== initialBillingExpr ||
+    requestRuleExpr !== (editData?.requestRuleExpr ?? '') ||
+    ordinaryPricingModel === watchedValues.name
+  const hasModelPrice = Boolean(
+    editData?.billingExpr ||
+    hasValue(editData?.price) ||
+    hasValue(editData?.ratio) ||
+    modelEdited
+  )
   const usesTaskPricing =
     ordinaryPricingModel !== watchedValues.name &&
+    (!scoped || (hasModelPrice && !!editData?.billingExpr)) &&
     usesTaskModelPricing(editData, taskUsageSchema, pluginVariants)
   const defaultTaskBillingExpr = useMemo(
     () =>
@@ -363,11 +373,103 @@ export const ModelPricingEditorPanel = forwardRef<
     return document.imageCount ? 'image' : 'request'
   }, [pricingMode, requestRuleExpr, resolvedBillingExpr, usesTaskPricing])
   const showGroupPrices = editGroupRequestPrices && fixedPriceUnit !== null
+
+  const buildSubmitData = useCallback(
+    (values: ModelPricingFormValues) => {
+      const groupRequestPrices = showGroupPrices
+        ? Object.fromEntries(
+            Object.entries(groupPrices).map(([group, price]) => [
+              group,
+              Number(price),
+            ])
+          )
+        : undefined
+      if (
+        (scoped || (editData?.pluginBillingExpr && !hasModelPrice)) &&
+        !modelEdited &&
+        editData
+      ) {
+        return {
+          ...editData,
+          providerPricesOnly: true,
+          groupRequestPrices,
+          pluginBillingExpr: pluginExpressions,
+        }
+      }
+      const data: ModelRatioData = {
+        name: values.name.trim(),
+        ...(editData?.pluginBillingExpr ||
+        pluginVariants?.length ||
+        Object.keys(pluginExpressions).length
+          ? { pluginBillingExpr: pluginExpressions }
+          : {}),
+        groupRequestPrices,
+        billingMode: pricingMode,
+        price: values.price || '',
+        ratio: values.ratio || '',
+        cacheRatio: values.cacheRatio || '',
+        createCacheRatio: values.createCacheRatio || '',
+        completionRatio: values.completionRatio || '',
+        imageRatio: values.imageRatio || '',
+        audioRatio: values.audioRatio || '',
+        audioCompletionRatio: values.audioCompletionRatio || '',
+      }
+
+      if (pricingMode === 'tiered_expr') {
+        data.billingExpr = resolvedBillingExpr
+        data.requestRuleExpr = requestRuleExpr
+      }
+      return data
+    },
+    [
+      scoped,
+      hasModelPrice,
+      modelEdited,
+      pricingMode,
+      requestRuleExpr,
+      resolvedBillingExpr,
+      pluginExpressions,
+      editData,
+      pluginVariants,
+      showGroupPrices,
+      groupPrices,
+    ]
+  )
+
+  let previewRequest = ''
+  if ((pricingMode === 'per-token' || scoped) && watchedValues.name.trim()) {
+    try {
+      previewRequest = JSON.stringify({
+        model_name: watchedValues.name.trim(),
+        pricing: pricingFromDraft(
+          buildSubmitData(watchedValues),
+          pricingEntry?.configured
+        ),
+      })
+    } catch {
+      // Incomplete numeric input is validated by the editor before saving.
+    }
+  }
+  const debouncedPreviewRequest = useDebounce(previewRequest, 250)
+  const pricePreview = useQuery({
+    queryKey: ['model-pricing-preview', debouncedPreviewRequest],
+    queryFn: () => previewModelPricing(JSON.parse(debouncedPreviewRequest)),
+    enabled:
+      Boolean(debouncedPreviewRequest) &&
+      debouncedPreviewRequest === previewRequest,
+    retry: false,
+    refetchOnWindowFocus: false,
+    meta: { errorToast: false },
+  })
+  const effectivePreview =
+    previewRequest === debouncedPreviewRequest ? pricePreview.data : undefined
   useEffect(() => {
     conversionGeneration.current += 1
     setConversionReason('')
     setPluginExpressions(editData?.pluginBillingExpr ?? {})
     setOrdinaryPricingModel(null)
+    setShowLegacy(false)
+    setNeedsOrdinaryRate(false)
     setWasConverted(false)
     setConversionPreview(null)
     const nextLaneState = createInitialLaneState(editData)
@@ -419,7 +521,7 @@ export const ModelPricingEditorPanel = forwardRef<
   }, [editData, form, initialPricingMode, initialBillingExpr])
 
   useEffect(() => {
-    if (!editData) return
+    if (!editData || scoped) return
     if (editData.billingMode === 'tiered_expr') return
     if (editData.price || editData.ratio) return
 
@@ -429,7 +531,7 @@ export const ModelPricingEditorPanel = forwardRef<
 
     setPricingMode('tiered_expr')
     autoSwitchedForRef.current = editData.name
-  }, [editData, taskUsageSchema])
+  }, [editData, scoped, taskUsageSchema])
 
   useEffect(() => {
     onDirtyChange?.(
@@ -709,53 +811,6 @@ export const ModelPricingEditorPanel = forwardRef<
     return true
   }, [form, laneEnabled, lanePrices, pricingMode, promptPrice, t])
 
-  const buildSubmitData = useCallback(
-    (values: ModelPricingFormValues) => {
-      const data: ModelRatioData = {
-        name: values.name.trim(),
-        ...(editData?.pluginBillingExpr ||
-        pluginVariants?.length ||
-        Object.keys(pluginExpressions).length
-          ? { pluginBillingExpr: pluginExpressions }
-          : {}),
-        billingMode: pricingMode,
-        price: values.price || '',
-        ratio: values.ratio || '',
-        cacheRatio: values.cacheRatio || '',
-        createCacheRatio: values.createCacheRatio || '',
-        completionRatio: values.completionRatio || '',
-        imageRatio: values.imageRatio || '',
-        audioRatio: values.audioRatio || '',
-        audioCompletionRatio: values.audioCompletionRatio || '',
-      }
-
-      if (pricingMode === 'tiered_expr') {
-        data.billingExpr = resolvedBillingExpr
-        data.requestRuleExpr = requestRuleExpr
-      }
-      if (showGroupPrices) {
-        data.groupRequestPrices = Object.fromEntries(
-          Object.entries(groupPrices).map(([group, price]) => [
-            group,
-            Number(price),
-          ])
-        )
-      }
-
-      return data
-    },
-    [
-      pricingMode,
-      requestRuleExpr,
-      resolvedBillingExpr,
-      pluginExpressions,
-      editData,
-      pluginVariants,
-      showGroupPrices,
-      groupPrices,
-    ]
-  )
-
   const convertPricing = async () => {
     if (
       conversion.isPending ||
@@ -830,6 +885,7 @@ export const ModelPricingEditorPanel = forwardRef<
     ref,
     () => ({
       commitDraft: async () => {
+        if (needsOrdinaryRate && pricingMode === 'tiered_expr') return null
         if (
           formElementRef.current?.querySelector('[data-billing-invalid="true"]')
         ) {
@@ -847,7 +903,13 @@ export const ModelPricingEditorPanel = forwardRef<
         return buildSubmitData(form.getValues())
       },
     }),
-    [form, validatePricingValues, buildSubmitData]
+    [
+      form,
+      validatePricingValues,
+      buildSubmitData,
+      needsOrdinaryRate,
+      pricingMode,
+    ]
   )
 
   const configureOrdinaryPricing = () => {
@@ -858,16 +920,28 @@ export const ModelPricingEditorPanel = forwardRef<
     setPluginExpressions((current) => {
       const next = { ...current }
       for (const variant of pluginVariants ?? []) {
-        if (!variant.stale && !Object.hasOwn(next, variant.plugin_key)) {
+        if (
+          !variant.stale &&
+          (!scoped ||
+            (variant.price_source === 'model' &&
+              variant.price_model === watchedValues.name &&
+              variant.compatible)) &&
+          !Object.hasOwn(next, variant.plugin_key)
+        ) {
           next[variant.plugin_key] = inheritedExpression
         }
       }
       return next
     })
+    setNeedsOrdinaryRate(scoped)
     setOrdinaryPricingModel(watchedValues.name)
     setPricingMode('tiered_expr')
     setBillingExpr(
-      taskUsageSchema?.image_count?.unit === 'count'
+      taskUsageSchema?.image_count?.unit === 'count' ||
+        (scoped &&
+          pricingModel?.supported_endpoint_types?.includes(
+            ENDPOINT_TYPES.IMAGE_GENERATION
+          ))
         ? 'tier("image", fixed(0)) * image_count'
         : DEFAULT_TOKEN_BILLING_EXPR
     )
@@ -889,6 +963,7 @@ export const ModelPricingEditorPanel = forwardRef<
   const expressionEditor =
     usesTaskPricing && taskUsageSchema ? (
       <TaskUsagePricingEditor
+        compact={scoped}
         currency={currency}
         key={`${editorReloadToken}:${watchedValues.name}`}
         billingExpr={resolvedBillingExpr}
@@ -909,7 +984,10 @@ export const ModelPricingEditorPanel = forwardRef<
         )}
         billingExpr={billingExpr}
         requestRuleExpr={requestRuleExpr}
-        onBillingExprChange={setBillingExpr}
+        onBillingExprChange={(next) => {
+          setNeedsOrdinaryRate(false)
+          setBillingExpr(next)
+        }}
         onRequestRuleExprChange={setRequestRuleExpr}
       />
     )
@@ -952,7 +1030,13 @@ export const ModelPricingEditorPanel = forwardRef<
             {scrollHeader && (
               <div className='mb-4 space-y-3'>{scrollHeader}</div>
             )}
-            <div className='grid min-w-0 items-start gap-4 @min-[960px]/pricing-editor:grid-cols-[minmax(0,1fr)_260px]'>
+            <div
+              className={cn(
+                'grid min-w-0 items-start gap-4',
+                !scoped &&
+                  '@min-[960px]/pricing-editor:grid-cols-[minmax(0,1fr)_260px]'
+              )}
+            >
               <FieldGroup className='min-w-0'>
                 {warnings.length > 0 && (
                   <Alert variant='destructive'>
@@ -967,7 +1051,12 @@ export const ModelPricingEditorPanel = forwardRef<
                   </Alert>
                 )}
 
-                {!embedded && (
+                {scoped && isEditMode && !embedded && (
+                  <span className='text-sm font-medium break-all'>
+                    {editData?.name}
+                  </span>
+                )}
+                {!embedded && (!scoped || !isEditMode) && (
                   <FormField
                     control={form.control}
                     name='name'
@@ -994,15 +1083,45 @@ export const ModelPricingEditorPanel = forwardRef<
 
                 <PricingCurrencySelector siteCurrency={siteCurrency} />
 
+                {scoped &&
+                  pricePreview.isError &&
+                  previewRequest === debouncedPreviewRequest && (
+                    <Alert variant='destructive'>
+                      <AlertDescription>
+                        {t('Failed to load model pricing')}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+                {needsOrdinaryRate && pricingMode === 'tiered_expr' && (
+                  <Alert>
+                    <AlertDescription>
+                      {t(
+                        'Enter an ordinary price before saving. The existing task prices will be kept.'
+                      )}
+                    </AlertDescription>
+                  </Alert>
+                )}
                 <TaskPluginPricingEditor
                   key={`${editorReloadToken}:${watchedValues.name}`}
                   variants={pluginVariants ?? []}
                   expressions={pluginExpressions}
                   onChange={setPluginExpressions}
-                  modelExpression={combineBillingExpr(
-                    resolvedBillingExpr,
-                    requestRuleExpr
-                  )}
+                  modelName={watchedValues.name}
+                  ordinaryChannelIds={pricingEntry?.ordinary_channel_ids}
+                  ordinaryPriced={
+                    effectivePreview?.ordinaryPriced ??
+                    pricingEntry?.ordinary_priced
+                  }
+                  draftVariants={effectivePreview?.variants}
+                  configuringOrdinary={
+                    ordinaryPricingModel === watchedValues.name
+                  }
+                  hasModelPrice={hasModelPrice}
+                  modelExpression={
+                    scoped && !hasModelPrice
+                      ? ''
+                      : combineBillingExpr(resolvedBillingExpr, requestRuleExpr)
+                  }
                   modelBillingMode={
                     pricingMode === 'tiered_expr' ? 'tiered_expr' : 'ratio'
                   }
@@ -1017,17 +1136,21 @@ export const ModelPricingEditorPanel = forwardRef<
                     onValueChange={handleModeChange}
                     className='gap-4'
                   >
-                    <TabsList className='w-full flex-wrap group-data-horizontal/tabs:h-auto'>
-                      <TabsTrigger value='tiered_expr'>
-                        {t('Expression')}
-                      </TabsTrigger>
-                      <TabsTrigger value='per-token'>
-                        {t('Per-token (deprecated)')}
-                      </TabsTrigger>
-                      <TabsTrigger value='per-request'>
-                        {t('Per-request (deprecated)')}
-                      </TabsTrigger>
-                    </TabsList>
+                    {(pricingEntry?.ordinary_channel_ids === undefined ||
+                      pricingMode !== 'tiered_expr' ||
+                      showLegacy) && (
+                      <TabsList className='w-full flex-wrap group-data-horizontal/tabs:h-auto'>
+                        <TabsTrigger value='tiered_expr'>
+                          {t('Expression')}
+                        </TabsTrigger>
+                        <TabsTrigger value='per-token'>
+                          {t('Per-token (deprecated)')}
+                        </TabsTrigger>
+                        <TabsTrigger value='per-request'>
+                          {t('Per-request (deprecated)')}
+                        </TabsTrigger>
+                      </TabsList>
+                    )}
 
                     {pricingMode !== 'tiered_expr' && (
                       <Alert className='border-amber-500/40 bg-amber-500/10 p-4 text-amber-900 dark:text-amber-100'>
@@ -1230,52 +1353,67 @@ export const ModelPricingEditorPanel = forwardRef<
                       </FieldGroup>
                     </TabsContent>
                   </Tabs>
+                  {pricingEntry?.ordinary_channel_ids !== undefined &&
+                    pricingMode === 'tiered_expr' &&
+                    !usesTaskPricing && (
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='sm'
+                        aria-expanded={showLegacy}
+                        onClick={() => setShowLegacy(!showLegacy)}
+                      >
+                        {t('Legacy pricing modes')}
+                      </Button>
+                    )}
                 </TaskPluginPricingEditor>
               </FieldGroup>
 
-              <aside
-                aria-label={t('Preview')}
-                className='bg-muted/20 min-w-0 rounded-lg border @min-[960px]/pricing-editor:sticky @min-[960px]/pricing-editor:top-0'
-              >
-                <div className='border-b px-3 py-2'>
-                  <div className='text-sm font-medium'>
-                    {!usesTaskPricing && pluginVariants?.length ? (
-                      <>{t('Default price')} · </>
-                    ) : null}
-                    {t('Preview')}
+              {!scoped && (
+                <aside
+                  aria-label={t('Preview')}
+                  className='bg-muted/20 min-w-0 rounded-lg border @min-[960px]/pricing-editor:sticky @min-[960px]/pricing-editor:top-0'
+                >
+                  <div className='border-b px-3 py-2'>
+                    <div className='text-sm font-medium'>
+                      {!usesTaskPricing && pluginVariants?.length ? (
+                        <>{t('Default price')} · </>
+                      ) : null}
+                      {t('Preview')}
+                    </div>
                   </div>
-                </div>
-                <div className='divide-y'>
-                  {pricingMode === 'per-token' && !effectivePreview && (
-                    <p
-                      className='text-muted-foreground px-3 py-2 text-xs'
-                      role='status'
-                    >
-                      {pricePreview.isError
-                        ? t('Failed to load model pricing')
-                        : t('Loading...')}
-                    </p>
-                  )}
-                  {(pricingMode !== 'per-token' || effectivePreview) &&
-                    previewRows.map((row) => (
-                      <div key={row.key} className='grid gap-1 px-3 py-2.5'>
-                        <span className='text-muted-foreground text-xs'>
-                          {row.label}
-                        </span>
-                        <span
-                          className={cn(
-                            'min-w-0 text-sm',
-                            row.multiline
-                              ? 'font-mono text-xs leading-5 break-words whitespace-pre-wrap'
-                              : 'truncate'
-                          )}
-                        >
-                          {row.value}
-                        </span>
-                      </div>
-                    ))}
-                </div>
-              </aside>
+                  <div className='divide-y'>
+                    {pricingMode === 'per-token' && !effectivePreview && (
+                      <p
+                        className='text-muted-foreground px-3 py-2 text-xs'
+                        role='status'
+                      >
+                        {pricePreview.isError
+                          ? t('Failed to load model pricing')
+                          : t('Loading...')}
+                      </p>
+                    )}
+                    {(pricingMode !== 'per-token' || effectivePreview) &&
+                      previewRows.map((row) => (
+                        <div key={row.key} className='grid gap-1 px-3 py-2.5'>
+                          <span className='text-muted-foreground text-xs'>
+                            {row.label}
+                          </span>
+                          <span
+                            className={cn(
+                              'min-w-0 text-sm',
+                              row.multiline
+                                ? 'font-mono text-xs leading-5 break-words whitespace-pre-wrap'
+                                : 'truncate'
+                            )}
+                          >
+                            {row.value}
+                          </span>
+                        </div>
+                      ))}
+                  </div>
+                </aside>
+              )}
             </div>
           </div>
           {showActions && (
@@ -1285,7 +1423,10 @@ export const ModelPricingEditorPanel = forwardRef<
                   <Button
                     type='button'
                     onClick={onSave}
-                    disabled={isSaving}
+                    disabled={
+                      isSaving ||
+                      (needsOrdinaryRate && pricingMode === 'tiered_expr')
+                    }
                     className='w-full sm:w-auto'
                   >
                     <Save data-icon='inline-start' />
