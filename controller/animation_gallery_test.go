@@ -23,11 +23,46 @@ import (
 
 func requireAnimationMediaTools(t *testing.T) {
 	t.Helper()
-	for _, name := range []string{"ffmpeg", "ffprobe", "bwrap", "prlimit"} {
+	launcher := os.Getenv("ANIMATION_MEDIA_SANDBOX")
+	if launcher == "" {
+		launcher = "bwrap"
+	}
+	for _, name := range []string{"ffmpeg", "ffprobe", launcher, "prlimit"} {
 		if _, err := exec.LookPath(name); err != nil {
 			t.Skipf("animation media integration requires %s", name)
 		}
 	}
+}
+
+func TestAnimationGalleryUnavailableSandbox(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ANIMATION_GALLERY_DIR", dir)
+	t.Setenv("ANIMATION_MEDIA_SANDBOX", filepath.Join(dir, "denied"))
+	require.NoError(t, os.WriteFile(os.Getenv("ANIMATION_MEDIA_SANDBOX"), []byte("#!/bin/sh\necho 'bwrap: No permissions to create a new namespace' >&2\nexit 1\n"), 0700))
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	for key, value := range map[string]string{
+		"title": "", "model": "gpt-6.3-astra", "group": "codex-pro-旗舰", "effort": "high",
+		"project": `{"prompt":"Coins","files":[{"path":"animation.js","code":"// video-spec: {\"durationSeconds\":42}\nfunction renderFrame(){}"}]}`,
+	} {
+		require.NoError(t, form.WriteField(key, value))
+	}
+	part, err := form.CreateFormFile("video", "animation.mp4")
+	require.NoError(t, err)
+	_, err = part.Write([]byte("clip"))
+	require.NoError(t, err)
+	require.NoError(t, form.Close())
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Set("id", 7)
+	c.Request = httptest.NewRequest(http.MethodPost, "/", &body)
+	c.Request.Header.Set("Content-Type", form.FormDataContentType())
+	PublishAnimation(c)
+	assert.False(t, gjson.Get(w.Body.String(), "success").Bool())
+	assert.Contains(t, w.Body.String(), "Gallery video processing is unavailable")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "only the test launcher should remain")
 }
 
 func TestAnimationHighDefinitionPreview(t *testing.T) {

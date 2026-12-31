@@ -11,11 +11,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
-	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/go-redis/redis/v8"
 )
@@ -28,39 +28,39 @@ const (
 var groupOpenID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 type config struct {
-	disabledCommands      []string
-	disabledNotifications []string
-	appID                 string
-	appSecret             string
-	groups                map[string]struct{}
-	managedGroups         map[string]struct{}
-	notifyGroups          []string
-	admissionGroups       map[string]struct{}
-	aiAdmissionEnabled    bool
-	chatModel             string
-	chatKey               string
-	chatURL               string
-	chatProtocol          string
-	chatReasoningEffort   string
-	chatSource            string
-	chatTokenID           int
-	chatOwnerID           int
-	gateway               http.Handler
+	disabledCommands         []string
+	disabledNotifications    []string
+	appID                    string
+	appSecret                string
+	groups                   map[string]struct{}
+	managedGroups            map[string]struct{}
+	notifyGroups             []string
+	admissionGroups          map[string]struct{}
+	aiAdmissionEnabled       bool
+	chatModel                string
+	chatKey                  string
+	chatURL                  string
+	chatProtocol             string
+	chatReasoningEffort      string
+	chatProgressDelaySeconds *int
+	chatSource               string
+	chatTokenID              int
+	chatOwnerID              int
+	gateway                  http.Handler
 }
 
-// Bot accepts signed QQ callbacks and sends group or private messages.
+// Bot accepts signed QQ callbacks and sends group messages.
 type Bot struct {
 	config
-	qqAPI            string
-	signingKey       ed25519.PrivateKey
-	qqClient         *http.Client
-	chatClient       *http.Client
-	imageClient      *http.Client
-	queryModelHealth func(context.Context, string, []string) (map[string]perfmetrics.GroupHealth, error)
-	queryHealth      func(context.Context, []string, string) (map[string]perfmetrics.GroupHealth, error)
-	now              func() time.Time
-	redis            *redis.Client
+	qqAPI       string
+	signingKey  ed25519.PrivateKey
+	qqClient    *http.Client
+	chatClient  *http.Client
+	imageClient *http.Client
+	now         func() time.Time
+	redis       *redis.Client
 
+	cards     *statusCardStore
 	claims    *callbackClaims
 	history   chatHistory
 	discovery *groupDiscovery
@@ -77,6 +77,9 @@ type Bot struct {
 }
 
 func newBot(cfg config, redisClient *redis.Client) *Bot {
+	if cfg.chatProgressDelaySeconds == nil {
+		cfg.chatProgressDelaySeconds = new(defaultChatProgressDelaySeconds)
+	}
 	if cfg.chatReasoningEffort == "" {
 		cfg.chatReasoningEffort = defaultChatReasoningEffort
 	}
@@ -97,22 +100,20 @@ func newBot(cfg config, redisClient *redis.Client) *Bot {
 		chatClient.Transport = builtinChatTransport{gateway: cfg.gateway, ownerID: cfg.chatOwnerID, tokenID: cfg.chatTokenID}
 	}
 	return &Bot{
-		config:           cfg,
-		qqAPI:            qqAPI,
-		signingKey:       ed25519.NewKeyFromSeed(seed),
-		qqClient:         &http.Client{Timeout: 8 * time.Second, CheckRedirect: noRedirect},
-		chatClient:       chatClient,
-		imageClient:      service.NewPublicHTTPSClient(),
-		queryHealth:      perfmetrics.QueryGroupHealth,
-		queryModelHealth: perfmetrics.QueryModelHealth,
-		now:              time.Now,
-		redis:            redisClient,
-		claims:           &callbackClaims{expires: make(map[string]time.Time)},
-		discovery:        &groupDiscovery{},
-		ctx:              ctx,
-		cancel:           cancel,
-		slots:            make(chan struct{}, 8),
-		tokenGate:        make(chan struct{}, 1),
+		config:      cfg,
+		qqAPI:       qqAPI,
+		signingKey:  ed25519.NewKeyFromSeed(seed),
+		qqClient:    &http.Client{Timeout: 8 * time.Second, CheckRedirect: noRedirect},
+		chatClient:  chatClient,
+		imageClient: service.NewPublicHTTPSClient(),
+		now:         time.Now,
+		redis:       redisClient,
+		claims:      &callbackClaims{expires: make(map[string]time.Time)},
+		discovery:   &groupDiscovery{},
+		ctx:         ctx,
+		cancel:      cancel,
+		slots:       make(chan struct{}, 8),
+		tokenGate:   make(chan struct{}, 1),
 	}
 }
 
@@ -178,16 +179,12 @@ func botText(key string, args ...map[string]any) string {
 	return i18n.Translate(i18n.LangZhCN, key, args...)
 }
 
-func (b *Bot) commandEnabled(private bool, command string) bool {
+func (b *Bot) commandEnabled(command string) bool {
 	if command == "group-health" || command == "model-health" || command == "overview-page" {
 		command = "status"
 	}
-	// A group binding starts and finishes in private chat. Gate all steps together.
-	if command == "bind" || command == "confirm-bind" {
+	if command == "bind" {
 		return !slices.Contains(b.disabledCommands, "bind")
-	}
-	if private {
-		return !slices.Contains(b.disabledCommands, "private."+command)
 	}
 	return !slices.Contains(b.disabledCommands, "group."+command)
 }
@@ -198,31 +195,6 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		return
 	}
 	text := strings.TrimSpace(event.Content)
-	if event.Private {
-		command, argument := accountCommand(text)
-		if !b.commandEnabled(true, command) {
-			return
-		}
-		switch command {
-		case "bind", "confirm-bind":
-			if command == "bind" && argument == "" {
-				b.replyWithCommands(ctx, event, botText(i18n.MsgQQBotBindScope), messageHeading(botText(i18n.MsgQQBotBindTitle))+"\n\n> "+botText(i18n.MsgQQBotBindPrompt),
-					[][]commandButton{{
-						{label: "绑定 私聊", needsArgument: true},
-						{label: "绑定 群聊", needsArgument: true},
-					}})
-				return
-			}
-			b.reply(ctx, event, b.privateBindingReply(ctx, event.Author.UserOpenID, command, argument))
-		case "balance", "checkin", "lottery", "usage", "admission":
-			b.replyMessage(ctx, event, accountReceipt(b.accountReply(ctx, event, command, argument)))
-		default:
-			if b.commandEnabled(true, "menu") {
-				b.replyPrivateHelp(ctx, event)
-			}
-		}
-		return
-	}
 	// Some QQ payloads include a mention before the user's text.
 	if rest, ok := strings.CutPrefix(text, "<@!"); ok {
 		if _, following, ok := strings.Cut(rest, ">"); ok {
@@ -235,20 +207,35 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		return
 	}
 	if command, argument := accountCommand(text); command != "" {
-		if command != "confirm-bind" && command != "admission" && b.commandEnabled(false, command) {
-			text := b.accountReply(ctx, event, command, argument)
-			if command == "bind" {
-				b.reply(ctx, event, text)
-			} else {
-				b.replyMessage(ctx, event, accountReceipt(text))
-			}
+		if b.commandEnabled(command) {
+			b.replyMessage(ctx, event, b.accountReply(ctx, event, command, argument))
 		}
+		return
+	}
+	// Keep misplaced commands and standalone receipts out of AI requests.
+	for word := range strings.FieldsSeq(text) {
+		if strings.HasPrefix(word, GroupBindingPrefix) || (len(word) == 43 && bindingToken(word)) {
+			if b.commandEnabled("bind") {
+				b.reply(ctx, event, botText(i18n.MsgQQBotWebLinkInvalid))
+			}
+			return
+		}
+	}
+	if unbindHelp.MatchString(text) {
+		b.replyMessage(ctx, event, b.accountReply(ctx, event, "unbind", ""))
 		return
 	}
 	if b.chatModel != "" {
 		var finish func()
 		ctx, finish = b.beginReply(ctx, event)
 		defer finish()
+	}
+	// Treat the bot's name as a form of address only after explicit account
+	// commands, so conversational phrasing cannot spend a lottery chance.
+	if event.Mentioned {
+		if question, ok := strings.CutPrefix(text, "小棉"); ok {
+			text = strings.TrimLeft(question, " ，,、：:！!？?～~\t\n")
+		}
 	}
 	command, argument := siteCommand(text)
 	var imageURLs []string
@@ -260,20 +247,35 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 	if len(imageURLs) > 0 && text == "" {
 		command = ""
 	}
-	if event.Mentioned && len(imageURLs) == 0 && (text == "" || chatGreeting.MatchString(text) || chatThanks.MatchString(text)) {
-		if !b.commandEnabled(false, "menu") {
+	if event.Mentioned && len(imageURLs) == 0 {
+		var key string
+		switch {
+		case chatIntroduction.MatchString(text):
+			key = i18n.MsgQQBotChatIntroduction
+		case chatResolved.MatchString(text):
+			key = i18n.MsgQQBotChatResolved
+		case chatThanks.MatchString(text):
+			key = i18n.MsgQQBotChatThanks
+		case text == "" || chatGreeting.MatchString(text):
+			key = i18n.MsgQQBotChatGreeting
+			if len(b.conversation(event).turns) > 0 {
+				key = i18n.MsgQQBotChatFollowup
+			} else if text != "" && !strings.HasPrefix(text, "在") {
+				key = i18n.MsgQQBotChatHello
+			}
+		}
+		if key != "" {
+			if b.commandEnabled("menu") {
+				greeting := i18n.Translate(chatLanguage(text), key)
+				if text == "" && key == i18n.MsgQQBotChatGreeting && b.commandEnabled("bind") {
+					label := botText(i18n.MsgQQBotBindingGuide)
+					b.replyWithCommands(ctx, event, greeting+"\n"+botText(i18n.MsgQQBotBindingGuideHint), greeting, [][]commandButton{{{label: label}}})
+					return
+				}
+				b.reply(ctx, event, greeting)
+			}
 			return
 		}
-		key := i18n.MsgQQBotChatGreeting
-		if chatThanks.MatchString(text) {
-			key = i18n.MsgQQBotChatThanks
-		} else if len(b.conversation(event).turns) > 0 {
-			key = i18n.MsgQQBotChatFollowup
-		} else if text != "" && !strings.HasPrefix(text, "在") {
-			key = i18n.MsgQQBotChatHello
-		}
-		b.reply(ctx, event, botText(key))
-		return
 	}
 	if len(text) > 8000 {
 		b.reply(ctx, event, botText(i18n.MsgQQBotInputTooLong))
@@ -293,19 +295,55 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 	case sensitiveQuestion.MatchString(text):
 		b.reply(ctx, event, botText(i18n.MsgQQBotSupportScope))
 		return
-	}
-	// Describe enabled commands from the same menu the member can use.
-	if event.Mentioned && len(imageURLs) == 0 && chatCapabilities.MatchString(strings.Join(strings.Fields(text), "")) {
-		if b.commandEnabled(false, "menu") {
-			b.replyGroupHelp(ctx, event)
-		}
+	case chatRoleChange.MatchString(text):
+		b.reply(ctx, event, i18n.Translate(chatLanguage(text), i18n.MsgQQBotRoleDenied))
 		return
+	case chatOffTopic.MatchString(text):
+		b.reply(ctx, event, i18n.Translate(chatLanguage(text), i18n.MsgQQBotChatScope))
+		return
+	case chatModeration.MatchString(text):
+		b.reply(ctx, event, i18n.Translate(chatLanguage(text), i18n.MsgQQBotModerationDenied))
+		return
+	}
+	if event.Mentioned && len(imageURLs) == 0 {
+		compact := strings.Join(strings.Fields(text), "")
+		switch {
+		case drawGift.MatchString(compact):
+			b.reply(ctx, event, botText(i18n.MsgQQBotDrawGiftDenied))
+			return
+		case creditGift.MatchString(compact):
+			b.reply(ctx, event, botText(i18n.MsgQQBotCreditGiftDenied))
+			return
+		case lotteryHelp.MatchString(compact) || lotteryHelp.MatchString(text):
+			lang := chatLanguage(text)
+			help, enabled := b.groupLotteryHelp(lang)
+			if !enabled {
+				b.reply(ctx, event, help)
+				return
+			}
+			b.replyWithCommands(ctx, event, help, help, [][]commandButton{{{label: "抽奖"}}})
+			return
+		case bindingHelp.MatchString(compact) || bindingHelp.MatchString(text):
+			lang := chatLanguage(text)
+			help := b.groupBindingHelp(lang)
+			if lang == i18n.LangZhCN && b.commandEnabled("bind") {
+				b.replyMessage(ctx, event, bindingGuide(help))
+			} else {
+				b.reply(ctx, event, help)
+			}
+			return
+		case chatCapabilities.MatchString(compact):
+			if b.commandEnabled("menu") {
+				b.replyGroupHelp(ctx, event)
+			}
+			return
+		}
 	}
 	hasRequestID := requestID.MatchString(text)
 	if b.canChat(event) && !hasRequestID && len(imageURLs) == 0 && !strings.HasPrefix(text, "/") && safeChatText(text) {
 		if chatDeliveryQuestion.MatchString(strings.Join(strings.Fields(text), "")) {
 			key := i18n.MsgQQBotChatMissed
-			if b.conversation(event).failedStatus != nil && b.commandEnabled(false, "status") {
+			if b.conversation(event).failedStatus != nil && b.commandEnabled("status") {
 				key = i18n.MsgQQBotStatusMissed
 			}
 			b.reply(ctx, event, botText(key))
@@ -319,7 +357,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 	}
 	// "分组 怎么选" is a question, while "/分组 名称" forces the exact command.
 	if argument != "" && !hasRequestID && !strings.HasPrefix(text, "/") && b.canChat(event) && commandQuestion.MatchString(argument) {
-		if !b.commandEnabled(false, command) {
+		if !b.commandEnabled(command) {
 			return
 		}
 		command = ""
@@ -329,7 +367,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 	if naturalQuestion {
 		command, argument = supportQuestion(text)
 		if asksStatus {
-			if !b.commandEnabled(false, "status") {
+			if !b.commandEnabled("status") {
 				return
 			}
 			if command == "route" {
@@ -337,7 +375,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			}
 		}
 	}
-	if !b.commandEnabled(false, command) {
+	if !b.commandEnabled(command) {
 		return
 	}
 	// Keep explicit commands and requests containing an ID on the local path.
@@ -389,6 +427,16 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			b.reply(ctx, event, botText(i18n.MsgQQBotChatUnsupported))
 			return
 		}
+		if !b.isSupportChat(event, text, len(imageURLs) > 0) {
+			key := i18n.MsgQQBotChatScope
+			if len(imageURLs) == 0 && chatEnglishHelp.MatchString(text) {
+				key = i18n.MsgQQBotEnglishHelp
+			}
+			b.reply(ctx, event, i18n.Translate(chatLanguage(text), key))
+			return
+		}
+		// The webhook worker pool bounds total concurrency. One member's
+		// cooldown must not block anyone else in the same group.
 		allowed, err := b.claim(ctx, "chat:"+event.GroupID+":"+event.Author.OpenID, 8*time.Second)
 		if err != nil {
 			b.reply(ctx, event, botText(i18n.MsgQQBotChatUnavailable))
@@ -398,46 +446,25 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 			b.reply(ctx, event, botText(i18n.MsgQQBotChatCooldown))
 			return
 		}
-		allowed, err = b.claim(ctx, "chat-group:"+event.GroupID, 8*time.Second)
-		if err != nil {
-			b.reply(ctx, event, botText(i18n.MsgQQBotChatUnavailable))
-			return
+		// Start work immediately. Only a slow answer needs a progress message.
+		var timer *time.Timer
+		var ackDone chan struct{}
+		if delay := *b.chatProgressDelaySeconds; delay > 0 {
+			ackDone = make(chan struct{})
+			timer = time.AfterFunc(time.Duration(delay)*time.Second, func() {
+				defer close(ackDone)
+				ackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+				b.reply(ackCtx, event, b.chatProgress(event, text, fallback, len(imageURLs) > 0, asksStatus))
+			})
 		}
-		if !allowed {
-			b.reply(ctx, event, botText(i18n.MsgQQBotChatCooldown))
-			return
-		}
-		ack := i18n.MsgQQBotChatThinking
-		var params map[string]any
-		switch {
-		case len(imageURLs) > 0:
-			ack = i18n.MsgQQBotChatLooking
-		case networkError.MatchString(text):
-			ack = i18n.MsgQQBotChatNetwork
-		case httpError.MatchString(text):
-			ack = i18n.MsgQQBotChatCode
-			params = map[string]any{"Code": httpError.FindString(text)}
-		case fallback == "diagnose" || errorQuestion.MatchString(text):
-			ack = i18n.MsgQQBotChatTroubleshooting
-		case statusExplanation.MatchString(text):
-			ack = i18n.MsgQQBotChatThinking
-		case strings.Contains(text, "延迟") || strings.Contains(text, "延遲"):
-			ack = i18n.MsgQQBotChatLatency
-		case strings.Contains(text, "缓存") || strings.Contains(text, "快取"):
-			ack = i18n.MsgQQBotChatCache
-		case asksStatus:
-			ack = i18n.MsgQQBotChatChecking
-		case fallback == "route":
-			ack = i18n.MsgQQBotChatComparing
-		case chatFollowup.MatchString(text) && len(b.conversation(event).turns) > 0:
-			ack = i18n.MsgQQBotChatPrevious
-		}
-		ackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		b.reply(ackCtx, event, botText(ack, params))
-		cancel()
-		// A timeout does not mean QQ failed to deliver the acknowledgement.
-		event.replySeq = 2
 		msg, err := b.chat(ctx, event, text, imageURLs...)
+		if timer != nil && !timer.Stop() {
+			// Finish the in-flight send before the answer. A timeout can still
+			// mean QQ received the first sequence number.
+			<-ackDone
+			event.replySeq = 2
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -458,4 +485,46 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		}
 		b.replyMessage(ctx, event, msg)
 	}
+}
+
+func (b *Bot) chatProgress(event groupMessage, text, fallback string, hasImage, asksStatus bool) string {
+	ack := i18n.MsgQQBotChatThinking
+	var params map[string]any
+	switch {
+	case hasImage:
+		ack = i18n.MsgQQBotChatLooking
+	case networkError.MatchString(text):
+		ack = i18n.MsgQQBotChatNetwork
+	case httpError.MatchString(text):
+		ack = i18n.MsgQQBotChatCode
+		params = map[string]any{"Code": httpError.FindString(text)}
+	case fallback == "diagnose" || errorQuestion.MatchString(text):
+		ack = i18n.MsgQQBotChatTroubleshooting
+	case statusExplanation.MatchString(text):
+		ack = i18n.MsgQQBotChatThinking
+	case strings.Contains(text, "延迟") || strings.Contains(text, "延遲"):
+		ack = i18n.MsgQQBotChatLatency
+	case strings.Contains(text, "缓存") || strings.Contains(text, "快取"):
+		ack = i18n.MsgQQBotChatCache
+	case asksStatus:
+		ack = i18n.MsgQQBotChatChecking
+	case fallback == "route":
+		ack = i18n.MsgQQBotChatComparing
+	case chatFollowup.MatchString(text) && len(b.conversation(event).turns) > 0:
+		ack = i18n.MsgQQBotChatPrevious
+	}
+	return i18n.Translate(chatLanguage(text), ack, params)
+}
+
+func chatLanguage(text string) string {
+	lang := i18n.LangZhCN
+	for _, r := range text {
+		if unicode.Is(unicode.Han, r) {
+			return i18n.LangZhCN
+		}
+		if unicode.Is(unicode.Latin, r) {
+			lang = i18n.LangEn
+		}
+	}
+	return lang
 }

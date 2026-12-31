@@ -23,6 +23,8 @@ import (
 	"github.com/go-redis/redis/v8"
 )
 
+const defaultChatProgressDelaySeconds = 5
+
 var (
 	ErrSettingsConflict = errors.New("QQ bot settings changed. Reload them and try again.")
 	ErrSettingsKey      = errors.New("Set a persistent CRYPTO_SECRET or SESSION_SECRET to save QQ bot settings.")
@@ -40,22 +42,23 @@ type SettingsUpdate struct {
 }
 
 type PublicSettingsFields struct {
-	DisabledNotifications []string          `json:"disabled_notifications,omitempty"`
-	DisabledCommands      []string          `json:"disabled_commands,omitempty"`
-	Enabled               bool              `json:"enabled"`
-	AppID                 string            `json:"app_id"`
-	Groups                string            `json:"groups"`
-	NotifyGroups          string            `json:"notify_groups"`
-	AIAdmissionEnabled    bool              `json:"ai_admission_enabled"`
-	AdmissionGroups       string            `json:"admission_groups"`
-	ManagedGroups         []string          `json:"managed_groups,omitempty"`
-	GroupRemarks          map[string]string `json:"group_remarks,omitempty"`
-	ChatModel             string            `json:"chat_model"`
-	ChatSource            string            `json:"chat_source"`
-	ChatProtocol          string            `json:"chat_protocol"`
-	ChatReasoningEffort   string            `json:"chat_reasoning_effort"`
-	ChatBaseURL           string            `json:"chat_base_url"`
-	ChatTokenID           int               `json:"chat_token_id"`
+	DisabledNotifications    []string          `json:"disabled_notifications,omitempty"`
+	DisabledCommands         []string          `json:"disabled_commands,omitempty"`
+	Enabled                  bool              `json:"enabled"`
+	AppID                    string            `json:"app_id"`
+	Groups                   string            `json:"groups"`
+	NotifyGroups             string            `json:"notify_groups"`
+	AIAdmissionEnabled       bool              `json:"ai_admission_enabled"`
+	AdmissionGroups          string            `json:"admission_groups"`
+	ManagedGroups            []string          `json:"managed_groups,omitempty"`
+	GroupRemarks             map[string]string `json:"group_remarks,omitempty"`
+	ChatModel                string            `json:"chat_model"`
+	ChatSource               string            `json:"chat_source"`
+	ChatProtocol             string            `json:"chat_protocol"`
+	ChatReasoningEffort      string            `json:"chat_reasoning_effort"`
+	ChatProgressDelaySeconds *int              `json:"chat_progress_delay_seconds,omitempty"`
+	ChatBaseURL              string            `json:"chat_base_url"`
+	ChatTokenID              int               `json:"chat_token_id"`
 }
 
 type PublicSettings struct {
@@ -76,6 +79,7 @@ type Runtime struct {
 	env             SettingsUpdate
 	envErr          error
 	redis           *redis.Client
+	cards           *statusCardStore
 	claims          callbackClaims
 	discovery       groupDiscovery
 	groupInfo       groupInfoCache
@@ -97,6 +101,7 @@ func NewRuntime(host, port string, redisClient *redis.Client, state func() strin
 	env, err := settingsFromEnv()
 	r := &Runtime{
 		host: host, port: port, redis: redisClient, state: state, env: env, envErr: err,
+		cards:  newStatusCardStore(redisClient),
 		claims: callbackClaims{expires: make(map[string]time.Time)},
 	}
 	if os.Getenv("CRYPTO_SECRET") != "" || os.Getenv("SESSION_SECRET") != "" {
@@ -142,6 +147,7 @@ func (r *Runtime) currentBot() *Bot {
 		if err == nil {
 			cfg.gateway = r.gateway
 			r.bot = newBot(cfg, r.redis)
+			r.bot.cards = r.cards
 			r.bot.claims = &r.claims
 			r.bot.discovery = &r.discovery
 		}
@@ -182,6 +188,13 @@ func (r *Runtime) ActiveAppID() string {
 	return ""
 }
 
+func (r *Runtime) BindingAppID() string {
+	if bot := r.currentBot(); bot != nil && bot.commandEnabled("bind") {
+		return bot.appID
+	}
+	return ""
+}
+
 func (r *Runtime) ActiveGroups(appID string) map[string]struct{} {
 	if bot := r.currentBot(); bot != nil && bot.appID == appID {
 		return maps.Clone(bot.groups)
@@ -217,6 +230,10 @@ func (r *Runtime) PrepareUpdate(encoded string, input SettingsUpdate, ownerID in
 	}
 	input.Revision = ""
 	legacyRequest := input.ChatSource == ""
+	// An older client may omit the delay. An explicit zero disables progress.
+	if input.ChatProgressDelaySeconds == nil {
+		input.ChatProgressDelaySeconds = previous.ChatProgressDelaySeconds
+	}
 	input.normalize()
 	if !validChatReasoningEffort(input.ChatReasoningEffort) {
 		return "", common.NewMessage("Invalid parameters")
@@ -350,6 +367,10 @@ func validChatReasoningEffort(effort string) bool {
 }
 
 func (s *SettingsUpdate) normalize() {
+	// Ignore obsolete switches in saved settings and older dashboard payloads.
+	s.DisabledCommands = slices.DeleteFunc(slices.Clone(s.DisabledCommands), func(key string) bool {
+		return slices.Contains([]string{"private.menu", "private.balance", "private.checkin", "private.lottery", "private.usage", "private.admission"}, key)
+	})
 	s.AppID = strings.TrimSpace(s.AppID)
 	s.AppSecret = strings.TrimSpace(s.AppSecret)
 	s.Groups = strings.TrimSpace(s.Groups)
@@ -357,6 +378,9 @@ func (s *SettingsUpdate) normalize() {
 	s.AdmissionGroups = strings.TrimSpace(s.AdmissionGroups)
 	s.ChatModel = strings.TrimSpace(s.ChatModel)
 	s.ChatKey = strings.TrimSpace(s.ChatKey)
+	if s.ChatProgressDelaySeconds == nil {
+		s.ChatProgressDelaySeconds = new(defaultChatProgressDelaySeconds)
+	}
 	if s.ChatReasoningEffort == "" {
 		s.ChatReasoningEffort = defaultChatReasoningEffort
 	}
@@ -377,8 +401,13 @@ func (s SettingsUpdate) compile(host, port string) (config, error) {
 		appID: s.AppID, appSecret: s.AppSecret, groups: make(map[string]struct{}),
 		chatModel: s.ChatModel, chatKey: s.ChatKey,
 		chatProtocol: s.ChatProtocol, chatSource: s.ChatSource,
-		chatReasoningEffort: s.ChatReasoningEffort,
-		chatTokenID:         s.ChatTokenID, chatOwnerID: s.ChatOwnerID,
+		chatReasoningEffort:      s.ChatReasoningEffort,
+		chatProgressDelaySeconds: s.ChatProgressDelaySeconds,
+		chatTokenID:              s.ChatTokenID, chatOwnerID: s.ChatOwnerID,
+	}
+	// Leave time for a progress send before the 28-second chat deadline.
+	if delay := s.ChatProgressDelaySeconds; delay != nil && (*delay < 0 || *delay > 25) {
+		return config{}, common.NewMessage("Invalid parameters")
 	}
 	for _, key := range s.DisabledNotifications {
 		switch key {
@@ -393,9 +422,8 @@ func (s SettingsUpdate) compile(host, port string) (config, error) {
 	}
 	for _, key := range s.DisabledCommands {
 		switch key {
-		case "bind", "private.admission", "group.status", "group.models", "group.price", "group.route", "group.diagnose",
-			"group.menu", "group.balance", "group.checkin", "group.lottery", "group.usage",
-			"private.menu", "private.balance", "private.checkin", "private.lottery", "private.usage":
+		case "bind", "group.status", "group.models", "group.price", "group.route", "group.diagnose",
+			"group.menu", "group.balance", "group.checkin", "group.lottery", "group.usage":
 		default:
 			return config{}, common.NewMessage("Invalid parameters")
 		}

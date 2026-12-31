@@ -30,12 +30,9 @@ import {
 } from '@/components/data-table'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
-import {
-  createServerError,
-  requireServerSuccess,
-} from '@/lib/server-error-message'
+import { createServerError } from '@/lib/server-error-message'
 
-import { getUserGroupNames, getUsers, searchUsers } from '../api'
+import { getUsers, searchUsers, userGroupOptionsQuery } from '../api'
 import {
   USER_STATUS,
   getUserStatusOptions,
@@ -113,19 +110,7 @@ export function UsersTable() {
         | undefined
     )?.[0] ?? ''
 
-  const { data: groupsData } = useQuery({
-    queryKey: ['user-group-names'],
-    queryFn: async () => requireServerSuccess(await getUserGroupNames()),
-    staleTime: 5 * 60 * 1000,
-  })
-  const groupOptions = useMemo(
-    () =>
-      (groupsData?.data ?? []).map((group) => ({
-        label: group,
-        value: group,
-      })),
-    [groupsData]
-  )
+  const { data: groupOptions = [] } = useQuery(userGroupOptionsQuery)
 
   const sortParams = useMemo(() => {
     const activeSort = sorting[0]

@@ -45,11 +45,17 @@ WORKDIR /opt/model-detection
 COPY scripts/model-detection/package.json scripts/model-detection/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
+FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a AS animation-media
+COPY scripts/animation-media/sandbox.c /src/sandbox.c
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev libseccomp-dev \
+    && cc -O2 -Wall -Wextra -Werror -o /animation-sandbox /src/sandbox.c -lseccomp
+
 FROM debian:bookworm-slim@sha256:f06537653ac770703bc45b4b113475bd402f451e85223f0f2837acbf89ab020a
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates tzdata libasan8 wget \
-        ffmpeg bubblewrap util-linux \
+        ffmpeg libseccomp2 util-linux \
         poppler-utils tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/* \
     && update-ca-certificates
@@ -62,6 +68,8 @@ ENV MODEL_DETECTION_CLI_PATH=/opt/model-detection/node_modules/.bin/fpd
 ENV MODEL_DETECTION_UPDATE_DIR=/data/model-detection
 
 COPY --from=builder2 /build/new-api /
+COPY --from=animation-media /animation-sandbox /usr/local/bin/animation-sandbox
+ENV ANIMATION_MEDIA_SANDBOX=/usr/local/bin/animation-sandbox
 COPY LICENSE NOTICE THIRD-PARTY-LICENSES.md /licenses/
 COPY --from=model-detector /usr/local/LICENSE /licenses/Node-LICENSE
 EXPOSE 3000

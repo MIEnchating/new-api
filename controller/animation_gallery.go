@@ -174,6 +174,10 @@ func PublishAnimation(c *gin.Context) {
 	extension, poster, err := prepareAnimationMedia(c.Request.Context(), staging, form.File["video"][0])
 	if err != nil {
 		common.SysError(common.LogText("failed to prepare gallery animation: %v", err))
+		if errors.Is(err, errAnimationMediaUnavailable) {
+			common.ApiErrorT(c, "Gallery video processing is unavailable. Keep this tab open and try again later.")
+			return
+		}
 		common.ApiErrorT(c, "Invalid animation upload.")
 		return
 	}

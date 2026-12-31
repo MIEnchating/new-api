@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -110,13 +111,63 @@ const recentRelayRequestSampleLimit = 5000
 // RelayRequestSample contains only the fields needed for public traffic health.
 // RequestId is used to deduplicate final results and must never be published.
 type RelayRequestSample struct {
-	CreatedAt int64
-	Type      int
-	RequestId string
-	UseTime   int
-	Group     string
-	ModelName string
-	TTFTMs    int64
+	CreatedAt        int64
+	Type             int
+	RequestId        string
+	UseTime          int
+	Group            string
+	ModelName        string
+	TTFTMs           int64
+	CacheReadTokens  int64 `json:"-"`
+	CacheInputTokens int64 `json:"-"`
+}
+
+// Match the usage log's cache share. Missing telemetry is distinct from an
+// explicit zero read, and an explicit normalized input already includes cache.
+type requestHealthMetadata struct {
+	FirstResponseMs int64  `json:"frt"`
+	CacheRead       *int64 `json:"cache_tokens"`
+	Total           *int64 `json:"input_tokens_total"`
+	CacheWrite      *int64 `json:"cache_write_tokens"`
+	Creation        int64  `json:"cache_creation_tokens"`
+	Creation5m      int64  `json:"cache_creation_tokens_5m"`
+	Creation1h      int64  `json:"cache_creation_tokens_1h"`
+	Semantic        string `json:"usage_semantic"`
+	Claude          bool   `json:"claude"`
+	Audio           bool   `json:"audio"`
+	Websocket       bool   `json:"ws"`
+	Admin           struct {
+		Local bool   `json:"local_count_tokens"`
+		Path  string `json:"usage_billing_path"`
+	} `json:"admin_info"`
+}
+
+func (m requestHealthMetadata) cacheTokens(prompt int64) (int64, int64) {
+	if m.CacheRead == nil || *m.CacheRead < 0 || m.Audio || m.Websocket || m.Admin.Local || m.Admin.Path == "local" || strings.HasSuffix(m.Admin.Path, "-estimated") {
+		return 0, 0
+	}
+	read, total := *m.CacheRead, prompt
+	if m.Total != nil {
+		total = *m.Total
+	} else if m.Semantic == "anthropic" || (m.Semantic == "" && (m.Claude || m.Creation5m > 0 || m.Creation1h > 0)) {
+		var write int64
+		if m.CacheWrite != nil {
+			write = *m.CacheWrite
+		} else {
+			if m.Creation5m < 0 || m.Creation1h < 0 || m.Creation5m > math.MaxInt64-m.Creation1h {
+				return 0, 0
+			}
+			write = max(m.Creation, m.Creation5m+m.Creation1h)
+		}
+		if prompt < 0 || write < 0 || read > math.MaxInt64-prompt || write > math.MaxInt64-prompt-read {
+			return 0, 0
+		}
+		total += read + write
+	}
+	if total <= 0 || read > total {
+		return 0, 0
+	}
+	return read, total
 }
 
 // VisitSiteRequestSamples streams the complete window, newest first, so busy
@@ -127,7 +178,7 @@ func VisitSiteRequestSamples(start, end int64, visit func(RelayRequestSample)) e
 		order = clickHouseLogOrder("")
 	}
 	rows, err := applyUserVisibleLogFilter(LOG_DB.Model(&Log{}), "other").
-		Select("created_at", "type", "request_id", "use_time", "group", "model_name", "is_stream", "other").
+		Select("created_at", "type", "request_id", "use_time", "group", "model_name", "is_stream", "other", "prompt_tokens").
 		Where("created_at >= ? AND created_at <= ? AND type IN ? AND request_id <> ''", start, end, []int{LogTypeConsume, LogTypeError}).
 		Where("token_id > 0 OR token_name IS NULL OR token_name <> ?", "Model test").
 		Order(order).
@@ -137,25 +188,26 @@ func VisitSiteRequestSamples(start, end int64, visit func(RelayRequestSample)) e
 	}
 	defer rows.Close()
 
-	// Read log metadata one row at a time and retain only the first-token timing.
+	// Read one row at a time. Never retain the raw log metadata.
 	for rows.Next() {
 		var sample RelayRequestSample
 		var group, modelName sql.NullString
 		var stream sql.NullBool
-		var useTime sql.NullInt64
+		var useTime, prompt sql.NullInt64
 		var other sql.RawBytes
-		if err := rows.Scan(&sample.CreatedAt, &sample.Type, &sample.RequestId, &useTime, &group, &modelName, &stream, &other); err != nil {
+		if err := rows.Scan(&sample.CreatedAt, &sample.Type, &sample.RequestId, &useTime, &group, &modelName, &stream, &other, &prompt); err != nil {
 			return err
 		}
 		sample.Group = group.String
 		sample.ModelName = modelName.String
 		sample.UseTime = int(useTime.Int64)
-		if sample.Type == LogTypeConsume && stream.Bool && len(other) > 0 {
-			var timing struct {
-				FirstResponseMs int64 `json:"frt"`
-			}
-			if common.Unmarshal(other, &timing) == nil && timing.FirstResponseMs > 0 {
-				sample.TTFTMs = timing.FirstResponseMs
+		if sample.Type == LogTypeConsume && len(other) > 0 {
+			var meta requestHealthMetadata
+			if common.Unmarshal(other, &meta) == nil {
+				if stream.Bool && meta.FirstResponseMs > 0 {
+					sample.TTFTMs = meta.FirstResponseMs
+				}
+				sample.CacheReadTokens, sample.CacheInputTokens = meta.cacheTokens(prompt.Int64)
 			}
 		}
 		visit(sample)

@@ -640,6 +640,13 @@ func getSiteRequestStatus(c *gin.Context) {
 		// cross into the bot, even for groups with very little traffic.
 		if modelName, names := qqbot.SelectedStatusGroups(c.Request.Context()); len(names) > 0 {
 			groups := make(map[string]perfmetrics.AvailabilitySummary, len(names))
+			if modelName == "" {
+				for _, name := range names {
+					groups[name] = stats.ByGroup[name].GroupAvailability()
+				}
+				c.JSON(http.StatusOK, gin.H{"success": true, "overall": stats.AvailabilitySummary(), "groups": groups})
+				return
+			}
 			for _, name := range names {
 				groups[name] = stats.ByGroup[name].ModelAvailability(modelName)
 			}
@@ -652,7 +659,7 @@ func getSiteRequestStatus(c *gin.Context) {
 			for _, name := range names {
 				models[name] = selected.ModelAvailability(name)
 			}
-			c.JSON(http.StatusOK, gin.H{"success": true, "groups": gin.H{group: selected.AvailabilitySummary()}, "models": models})
+			c.JSON(http.StatusOK, gin.H{"success": true, "groups": gin.H{group: selected.GroupAvailability()}, "models": models})
 			return
 		}
 		groups := make(map[string]perfmetrics.AvailabilitySummary, len(stats.ByGroup))

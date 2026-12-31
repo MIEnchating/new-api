@@ -48,6 +48,7 @@ func SetRouter(router *gin.Engine, assets WebAssets, bot *qqbot.Runtime) {
 
 func setQQBotRoutes(router *gin.Engine, bot *qqbot.Runtime) {
 	router.POST(qqbot.WebhookPath, middleware.RouteTag("api"), middleware.GlobalAPIRateLimit(), gin.WrapH(bot))
+	router.Match([]string{http.MethodGet, http.MethodHead}, qqbot.StatusCardPath+":filename", middleware.RouteTag("api"), middleware.GlobalAPIRateLimit(), gin.WrapF(bot.ServeStatusCard))
 	settings := controller.QQBotSettings{Runtime: bot}
 	group := router.Group("/api/option/qqbot", middleware.RouteTag("api"), middleware.GlobalAPIRateLimit(), middleware.AccessTokenAudit(), middleware.RootAuth(), middleware.DisableCache())
 	group.GET("", settings.Get)
@@ -60,6 +61,7 @@ func setQQBotRoutes(router *gin.Engine, bot *qqbot.Runtime) {
 	binding := controller.QQBotBinding{Runtime: bot}
 	self := router.Group("/api/user/qqbot", middleware.RouteTag("api"), middleware.GlobalAPIRateLimit(), middleware.AccessTokenAudit(), middleware.UserAuth(), middleware.DisableCache())
 	self.GET("", binding.Get)
+	self.POST("/group-command", middleware.UserCriticalRateLimit("qq-bot-group-command"), binding.GroupCommand)
 	self.POST("", middleware.UserCriticalRateLimit("qq-bot-binding"), binding.Bind)
 	self.DELETE("", middleware.UserCriticalRateLimit("qq-bot-binding"), binding.Unbind)
 }

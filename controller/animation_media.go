@@ -25,11 +25,28 @@ const maxAnimationVideoBytes = 250 << 20
 // Limit concurrent multipart spools and transcodes independently of per-user limits.
 var animationUploads = make(chan struct{}, 2)
 
-// Never run a decoder directly in the gateway's filesystem or network namespace.
-// Only the two pre-created output files are writable. No user filenames or
-// project code are passed to either executable.
+var errAnimationMediaUnavailable = errors.New("gallery media processing unavailable")
+
+// Both launchers isolate untrusted media. The image uses Landlock and seccomp
+// because the container cannot create bubblewrap's nested namespaces.
 func animationMediaTool(ctx context.Context, dir, tool string, args ...string) *exec.Cmd {
-	sandbox := []string{"--as=2147483648", "--cpu=180", "--fsize=4194304", "--nproc=256", "--nofile=128", "--", "bwrap",
+	limits := []string{"--as=2147483648", "--cpu=180", "--fsize=4194304", "--nproc=256", "--nofile=128", "--"}
+	var sandbox []string
+	if launcher := os.Getenv("ANIMATION_MEDIA_SANDBOX"); launcher != "" {
+		sandbox = []string{launcher, tool}
+	} else {
+		sandbox = bubblewrapAnimationTool(dir, tool)
+	}
+	command := append(limits, sandbox...)
+	command = append(command, "-v", "error", "-max_streams", "2")
+	cmd := exec.CommandContext(ctx, "prlimit", append(command, args...)...)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "OPENBLAS_NUM_THREADS=1"}
+	return cmd
+}
+
+func bubblewrapAnimationTool(dir, tool string) []string {
+	sandbox := []string{"bwrap",
 		"--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
 		"--ro-bind", "/usr/lib", "/usr/lib", "--ro-bind-try", "/usr/lib64", "/usr/lib64",
 		"--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64", "--ro-bind-try", "/etc/alternatives", "/etc/alternatives",
@@ -40,10 +57,22 @@ func animationMediaTool(ctx context.Context, dir, tool string, args ...string) *
 			sandbox = append(sandbox, "--bind", filepath.Join(dir, name), "/job/"+name)
 		}
 	}
-	sandbox = append(sandbox, "--", "/tool", "-v", "error", "-max_streams", "2")
-	cmd := exec.CommandContext(ctx, "prlimit", append(sandbox, args...)...)
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "OPENBLAS_NUM_THREADS=1"}
-	return cmd
+	return append(sandbox, "--", "/tool")
+}
+
+func runAnimationMediaTool(ctx context.Context, dir, tool string, args ...string) ([]byte, error) {
+	out, err := animationMediaTool(ctx, dir, tool, args...).Output()
+	if err == nil {
+		return out, nil
+	}
+	// Output captures a bounded stderr excerpt. Never log arbitrary decoder
+	// diagnostics, which can include bytes from the uploaded file.
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	if !ok || exit.ExitCode() < 0 || exit.ExitCode() >= 125 ||
+		bytes.HasPrefix(exit.Stderr, []byte("bwrap:")) || bytes.HasPrefix(exit.Stderr, []byte("prlimit:")) {
+		return nil, fmt.Errorf("%w: %s: %w", errAnimationMediaUnavailable, tool, err)
+	}
+	return nil, err
 }
 
 type animationTrack struct {
@@ -71,7 +100,7 @@ func probeAnimation(ctx context.Context, dir string) (animationMediaInfo, error)
 			Name     string `json:"format_name"`
 		} `json:"format"`
 	}
-	data, err := animationMediaTool(ctx, dir, "ffprobe", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate,channels,sample_rate:format=duration,format_name", "-of", "json", "input").Output()
+	data, err := runAnimationMediaTool(ctx, dir, "ffprobe", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm", "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate,channels,sample_rate:format=duration,format_name", "-of", "json", "input")
 	if err != nil {
 		return info, fmt.Errorf("probe input: %w", err)
 	}
@@ -82,8 +111,8 @@ func probeAnimation(ctx context.Context, dir string) (animationMediaInfo, error)
 	// Streaming WebM from MediaRecorder can omit the segment duration.
 	// Scan only video timestamps, bounded by the 120 s / 60 fps limit.
 	if parsed.Format.Duration == "" && parsed.Format.Name == "matroska,webm" {
-		packets, probeErr := animationMediaTool(ctx, dir, "ffprobe", "-protocol_whitelist", "file", "-format_whitelist", "matroska,webm",
-			"-select_streams", "v:0", "-read_intervals", "%+#7300", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", "input").Output()
+		packets, probeErr := runAnimationMediaTool(ctx, dir, "ffprobe", "-protocol_whitelist", "file", "-format_whitelist", "matroska,webm",
+			"-select_streams", "v:0", "-read_intervals", "%+#7300", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", "input")
 		if probeErr != nil {
 			return info, probeErr
 		}
@@ -183,13 +212,13 @@ func prepareAnimationMedia(parent context.Context, dir string, upload *multipart
 	scale := min(1.0, 854/float64(max(w, h)), 480/float64(min(w, h)))
 	width := 2 * int(math.Round(float64(w)*scale/2))
 	height := 2 * int(math.Round(float64(h)*scale/2))
-	preview := animationMediaTool(ctx, dir, "ffmpeg", "-nostdin", "-y", "-xerror", "-threads", "2", "-filter_threads", "1",
+	_, err = runAnimationMediaTool(ctx, dir, "ffmpeg", "-nostdin", "-y", "-xerror", "-threads", "2", "-filter_threads", "1",
 		"-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm", "-i", "input", "-ss", "0.5",
 		"-map", "0:v:0", "-an", "-t", "4", "-vf", fmt.Sprintf("scale=%d:%d:flags=lanczos,setsar=1", width, height),
 		"-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-maxrate", "2400k", "-bufsize", "3000k", "-fpsmax", "30", "-threads", "1", "-movflags", "+faststart", "hover.mp4",
 		"-ss", "0.5", "-map", "0:v:0", "-an", "-frames:v", "1", "-vf", "scale=480:480:force_original_aspect_ratio=decrease:flags=lanczos", "-q:v", "2", "-threads", "1", "-update", "1", "-f", "image2", "cover.jpg")
-	if err = preview.Run(); err != nil {
-		return "", "", fmt.Errorf("encode preview: %w", err)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: encode preview: %w", errAnimationMediaUnavailable, err)
 	}
 	if stat, err := os.Stat(filepath.Join(dir, "hover.mp4")); err != nil || stat.Size() == 0 || stat.Size() > 4<<20 {
 		return "", "", errors.New("invalid preview")

@@ -64,10 +64,10 @@ func TestRecentRelayRequestSamplesExcludeProbesAcrossDatabases(t *testing.T) {
 			require.NoError(t, VisitSiteRequestSamples(now-1800, now, collect))
 			assert.Empty(t, rows)
 			logs := []Log{
-				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "real", Group: "primary", ModelName: "visible", UseTime: 2, IsStream: true, Other: `{"frt":1137}`},
-				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "failed", Group: "primary", UseTime: 4, IsStream: true, Other: `{"frt":900}`},
+				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "real", Group: "primary", ModelName: "visible", UseTime: 2, IsStream: true, PromptTokens: 100, Other: `{"frt":1137,"cache_tokens":45}`},
+				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "failed", Group: "primary", UseTime: 4, IsStream: true, PromptTokens: 75, Other: `{"frt":900,"cache_tokens":40}`},
 				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "probe", TokenName: "Model test", Group: "primary"},
-				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "named-token", TokenName: "Model test", TokenId: 1, Group: "backup", Other: `{"frt":100}`},
+				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "named-token", TokenName: "Model test", TokenId: 1, Group: "backup", PromptTokens: 25, Other: `{"frt":100,"claude":true,"cache_tokens":0,"cache_write_tokens":25}`},
 				{CreatedAt: now - 61, Type: LogTypeConsume, RequestId: "missing", IsStream: true, Other: `{"frt":-1000}`},
 				{CreatedAt: now - 62, Type: LogTypeConsume, RequestId: "invalid", IsStream: true, Other: `{"frt":"bad"}`},
 				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "retry", Other: `{"user_visible":false}`},
@@ -79,9 +79,9 @@ func TestRecentRelayRequestSamplesExcludeProbesAcrossDatabases(t *testing.T) {
 			require.NoError(t, db.Create(&logs).Error)
 			require.NoError(t, VisitSiteRequestSamples(now-1800, now, collect))
 			assert.Equal(t, []RelayRequestSample{
-				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "named-token", Group: "backup"},
+				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "named-token", Group: "backup", CacheInputTokens: 50},
 				{CreatedAt: now - 60, Type: LogTypeError, RequestId: "failed", Group: "primary", UseTime: 4},
-				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "real", Group: "primary", ModelName: "visible", UseTime: 2, TTFTMs: 1137},
+				{CreatedAt: now - 60, Type: LogTypeConsume, RequestId: "real", Group: "primary", ModelName: "visible", UseTime: 2, TTFTMs: 1137, CacheReadTokens: 45, CacheInputTokens: 100},
 				{CreatedAt: now - 61, Type: LogTypeConsume, RequestId: "missing"},
 				{CreatedAt: now - 62, Type: LogTypeConsume, RequestId: "invalid"},
 			}, rows)
@@ -96,6 +96,30 @@ func TestRecentRelayRequestSamplesExcludeProbesAcrossDatabases(t *testing.T) {
 			require.NoError(t, VisitSiteRequestSamples(now-1800, now, collect))
 			require.Len(t, rows, 5006)
 			assert.Equal(t, "boundary", rows[len(rows)-1].RequestId)
+		})
+	}
+}
+
+func TestRequestHealthCacheReadShareInputs(t *testing.T) {
+	for _, tc := range []struct {
+		name, other string
+		read, total int64
+	}{
+		{"explicit input already inclusive", `{"cache_tokens":60,"input_tokens_total":100,"claude":true,"cache_write_tokens":20}`, 60, 100},
+		{"split writes counted once", `{"cache_tokens":80,"cache_creation_tokens":40,"cache_creation_tokens_5m":10,"cache_creation_tokens_1h":30}`, 80, 150},
+		{"missing read", `{"input_tokens_total":100}`, 0, 0},
+		{"local estimate", `{"cache_tokens":1,"admin_info":{"local_count_tokens":true}}`, 0, 0},
+		{"estimated usage", `{"cache_tokens":10,"admin_info":{"usage_billing_path":"billing-usage-openai-estimated"}}`, 0, 0},
+		{"read above input", `{"cache_tokens":31}`, 0, 0},
+		{"inconsistent total", `{"cache_tokens":1,"input_tokens_total":0}`, 0, 0},
+		{"overflow", `{"claude":true,"cache_tokens":1,"cache_write_tokens":9223372036854775807}`, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var meta requestHealthMetadata
+			require.NoError(t, common.UnmarshalJsonStr(tc.other, &meta))
+			read, total := meta.cacheTokens(30)
+			assert.Equal(t, tc.read, read)
+			assert.Equal(t, tc.total, total)
 		})
 	}
 }

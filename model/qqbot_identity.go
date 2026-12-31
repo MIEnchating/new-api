@@ -2,9 +2,11 @@ package model
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
-	"strconv"
+	"errors"
 	"strings"
 	"time"
 
@@ -14,114 +16,171 @@ import (
 
 const (
 	QQBotIdentityProvider = "qq_bot"
-	qqBotBindingPurpose   = "qq_bot_bind"
-	qqBotGroupBindPurpose = "qq_bot_group_bind"
 	qqBotGroupProvider    = "qqbotg-"
-	qqBotTargetBind       = "qq_bot_target_bind"
-	qqBotGroupChallenge   = "qq_bot_group_challenge"
-	qqBotGroupReceipt     = "qq_bot_group_receipt"
+	qqBotWebChallenge     = "qq_bot_web_challenge"
+	qqBotWebReceipt       = "qq_bot_web_receipt"
 )
 
-type qqBotTargetBinding struct {
-	PrivateSubject string
+type qqBotWebLink struct {
+	UserVersion    int64
+	SessionVersion int64
 	GroupID        string
-	MemberSubject  string
-	AccountHash    string
+	AppID          string
 }
 
-// BeginQQBotBinding never looks an account up from chat. The selector is
-// matched against the reauthenticated account when the website confirms it.
-func BeginQQBotBinding(appID, privateID, account string, group bool) (string, error) {
-	binding := qqBotTargetBinding{
-		PrivateSubject: qqBotIdentitySubject(appID, privateID),
-		AccountHash:    authFlowTokenHash("qq-bot-account:" + account),
+// All dashboard writes lock the account before touching its flows or claims.
+// SQLite needs a write first so simultaneous readers don't upgrade to writers.
+func withQQBotSession(identity AuthSessionIdentity, action func(*gorm.DB) error) error {
+	if _, pat := ParseAccessTokenSessionID(identity.SessionID); pat || identity.UserID <= 0 || identity.SessionID == "" {
+		return ErrAuthFlowInvalid
 	}
-	purpose, ttl := qqBotTargetBind, 15*time.Minute
-	if group {
-		purpose, ttl = qqBotGroupChallenge, 5*time.Minute
-	}
-	return createQQBotTargetFlow(DB, appID, purpose, binding, time.Now().Add(ttl))
-}
-
-func createQQBotTargetFlow(tx *gorm.DB, appID, purpose string, binding qqBotTargetBinding, expiry time.Time) (string, error) {
-	payload, err := common.Marshal(binding)
-	if err != nil {
-		return "", err
-	}
-	token, _, err := createAuthFlowWithTx(tx, AuthFlowCreate{
-		Purpose: purpose, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
-		Payload: string(payload), ExpiresAt: expiry,
-	})
-	return token, err
-}
-
-// QQBotGroupBindingReceipt records the signed group sender. The receipt
-// requires confirmation from the private sender before it can create a web code.
-func QQBotGroupBindingReceipt(reference, appID, groupID, memberID string) (string, error) {
-	flow, err := GetAuthFlow(reference, AuthFlowMatch{
-		Purpose: qqBotGroupChallenge, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
-	})
-	if err != nil {
-		return "", err
-	}
-	var binding qqBotTargetBinding
-	if err := common.UnmarshalJsonStr(flow.Payload, &binding); err != nil {
-		return "", err
-	}
-	binding.GroupID = groupID
-	binding.MemberSubject = qqBotIdentitySubject(appID, groupID+"\x00"+memberID)
-	return createQQBotTargetFlow(DB, appID, qqBotGroupReceipt, binding, flow.ExpiresAt)
-}
-
-func ConfirmQQBotGroupBindingReceipt(receipt, appID, privateID string, groups map[string]struct{}) (string, error) {
-	var code string
-	_, err := ConsumeAuthFlowWithAction(receipt, AuthFlowMatch{
-		Purpose: qqBotGroupReceipt, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
-	}, func(tx *gorm.DB, flow *AuthFlow) error {
-		var binding qqBotTargetBinding
-		if common.UnmarshalJsonStr(flow.Payload, &binding) != nil ||
-			binding.PrivateSubject != qqBotIdentitySubject(appID, privateID) {
-			return ErrAuthFlowInvalid
-		}
-		if _, allowed := groups[binding.GroupID]; !allowed {
-			return ErrAuthFlowInvalid
-		}
-		var err error
-		code, err = createQQBotTargetFlow(tx, appID, qqBotTargetBind, binding, time.Now().Add(15*time.Minute))
-		return err
-	})
-	return code, err
-}
-
-func BindQQBotTargetIdentity(token, appID string, identity AuthSessionIdentity, groups map[string]struct{}) error {
-	_, err := ConsumeAuthFlowWithAction(token, AuthFlowMatch{
-		Purpose: qqBotTargetBind, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
-	}, func(tx *gorm.DB, flow *AuthFlow) error {
-		var binding qqBotTargetBinding
-		if common.UnmarshalJsonStr(flow.Payload, &binding) != nil {
-			return ErrAuthFlowInvalid
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+			if err := tx.Model(&UserSession{}).Where("sid = ? AND user_id = ?", identity.SessionID, identity.UserID).
+				UpdateColumn("version", gorm.Expr("version")).Error; err != nil {
+				return err
+			}
 		}
 		if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
 			return err
 		}
-		var user User
-		if err := tx.Select("username").First(&user, identity.UserID).Error; err != nil {
+		return action(tx)
+	})
+}
+
+// The caller holds the user lock. Select candidate IDs without locking a
+// secondary index range: InnoDB gap locks on an empty range can otherwise
+// deadlock concurrent inserts for unrelated accounts.
+func revokeQQBotFlows(tx, pending *gorm.DB, now time.Time) error {
+	var ids []int64
+	if err := pending.Model(&AuthFlow{}).Where("consumed_at IS NULL AND expires_at > ?", now).
+		Order("id").Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return tx.Model(&AuthFlow{}).Where("id IN ? AND consumed_at IS NULL", ids).Update("consumed_at", now).Error
+}
+
+// StartQQBotGroupLink issues a public challenge, never a binding credential.
+// Replacing it also retires any pending receipt from this dashboard session.
+func StartQQBotGroupLink(appID string, identity AuthSessionIdentity) (string, error) {
+	if appID == "" {
+		return "", ErrAuthFlowInvalid
+	}
+	payload, err := common.Marshal(qqBotWebLink{UserVersion: identity.UserAuthVersion, SessionVersion: identity.SessionVersion})
+	if err != nil {
+		return "", err
+	}
+	var token string
+	err = withQQBotSession(identity, func(tx *gorm.DB) error {
+		now := time.Now()
+		pending := tx.Where("user_id = ? AND session_id = ? AND purpose IN ?",
+			identity.UserID, identity.SessionID, []string{qqBotWebChallenge, qqBotWebReceipt})
+		if err := revokeQQBotFlows(tx, pending, now); err != nil {
 			return err
 		}
-		if !flow.ExpiresAt.After(time.Now()) ||
-			(binding.AccountHash != authFlowTokenHash("qq-bot-account:id:"+strconv.Itoa(identity.UserID)) &&
-				binding.AccountHash != authFlowTokenHash("qq-bot-account:name:"+strings.TrimSpace(user.Username))) {
-			return ErrAuthFlowInvalid
-		}
-		if binding.GroupID == "" {
-			return ClaimExternalIdentityWithTx(tx, QQBotIdentityProvider, binding.PrivateSubject, identity.UserID)
-		}
-		if _, allowed := groups[binding.GroupID]; !allowed {
-			return ErrAuthFlowInvalid
-		}
-		return ClaimExternalIdentityWithTx(tx, qqBotGroupIdentityProvider(appID, binding.GroupID), binding.MemberSubject, identity.UserID)
+		var err error
+		token, _, err = createAuthFlowWithTx(tx, AuthFlowCreate{
+			Purpose: qqBotWebChallenge, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
+			UserId: identity.UserID, SessionId: identity.SessionID, Payload: string(payload), ExpiresAt: now.Add(5 * time.Minute),
+		})
+		return err
 	})
-	return err
+	return token, err
+}
+
+// Only a signed QQ group event supplies the sender. A second sender cannot
+// replace that identity or obtain another receipt for the same challenge.
+func ReceiveQQBotGroupLink(token, appID, groupID, memberID string) (string, error) {
+	if appID == "" || groupID == "" || memberID == "" {
+		return "", ErrAuthFlowInvalid
+	}
+	match := AuthFlowMatch{
+		Purpose: qqBotWebChallenge, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
+	}
+	flow, err := GetAuthFlow(token, match)
+	if err != nil {
+		return "", err
+	}
+	var link qqBotWebLink
+	if common.UnmarshalJsonStr(flow.Payload, &link) != nil || flow.UserId <= 0 || flow.SessionId == "" {
+		return "", ErrAuthFlowInvalid
+	}
+	link.GroupID = groupID
+	link.AppID = appID
+	// Key the receipt by the app- and group-scoped member so unlinking
+	// can revoke outstanding receipts even if issued to another account.
+	subject := qqBotIdentitySubject(appID, groupID+"\x00"+memberID)
+	payload, err := common.Marshal(link)
+	if err != nil {
+		return "", err
+	}
+	var random [AuthFlowTokenBytes]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", err
+	}
+	receipt := base64.RawURLEncoding.EncodeToString(random[:])
+	// Rotate the token in place. Regeneration and unbinding invalidate this
+	// same row even when they race with the signed group event.
+	result := applyAuthFlowMatch(DB.Model(&AuthFlow{}), token, match).
+		Where("id = ? AND consumed_at IS NULL AND expires_at > ?", flow.Id, time.Now()).
+		Updates(map[string]any{"token_hash": authFlowTokenHash(receipt), "purpose": qqBotWebReceipt, "payload": string(payload), "provider": subject})
+	if result.Error != nil {
+		return "", result.Error
+	}
+	if result.RowsAffected != 1 {
+		return "", ErrAuthFlowInvalid
+	}
+	return receipt, nil
+}
+
+func ConfirmQQBotGroupLink(receipt, appID string, identity AuthSessionIdentity, groups map[string]struct{}) error {
+	if appID == "" || identity.UserID <= 0 || identity.SessionID == "" {
+		return ErrAuthFlowInvalid
+	}
+	match := AuthFlowMatch{
+		Purpose: qqBotWebReceipt, Intent: AuthFlowIntentBind,
+		UserId: identity.UserID, SessionId: identity.SessionID,
+	}
+	flow, err := GetAuthFlow(receipt, match)
+	if err != nil {
+		return err
+	}
+	var link qqBotWebLink
+	if flow.SessionId != identity.SessionID || common.UnmarshalJsonStr(flow.Payload, &link) != nil || link.AppID != appID || flow.Provider == "" ||
+		link.SessionVersion != identity.SessionVersion || link.UserVersion != identity.UserAuthVersion {
+		return ErrAuthFlowInvalid
+	}
+	if _, ok := groups[link.GroupID]; !ok {
+		return ErrAuthFlowInvalid
+	}
+	match.Provider = flow.Provider
+	var conflict error
+	err = withQQBotSession(identity, func(tx *gorm.DB) error {
+		now := time.Now()
+		result := applyAuthFlowMatch(tx.Model(&AuthFlow{}), receipt, match).
+			Where("id = ? AND consumed_at IS NULL AND expires_at > ?", flow.Id, now).
+			Update("consumed_at", now)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrAuthFlowInvalid
+		}
+		err := ClaimExternalIdentityWithTx(tx, qqBotGroupIdentityProvider(appID, link.GroupID), flow.Provider, identity.UserID)
+		// A losing receipt must not become usable after the winner unlinks.
+		if errors.Is(err, ErrExternalIdentityAlreadyClaimed) {
+			conflict = err
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return conflict
 }
 
 type QQBotAdmission struct {
@@ -160,106 +219,70 @@ func qqBotGroupIdentityProvider(appID, groupID string) string {
 	return qqBotGroupProvider + qqBotIdentitySubject(appID, groupID)[:25]
 }
 
-type qqBotGroupBinding struct {
-	GroupID   string
-	Subject   string
-	EmailHash string
+// Group labels are public, non-authorizing references. Never expose QQ OpenIDs,
+// member subjects or administrator-only group remarks in the dashboard.
+func QQBotGroupLabel(appID, groupID string) string {
+	return strings.ToUpper(qqBotIdentitySubject(appID, groupID)[:12])
 }
 
-func CreateQQBotGroupBindingCode(appID, groupID, memberID string, user *User) (string, error) {
-	payload, err := common.Marshal(qqBotGroupBinding{
-		GroupID: groupID, Subject: qqBotIdentitySubject(appID, groupID+"\x00"+memberID),
-		EmailHash: qqBotIdentitySubject(appID, NormalizeEmail(user.Email)),
-	})
-	if err != nil {
-		return "", err
+type QQBotAccountLink struct {
+	ID    int64  `json:"id,string"`
+	Group string `json:"group"`
+}
+
+func QQBotAccountLinks(userID int) ([]QQBotAccountLink, error) {
+	var claims []ExternalIdentityClaim
+	if err := DB.Select("id", "provider").Where("user_id = ? AND (provider = ? OR provider LIKE ?)",
+		userID, QQBotIdentityProvider, qqBotGroupProvider+"%").Order("id").Find(&claims).Error; err != nil {
+		return nil, err
 	}
-	token, _, err := CreateAuthFlow(AuthFlowCreate{
-		Purpose: qqBotGroupBindPurpose, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
-		UserId: user.Id, Payload: string(payload), ExpiresAt: time.Now().Add(5 * time.Minute),
-	})
-	return token, err
+	links := make([]QQBotAccountLink, 0, len(claims))
+	for _, claim := range claims {
+		link := QQBotAccountLink{ID: claim.Id}
+		if hash, ok := strings.CutPrefix(claim.Provider, qqBotGroupProvider); ok && len(hash) >= 12 {
+			link.Group = strings.ToUpper(hash[:12])
+		}
+		links = append(links, link)
+	}
+	return links, nil
 }
 
-func BindQQBotGroupIdentity(token, appID string, identity AuthSessionIdentity, groups map[string]struct{}) error {
-	_, err := ConsumeAuthFlowWithAction(token, AuthFlowMatch{
-		Purpose: qqBotGroupBindPurpose, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind, UserId: identity.UserID,
-	}, func(tx *gorm.DB, flow *AuthFlow) error {
-		var binding qqBotGroupBinding
-		if common.UnmarshalJsonStr(flow.Payload, &binding) != nil {
+func UnbindQQBotIdentity(identity AuthSessionIdentity, bindingID int64) error {
+	if bindingID <= 0 {
+		return ErrAuthFlowInvalid
+	}
+	return withQQBotSession(identity, func(tx *gorm.DB) error {
+		var claim ExternalIdentityClaim
+		err := tx.Select("id", "provider", "subject").Where("id = ? AND user_id = ? AND (provider = ? OR provider LIKE ?)",
+			bindingID, identity.UserID, QQBotIdentityProvider, qqBotGroupProvider+"%").Take(&claim).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrAuthFlowInvalid
 		}
-		if _, allowed := groups[binding.GroupID]; !allowed {
+		if err != nil {
+			return err
+		}
+		if claim.Provider != QQBotIdentityProvider {
+			pending := tx.Where("(user_id = ? AND purpose IN ?) OR (purpose = ? AND provider = ?)",
+				identity.UserID, []string{qqBotWebChallenge, qqBotWebReceipt}, qqBotWebReceipt, claim.Subject)
+			if err := revokeQQBotFlows(tx, pending, time.Now()); err != nil {
+				return err
+			}
+		}
+		result := tx.Where("id = ? AND user_id = ? AND provider = ? AND subject = ?",
+			bindingID, identity.UserID, claim.Provider, claim.Subject).Delete(&ExternalIdentityClaim{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
 			return ErrAuthFlowInvalid
 		}
-		if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
-			return err
-		}
-		var user User
-		if err := tx.Select("email").First(&user, identity.UserID).Error; err != nil {
-			return err
-		}
-		if NormalizeEmail(user.Email) == "" ||
-			qqBotIdentitySubject(appID, NormalizeEmail(user.Email)) != binding.EmailHash ||
-			!flow.ExpiresAt.After(time.Now()) {
-			return ErrAuthFlowInvalid
-		}
-		return ClaimExternalIdentityWithTx(tx, qqBotGroupIdentityProvider(appID, binding.GroupID), binding.Subject, identity.UserID)
+		return nil
 	})
-	return err
-}
-
-func CreateQQBotBindingCode(appID, openID string) (string, error) {
-	token, _, err := CreateAuthFlow(AuthFlowCreate{
-		Purpose: qqBotBindingPurpose, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
-		Payload: qqBotIdentitySubject(appID, openID), ExpiresAt: time.Now().Add(5 * time.Minute),
-	})
-	return token, err
-}
-
-func BindQQBotIdentity(token, appID string, identity AuthSessionIdentity) error {
-	_, err := ConsumeAuthFlowWithAction(token, AuthFlowMatch{
-		Purpose: qqBotBindingPurpose, Provider: qqBotIdentitySubject(appID, ""), Intent: AuthFlowIntentBind,
-	}, func(tx *gorm.DB, flow *AuthFlow) error {
-		if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
-			return err
-		}
-		return ClaimExternalIdentityWithTx(tx, QQBotIdentityProvider, flow.Payload, identity.UserID)
-	})
-	return err
-}
-
-func UnbindQQBotIdentity(identity AuthSessionIdentity) error {
-	return DB.Transaction(func(tx *gorm.DB) error {
-		now := time.Now()
-		if err := tx.Model(&AuthFlow{}).Where("user_id = ? AND purpose = ? AND consumed_at IS NULL AND expires_at > ?",
-			identity.UserID, qqBotGroupBindPurpose, now).Update("consumed_at", now).Error; err != nil {
-			return err
-		}
-		if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
-			return err
-		}
-		return tx.Where("user_id = ? AND (provider = ? OR provider LIKE ?)",
-			identity.UserID, QQBotIdentityProvider, qqBotGroupProvider+"%").Delete(&ExternalIdentityClaim{}).Error
-	})
-}
-
-func HasQQBotIdentity(userID int) (bool, error) {
-	var count int64
-	err := DB.Model(&ExternalIdentityClaim{}).Where("user_id = ? AND (provider = ? OR provider LIKE ?)",
-		userID, QQBotIdentityProvider, qqBotGroupProvider+"%").Count(&count).Error
-	return count != 0, err
-}
-
-func GetQQBotUser(appID, openID string) (*User, error) {
-	return getQQBotUser(QQBotIdentityProvider, qqBotIdentitySubject(appID, openID))
 }
 
 func GetQQBotGroupUser(appID, groupID, memberID string) (*User, error) {
-	return getQQBotUser(qqBotGroupIdentityProvider(appID, groupID), qqBotIdentitySubject(appID, groupID+"\x00"+memberID))
-}
-
-func getQQBotUser(provider, subject string) (*User, error) {
+	provider := qqBotGroupIdentityProvider(appID, groupID)
+	subject := qqBotIdentitySubject(appID, groupID+"\x00"+memberID)
 	var claim ExternalIdentityClaim
 	if err := DB.Select("user_id").Where("provider = ? AND subject = ?", provider, subject).Take(&claim).Error; err != nil {
 		return nil, err

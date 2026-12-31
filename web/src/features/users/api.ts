@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { queryOptions } from '@tanstack/react-query'
 import type { AxiosRequestConfig } from 'axios'
 
 import type { PermissionCatalog } from '@/lib/admin-permissions'
@@ -72,6 +73,14 @@ export async function getUsers(
 export function getUserGroupNames(): Promise<ApiResponse<string[]>> {
   return api.get('/api/user/group_names').then((res) => res.data)
 }
+
+export const userGroupOptionsQuery = queryOptions({
+  queryKey: ['user-group-names'],
+  queryFn: async () => requireServerSuccess(await getUserGroupNames()),
+  staleTime: 5 * 60 * 1000,
+  select: ({ data }) =>
+    (data ?? []).map((group) => ({ label: group, value: group })),
+})
 
 /**
  * Search users by keyword or group
@@ -208,14 +217,6 @@ export async function resetUserTwoFA(
     undefined,
     securityProofConfig(proofToken)
   )
-  return res.data
-}
-
-/**
- * Get all available groups
- */
-export async function getGroups(): Promise<ApiResponse<string[]>> {
-  const res = await api.get('/api/group/')
   return res.data
 }
 

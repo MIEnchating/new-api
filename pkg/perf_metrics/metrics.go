@@ -997,16 +997,18 @@ func QueryRecentRequestStatus() (RecentRequestStats, error) {
 }
 
 type requestStatusAccumulator struct {
-	now   int64
-	stats RecentRequestStats
-	seen  map[string]struct{}
+	now         int64
+	stats       RecentRequestStats
+	seen        map[string]struct{}
+	cacheGroups []string
 }
 
 func newRequestStatusAccumulator(now int64) *requestStatusAccumulator {
 	return &requestStatusAccumulator{
-		now:   now,
-		stats: RecentRequestStats{ByGroup: make(map[string]RecentRequestStats)},
-		seen:  make(map[string]struct{}),
+		now:         now,
+		stats:       RecentRequestStats{ByGroup: make(map[string]RecentRequestStats)},
+		seen:        make(map[string]struct{}),
+		cacheGroups: perf_metrics_setting.GetCacheMonitorGroups(),
 	}
 }
 
@@ -1014,18 +1016,81 @@ func (stats RecentRequestStats) AvailabilitySummary() AvailabilitySummary {
 	return AvailabilitySummary{
 		HasData:     stats.ThirtyMinutes.HasData,
 		SuccessRate: math.Round(stats.ThirtyMinutes.SuccessRate*10) / 10,
-		Minutes:     stats.minutes,
+		Minutes:     stats.availability.minutes.states(),
 	}
+}
+
+// GroupAvailability includes response and cache metrics only for the
+// guest-catalog selection passed by the bot, never for the public overview.
+func (stats RecentRequestStats) GroupAvailability() AvailabilitySummary {
+	return stats.availability.summary()
 }
 
 // ModelAvailability projects a single exact catalog name. Raw names in the log
 // and the underlying counters are never published as a list.
 func (stats RecentRequestStats) ModelAvailability(name string) AvailabilitySummary {
-	m := stats.byModel[name]
-	if m.total == 0 {
+	return stats.byModel[name].summary()
+}
+
+func (window *availabilityWindow) summary() AvailabilitySummary {
+	if window == nil || window.total == 0 {
 		return AvailabilitySummary{}
 	}
-	return AvailabilitySummary{HasData: true, SuccessRate: math.Round(float64(m.successful)/float64(m.total)*1000) / 10, Minutes: m.minutes}
+	result := AvailabilitySummary{
+		HasData:     true,
+		SuccessRate: math.Round(float64(window.successful)/float64(window.total)*1000) / 10,
+		Minutes:     window.minutes.states(),
+	}
+	if window.successful > 0 {
+		result.LatencyMs = new(int64(math.Round(window.meanResponseMs)))
+	}
+	if window.cacheInputs > 0 {
+		result.CacheHitRate = new(math.Round(window.cacheReads/window.cacheInputs*1000) / 10)
+	}
+	return result
+}
+
+type availabilityMinutes [30]struct {
+	fast, slow uint32
+	failed     bool
+}
+
+func (window *availabilityWindow) add(index int, row model.RelayRequestSample) {
+	window.total++
+	bucket := &window.minutes[index]
+	if row.Type != model.LogTypeConsume {
+		bucket.failed = true
+		return
+	}
+	window.successful++
+	// Match the grid and average to first response, using full duration only
+	// when no first-token timing was recorded.
+	responseMs := float64(row.TTFTMs)
+	if responseMs <= 0 {
+		responseMs = float64(max(0, row.UseTime)) * 1000
+	}
+	window.meanResponseMs += (responseMs - window.meanResponseMs) / float64(window.successful)
+	if responseMs >= 12_000 {
+		bucket.slow++
+	} else {
+		bucket.fast++
+	}
+	window.cacheReads += float64(row.CacheReadTokens)
+	window.cacheInputs += float64(row.CacheInputTokens)
+}
+
+func (minutes *availabilityMinutes) states() (states [30]uint8) {
+	for i, bucket := range minutes {
+		switch {
+		case bucket.failed:
+			states[i] = MinuteFailed
+		case bucket.slow > 0 && bucket.slow >= bucket.fast:
+			states[i] = MinuteSlow
+		case bucket.fast > 0:
+			states[i] = MinuteSuccess
+		}
+	}
+	return states
 }
 
 func (a *requestStatusAccumulator) add(row model.RelayRequestSample) {
@@ -1039,35 +1104,30 @@ func (a *requestStatusAccumulator) add(row model.RelayRequestSample) {
 		group = "default"
 	}
 	groupStats := a.stats.ByGroup[group]
-	// Aggregate the entire window before applying the website's sample cap.
-	// Give failures precedence over slow successes within each minute.
-	state := uint8(MinuteSuccess)
-	if row.Type != model.LogTypeConsume {
-		state = MinuteFailed
-	} else if row.UseTime >= 10 {
-		state = MinuteSlow
+	if len(a.cacheGroups) > 0 && !slices.Contains(a.cacheGroups, group) {
+		row.CacheReadTokens, row.CacheInputTokens = 0, 0
 	}
-	minute := max(0, len(groupStats.minutes)-1-int((a.now-row.CreatedAt)/60))
+	// Aggregate the entire window before applying the website's sample cap.
+	minute := max(0, len(groupStats.availability.minutes)-1-int((a.now-row.CreatedAt)/60))
 	for _, target := range []*RecentRequestStats{&a.stats, &groupStats} {
-		if minute < len(target.minutes) {
-			target.minutes[minute] = max(target.minutes[minute], state)
+		if minute < len(target.availability.minutes) {
+			target.availability.add(minute, row)
 		}
 		target.ThirtyMinutes.addRequest(row)
 		if row.CreatedAt >= a.now-5*60 {
 			target.FiveMinutes.addRequest(row)
 		}
 	}
-	if row.ModelName != "" && minute < len(groupStats.minutes) {
+	if row.ModelName != "" && minute < len(groupStats.availability.minutes) {
 		if groupStats.byModel == nil {
-			groupStats.byModel = make(map[string]modelAvailability)
+			groupStats.byModel = make(map[string]*availabilityWindow)
 		}
 		m := groupStats.byModel[row.ModelName]
-		m.minutes[minute] = max(m.minutes[minute], state)
-		m.total++
-		if row.Type == model.LogTypeConsume {
-			m.successful++
+		if m == nil {
+			m = &availabilityWindow{}
+			groupStats.byModel[row.ModelName] = m
 		}
-		groupStats.byModel[row.ModelName] = m
+		m.add(minute, row)
 	}
 	if len(groupStats.Samples) < 288 {
 		groupStats.Samples = append(groupStats.Samples, RequestSample{

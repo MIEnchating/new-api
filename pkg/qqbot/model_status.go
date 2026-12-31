@@ -114,11 +114,6 @@ func (b *Bot) modelStatus(ctx context.Context, catalog sitePricing, matches []st
 	if !status.Success {
 		return groupAnswer(botText(i18n.MsgQQBotSiteQueryUnavailable))
 	}
-	hourly, err := b.queryHealth(ctx, groups, model)
-	if err != nil {
-		hourly = nil
-	}
-
 	// Rank only the selected model's recent results. Missing observations
 	// sort after measured values, including a measured 0% availability.
 	slices.SortFunc(groups, func(a, b string) int {
@@ -132,15 +127,16 @@ func (b *Bot) modelStatus(ctx context.Context, catalog sitePricing, matches []st
 		if left.SuccessRate != right.SuccessRate {
 			return cmp.Compare(right.SuccessRate, left.SuccessRate)
 		}
-		x, xok := hourly[a]
-		y, yok := hourly[b]
-		if xok != yok {
-			if xok {
-				return -1
+		if left.LatencyMs == nil || right.LatencyMs == nil {
+			if left.LatencyMs == right.LatencyMs {
+				return strings.Compare(a, b)
 			}
-			return 1
+			if left.LatencyMs == nil {
+				return 1
+			}
+			return -1
 		}
-		return cmp.Or(cmp.Compare(x.LatencyMs, y.LatencyMs), strings.Compare(a, b))
+		return cmp.Or(cmp.Compare(*left.LatencyMs, *right.LatencyMs), strings.Compare(a, b))
 	})
 	first := groups[0]
 	caption := qqLabel(model) + " · " + botText(i18n.MsgQQBotStatusWindow)
@@ -165,23 +161,24 @@ func (b *Bot) modelStatus(ctx context.Context, catalog sitePricing, matches []st
 	lines := []string{caption}
 	var rows []statusGroup
 	for _, name := range groups[start:min(start+statusRowsPerPage, len(groups))] {
-		row := statusRow(name, status.Groups[name], hourly)
+		row := statusRow(name, status.Groups[name])
 		rows = append(rows, row)
 		lines = append(lines, row.summary())
 	}
 	msg := groupAnswer(strings.Join(lines, "\n"))
 	msg.turn = chatTurn{question: "模型状态 " + model, answer: caption, subject: statusSubject{model: model, page: page}}
+	var err error
 	if len(groups) == 1 {
 		row := rows[0]
 		row.detail = botText(i18n.MsgQQBotTargetGroup, map[string]any{"Group": first})
 		row.name = model
-		msg.image, err = renderGroupStatusCard(b.now(), row, row.latency)
+		msg.image, err = renderGroupStatusCard(b.now(), row)
 	} else {
 		msg.image, err = renderStatusCard(b.now(), rows, nil, model)
 	}
 	if err != nil {
 		msg.image = nil
 	}
-	msg.filename, msg.caption = "status.png", caption
+	msg.filename, msg.caption = statusCardFilename, withSiteLink(caption, "site-status")
 	return msg
 }

@@ -17,9 +17,9 @@ type chatTool struct {
 // No handler accepts a URL, query, account ID, QQ identity or arbitrary command.
 var chatTools = []chatTool{
 	{"lookup_error", "diagnose", "", "重新核对提问者在本群最近主动提供的本站请求 ID。没有提供时请提示发送「查错 请求ID」。"},
-	{"group_status", "status", "group", "查询指定公开分组及组内各模型的近 30 分钟可用率、本小时平均延迟和缓存命中率。"},
-	{"all_groups_status", "status", "", "用户要查看有哪些分组、哪些分组能用或比较各分组时，查询公开分组近 30 分钟可用率、本小时平均延迟和缓存命中率。"},
-	{"model_groups_status", "status", "model", "按用户给出的模型名或版本简称比较各公开分组近 30 分钟可用率、本小时平均延迟和缓存命中率。询问某个模型在哪个分组最稳定时用此工具。"},
+	{"group_status", "status", "group", "查询指定公开分组及组内各模型的近 30 分钟的可用率、平均延迟和缓存命中率。"},
+	{"all_groups_status", "status", "", "用户要查看有哪些分组、哪些分组能用或比较各分组时，查询公开分组近 30 分钟的可用率、平均延迟和缓存命中率。"},
+	{"model_groups_status", "status", "model", "按用户给出的模型名或版本简称比较各公开分组近 30 分钟的可用率、平均延迟和缓存命中率。询问某个模型在哪个分组最稳定时用此工具。"},
 }
 
 var metricName = regexp.MustCompile(`^[\p{L}\p{N}._/+:()（）@ -]{1,128}$`)
@@ -31,7 +31,7 @@ func publicMetricName(name string) bool {
 func (b *Bot) toolDefinitions() []map[string]any {
 	var tools []map[string]any
 	for _, tool := range chatTools {
-		if !b.commandEnabled(false, tool.command) {
+		if !b.commandEnabled(tool.command) {
 			continue
 		}
 		properties := map[string]any{}
@@ -73,7 +73,7 @@ func (b *Bot) executeChatTool(ctx context.Context, event groupMessage, call chat
 		return botMessage{}, errUnsupportedQuestion
 	}
 	tool := chatTools[idx]
-	if !b.commandEnabled(false, tool.command) {
+	if !b.commandEnabled(tool.command) {
 		return botMessage{}, errUnsupportedQuestion
 	}
 	var args map[string]string

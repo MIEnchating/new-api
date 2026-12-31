@@ -97,20 +97,19 @@ export function hasAnimationSource(source: string) {
 // Only the final instruction changes, including when continuing a partial file.
 function recoveryRequest(request: ChatCompletionRequest, compact: boolean) {
   const last = request.messages.at(-1)
-  if (last?.role !== 'user' || typeof last.content !== 'string') return request
+  if (last?.role !== 'user') return request
   const instruction = compact
     ? 'The last request exhausted its entire output budget without producing code. Start coding immediately. Use the simplest complete implementation of the chosen design, with only the indispensable helpers. Avoid alternative designs, long comments and optional embellishments.'
     : 'Start coding immediately. Aim for a compact implementation in about 100 concise lines. Use procedural loops and shared helpers instead of repeated literals. Finish all required blocks before adding details.'
+  const guidance = `${instruction} Keep the requested file format, timing, renderer, motion and sound cues.`
+  const content =
+    typeof last.content === 'string'
+      ? `${last.content}\n${guidance}`
+      : [...last.content, { type: 'text' as const, text: guidance }]
   return {
     ...request,
     reasoning_effort: 'low',
-    messages: [
-      ...request.messages.slice(0, -1),
-      {
-        ...last,
-        content: `${last.content}\n${instruction} Keep the requested file format, timing, renderer, motion and sound cues.`,
-      },
-    ],
+    messages: [...request.messages.slice(0, -1), { ...last, content }],
   }
 }
 

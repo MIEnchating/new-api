@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+
 import { useQuery } from '@tanstack/react-query'
 import {
   Clapperboard,
@@ -28,6 +29,7 @@ import {
   PencilLine,
   RotateCcw,
 } from 'lucide-react'
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -57,11 +59,13 @@ import {
 } from './components/animation-settings'
 import { GenerationProgress } from './components/generation-progress'
 import { PublishDialog } from './components/publish-dialog'
+import { ReferencePicker } from './components/reference-picker'
 import { StudioGuide } from './components/studio-guide'
 import { StudioPlayer } from './components/studio-player'
 import { StudioStoryboard } from './components/studio-storyboard'
 import {
   ADAPTIVE_THINKING_REQUIRED,
+  CLAUDE_CODE_ONLY,
   animationProtocolForModel,
   useAnimationGeneration,
 } from './hooks/use-animation-generation'
@@ -82,7 +86,8 @@ export function VideoStudio({
 }) {
   const { t, i18n } = useTranslation()
   const stacked = useMediaQuery('(width < 64rem)')
-  const { state, update, generate } = useAnimationGeneration(userId)
+  const { state, update, generate, addReferences } =
+    useAnimationGeneration(userId)
   const {
     selectedGroup,
     selectedModel,
@@ -102,6 +107,8 @@ export function VideoStudio({
   const program = work?.program ?? null
   const editing = revision !== null && work !== null
   const instruction = editing ? revision : prompt
+  const groupTrigger = useRef<HTMLButtonElement>(null)
+  const restrictedGroup = failure?.message === CLAUDE_CODE_ONLY
   const showFailure = !!failure && !work
   const player = useVideoPreview(program, isGenerating || showFailure)
   const {
@@ -156,6 +163,7 @@ export function VideoStudio({
   const retry =
     failure &&
     failure.request.instruction === instruction.trim() &&
+    failure.request.references === state.references &&
     failure.request.previous === previous &&
     failure.request.group === effectiveGroup &&
     failure.request.model === effectiveModel &&
@@ -174,7 +182,8 @@ export function VideoStudio({
           ? ''
           : t(failure.message),
         failure.status,
-        [failure.filename, failure.position].filter(Boolean).join(':'),
+        !restrictedGroup &&
+          [failure.filename, failure.position].filter(Boolean).join(':'),
       ]
         .filter(Boolean)
         .join(' · ')
@@ -183,11 +192,13 @@ export function VideoStudio({
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const failureDetails = failure && (
     <span className='text-muted-foreground flex min-w-0 flex-col gap-1 text-xs tabular-nums'>
-      <span>
-        {t('Reasoning')} {formatNumber(received.reasoning, locale)}{' '}
-        {t('characters')} · {t('Code')} {formatNumber(received.content, locale)}{' '}
-        {t('characters')}
-      </span>
+      {!restrictedGroup && (
+        <span>
+          {t('Reasoning')} {formatNumber(received.reasoning, locale)}{' '}
+          {t('characters')} · {t('Code')}{' '}
+          {formatNumber(received.content, locale)} {t('characters')}
+        </span>
+      )}
       {retry?.retriesExhausted && (
         <span>
           {t(
@@ -209,8 +220,14 @@ export function VideoStudio({
     repairScene?: typeof player.failedScene,
     reviewIndex?: number
   ) => {
+    if (restrictedGroup) {
+      groupTrigger.current?.click()
+      return
+    }
     if (
-      (!repairScene && reviewIndex === undefined && !instruction.trim()) ||
+      (!repairScene &&
+        reviewIndex === undefined &&
+        (!instruction.trim() || state.readingReferences)) ||
       !effectiveModel ||
       !effectiveGroup ||
       isGenerating ||
@@ -234,6 +251,10 @@ export function VideoStudio({
         stream: true,
         max_tokens: animationOutputLimit(effectiveModel, effectiveProtocol),
         reasoning_effort: effort,
+        references:
+          repairScene || reviewIndex !== undefined
+            ? undefined
+            : state.references,
         instruction: repairScene
           ? 'Fix the failed scene without changing the other files.'
           : instruction.trim(),
@@ -258,10 +279,14 @@ export function VideoStudio({
 
   const loadingModels = groupsQuery.isLoading || modelsQuery.isLoading
   const canGenerate = Boolean(
-    instruction.trim() && effectiveModel && effectiveGroup
+    instruction.trim() &&
+    effectiveModel &&
+    effectiveGroup &&
+    !state.readingReferences
   )
   let submitLabel = editing ? t('Apply changes') : t('Generate preview')
-  if (retryWithDefaults) submitLabel = t('Retry with model defaults')
+  if (restrictedGroup) submitLabel = t('Select group')
+  else if (retryWithDefaults) submitLabel = t('Retry with model defaults')
   else if (retry) {
     submitLabel = t('Retry from {{file}}', { file: retry.filename })
   }
@@ -403,7 +428,21 @@ export function VideoStudio({
                     handleGenerate()
                   }}
                 >
-                  <div className='flex flex-1 flex-col gap-1 max-lg:col-span-full lg:gap-2'>
+                  <div
+                    className='flex min-w-0 flex-1 flex-col gap-1 max-lg:col-span-full lg:gap-2'
+                    onDragOver={(event) => {
+                      if (event.dataTransfer.types.includes('Files')) {
+                        event.preventDefault()
+                      }
+                    }}
+                    onDrop={(event) => {
+                      if (!event.dataTransfer.files.length) return
+                      event.preventDefault()
+                      if (!busy) {
+                        void addReferences([...event.dataTransfer.files])
+                      }
+                    }}
+                  >
                     <label
                       className='text-sm font-medium max-lg:sr-only'
                       htmlFor='video-studio-prompt'
@@ -416,6 +455,11 @@ export function VideoStudio({
                       className='bg-muted/25 ring-border/50 focus-visible:ring-primary/40 field-sizing-fixed h-28 min-h-24 resize-y rounded-xl px-4 py-3 leading-relaxed ring-1 transition-colors lg:min-h-36 lg:flex-1 lg:resize-none'
                       id='video-studio-prompt'
                       disabled={busy}
+                      onPaste={(event) => {
+                        if (!event.clipboardData.files.length) return
+                        event.preventDefault()
+                        void addReferences([...event.clipboardData.files])
+                      }}
                       onChange={(event) => {
                         const value = event.currentTarget.value
                         update(
@@ -432,7 +476,19 @@ export function VideoStudio({
                       rows={3}
                       value={instruction}
                     />
-                    <div className='text-muted-foreground text-xs'>
+                    <ReferencePicker
+                      disabled={busy}
+                      references={state.references}
+                      reading={state.readingReferences}
+                      onAdd={addReferences}
+                      onRemove={(index) =>
+                        update({
+                          references: state.references.filter(
+                            (_, i) => i !== index
+                          ),
+                        })
+                      }
+                    >
                       {editing ? (
                         <span>
                           {t(
@@ -451,7 +507,7 @@ export function VideoStudio({
                           {t('Try an example')}
                         </Button>
                       )}
-                    </div>
+                    </ReferencePicker>
                   </div>
 
                   <div
@@ -463,6 +519,7 @@ export function VideoStudio({
                         {t('Text model')}
                       </span>
                       <ModelGroupSelector
+                        triggerRef={groupTrigger}
                         className='h-9 w-full max-w-none justify-between lg:h-10'
                         disabled={
                           groups.length === 0 || isGenerating || isRendering
@@ -470,7 +527,14 @@ export function VideoStudio({
                         groups={groups}
                         models={models}
                         onGroupChange={(selectedGroup) =>
-                          update({ selectedGroup })
+                          update({
+                            selectedGroup,
+                            failure:
+                              restrictedGroup &&
+                              selectedGroup !== effectiveGroup
+                                ? null
+                                : failure,
+                          })
                         }
                         onModelChange={(selectedModel) =>
                           update({ selectedModel })
@@ -526,7 +590,9 @@ export function VideoStudio({
                   <Button
                     id='studio-generate'
                     className='h-9 w-full gap-2 max-lg:col-span-full lg:h-10'
-                    disabled={!canGenerate || isGenerating || isRendering}
+                    disabled={
+                      busy || (restrictedGroup ? !groups.length : !canGenerate)
+                    }
                     type='submit'
                   >
                     {isGenerating ? (

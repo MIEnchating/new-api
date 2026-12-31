@@ -67,6 +67,7 @@ export type VerificationOperation =
       scope: 'account.binding.bind'
       context: { provider: string; email?: string; code?: string }
     }
+  | { scope: 'qq_bot.account.unbind'; context: { binding_id: string } }
   | { scope: 'account.binding.unbind'; context: { provider_id: number } }
   | { scope: 'admin.user.create'; context: { role: number } }
   | {
@@ -107,6 +108,7 @@ export type VerificationOperation =
         | 'model_detection.cli.update'
         | 'account.binding.bind'
         | 'account.binding.unbind'
+        | 'qq_bot.account.unbind'
         | 'access_token.generate'
         | 'access_token.update'
         | 'access_token.revoke'

@@ -79,7 +79,7 @@ func renderStatusCard(now time.Time, rows []statusGroup, group *statusGroup, mod
 		drawStatusMinutes(img, row.stats.Minutes, timeline, center-16, 16, 4, 34)
 		rate := row.availability()
 		canvas.label(faces.emphasis, rateRight-font.MeasureString(faces.emphasis, rate).Ceil(), center+13, cardInk, rate, true)
-		cache := formatCacheRate(row.cache)
+		cache := formatCacheRate(row.stats.CacheHitRate)
 		canvas.label(faces.body, cacheRight-font.MeasureString(faces.body, cache).Ceil(), center+12, cardMuted, cache, false)
 		canvas.statusBadge(faces.small, badge, center+1, row)
 	}
@@ -111,7 +111,6 @@ func (canvas cardCanvas) statusLegend(face font.Face, x, y int) {
 		{cardGreen, i18n.MsgQQBotStatusSuccess},
 		{cardGold, i18n.MsgQQBotStatusSlow},
 		{cardRed, i18n.MsgQQBotStatusFailure},
-		{cardLine, i18n.MsgQQBotStatusIdle},
 	} {
 		label := botText(item.key)
 		cardPanel(canvas.RGBA, image.Rect(x, y-16, x+15, y-1), item.ink, 4)
@@ -122,7 +121,7 @@ func (canvas cardCanvas) statusLegend(face font.Face, x, y int) {
 
 func drawStatusMinutes(img *image.RGBA, minutes [30]uint8, left, top, step, gap, height int) {
 	for j, state := range minutes {
-		ink := cardLine
+		ink := cardIdle
 		switch state {
 		case perfmetrics.MinuteFailed:
 			ink = cardRed
@@ -139,22 +138,21 @@ func drawStatusMinutes(img *image.RGBA, minutes [30]uint8, left, top, step, gap,
 func (canvas cardCanvas) statusBadge(face font.Face, x, y int, row statusGroup) {
 	key, accent := i18n.MsgQQBotStatusNormal, cardGreen
 	if !row.stats.HasData {
-		key, accent = i18n.MsgQQBotStatusIdle, cardLine
-	} else if row.stats.SuccessRate < 95 {
+		canvas.label(face, x-font.MeasureString(face, "—").Ceil()/2, y+8, cardMuted, "—", false)
+		return
+	}
+	if row.stats.SuccessRate < 95 {
 		key, accent = i18n.MsgQQBotStatusAbnormal, cardRed
 	} else if row.stats.SuccessRate < 99 {
 		key, accent = i18n.MsgQQBotStatusUnstable, cardGold
 	}
 	bg, ink := cardAccent(accent)
-	if !row.stats.HasData {
-		bg, ink = cardRule, cardMuted
-	}
 	label := botText(key)
 	cardPanel(canvas.RGBA, image.Rect(x-50, y-22, x+50, y+22), bg, 14)
 	canvas.label(face, x-font.MeasureString(face, label).Ceil()/2, y+8, ink, label, true)
 }
 
-func renderGroupStatusCard(now time.Time, row statusGroup, latency string) ([]byte, error) {
+func renderGroupStatusCard(now time.Time, row statusGroup) ([]byte, error) {
 	faces, err := newCardFacesWithSizes([4]float64{51, 39, 26, 23})
 	if err != nil {
 		return nil, err
@@ -180,8 +178,8 @@ func renderGroupStatusCard(now time.Time, row statusGroup, latency string) ([]by
 	cardPanel(img, image.Rect(left, 130, right, 274), color.RGBA{241, 245, 253, 255}, 20)
 	for i, metric := range []struct{ key, value string }{
 		{i18n.MsgQQBotStatusGroupRate, row.availability()},
-		{i18n.MsgQQBotStatusCacheColumn, formatCacheRate(row.cache)},
-		{i18n.MsgQQBotStatusGroupLatency, latency},
+		{i18n.MsgQQBotStatusCacheColumn, formatCacheRate(row.stats.CacheHitRate)},
+		{i18n.MsgQQBotStatusGroupLatency, row.latency},
 	} {
 		const col = (right - left) / 3
 		start := left + i*col
@@ -198,7 +196,7 @@ func renderGroupStatusCard(now time.Time, row statusGroup, latency string) ([]by
 		canvas.label(face, center-font.MeasureString(face, metric.value).Ceil()/2, 244, cardInk, metric.value, true)
 	}
 	canvas.label(faces.body, left, 328, cardInk, botText(i18n.MsgQQBotStatusRecent), true)
-	canvas.statusLegend(faces.small, 554, 326)
+	canvas.statusLegend(faces.small, 696, 326)
 	drawStatusMinutes(img, row.stats.Minutes, left, 353, 33, 6, 38)
 	for i := range 4 {
 		tick := local.Add(time.Duration(i*10-30) * time.Minute).Format("15:04")

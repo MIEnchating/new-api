@@ -48,6 +48,9 @@ func (e *qqAPIError) Error() string {
 // QQ API call guide: only change format for media, Markdown or keyboard
 // failures. Expired replies, moderation and rate limits apply to text too.
 func (e *qqAPIError) richFormatRejected() bool {
+	if e.status == http.StatusTooManyRequests || e.status == http.StatusUnauthorized {
+		return false
+	}
 	code := cmp.Or(e.ErrCode, e.Code)
 	if code < 10000000 {
 		// Legacy responses often have no business code.
@@ -199,32 +202,26 @@ func groupAnswer(text string) botMessage {
 
 func (b *Bot) sendMessage(ctx context.Context, event groupMessage, msg botMessage) error {
 	path := "/v2/groups/" + event.GroupID + "/messages"
-	if event.Private {
-		path = "/v2/users/" + event.Author.UserOpenID + "/messages"
-	} else if event.ID != "" {
+	var mention string
+	if event.ID != "" {
 		// QQ handles passive text/media mentions. Only Markdown supports
 		// explicitly tagging the member from the signed group callback.
 		msg.text = compactGroupReply(msg.text)
 		msg.caption = compactGroupReply(msg.caption)
 		msg.markdown = compactGroupReply(msg.markdown)
-		if msg.markdown != "" && groupOpenID.MatchString(event.Author.OpenID) {
-			msg.markdown = `<qqbot-at-user id="` + event.Author.OpenID + `" />` + "\n" + msg.markdown
-		}
-		if msg.caption != "" {
-			msg.caption = "\n" + msg.caption
-		}
-	}
-	var payload map[string]any
-	if len(msg.image) > 0 && !event.Private {
-		info, err := b.uploadGroupImage(ctx, event.GroupID, msg.filename, msg.image)
-		if err != nil {
-			logger.LogWarn(ctx, common.LogText("QQ bot image upload failed: %v", err))
-		} else {
-			payload = map[string]any{"msg_type": 7, "media": map[string]string{"file_info": info}}
-			if msg.caption != "" {
-				payload["content"] = msg.caption
+		if groupOpenID.MatchString(event.Author.OpenID) {
+			mention = `<qqbot-at-user id="` + event.Author.OpenID + `" />`
+			if msg.markdown != "" {
+				msg.markdown = mention + "\n" + msg.markdown
 			}
 		}
+	}
+	card := b.cards.markdown(mention, msg)
+	var payload map[string]any
+	if card != "" {
+		payload = map[string]any{"msg_type": 2, "markdown": map[string]any{"content": card, "force_verify_image_resource": true}}
+	} else if len(msg.image) > 0 {
+		payload = b.groupImagePayload(ctx, event, msg)
 	}
 	if payload == nil && msg.markdown != "" && utf8.RuneCountInString(msg.markdown) <= qqTextLimit {
 		payload = map[string]any{"msg_type": 2, "markdown": map[string]string{"content": msg.markdown}}
@@ -241,6 +238,14 @@ func (b *Bot) sendMessage(ctx context.Context, event groupMessage, msg botMessag
 	}
 	err := b.sendQQMessage(ctx, path, payload, event)
 	failure, ok := errors.AsType[*qqAPIError](err)
+	// A rejected Markdown image can still be delivered as native media.
+	// Reuse the same reply sequence and never retry an ambiguous delivery.
+	if card != "" && ok && ctx.Err() == nil && failure.richFormatRejected() {
+		if media := b.groupImagePayload(ctx, event, msg); media != nil {
+			err = b.sendQQMessage(ctx, path, media, event)
+			failure, ok = errors.AsType[*qqAPIError](err)
+		}
+	}
 	if !ok || msg.text == "" || ctx.Err() != nil || failure.status == http.StatusTooManyRequests {
 		return err
 	}
@@ -248,7 +253,7 @@ func (b *Bot) sendMessage(ctx context.Context, event groupMessage, msg botMessag
 	// msg_seq. A gateway 5xx can arrive without a QQ error body.
 	code := cmp.Or(failure.ErrCode, failure.Code)
 	if code >= 50000000 && code < 60000000 || code == 0 && failure.status/100 == 5 {
-		if event.Private || event.ID == "" {
+		if event.ID == "" {
 			return err
 		}
 		select {
@@ -316,42 +321,17 @@ func accountReceipt(text string) botMessage {
 	return msg
 }
 
-func (b *Bot) replyPrivateHelp(ctx context.Context, event groupMessage) {
-	var items, lines []string
-	if b.commandEnabled(true, "bind") {
-		items = append(items, botText(i18n.MsgQQBotHelpBind))
-	}
-	for _, item := range accountMenu {
-		if b.commandEnabled(true, item.name) {
-			items = append(items, botText(item.usageKey))
-		}
-	}
-	if len(items) > 0 {
-		lines = append(lines, strings.Join(items, " · "))
-	}
-	if len(b.admissionGroups) != 0 && b.commandEnabled(true, "admission") {
-		lines = append(lines, botText(i18n.MsgQQBotAdmissionHelp))
-	}
-	if len(lines) > 0 {
-		title := botText(i18n.MsgQQBotPrivateMenu)
-		b.replyMessage(ctx, event, botMessage{
-			text:     "【" + title + "】" + "\n\n" + strings.Join(lines, "\n\n"),
-			markdown: messageHeading(title) + "\n\n" + strings.Join(lines, "\n\n> "),
-		})
-	}
-}
-
 func (b *Bot) replyGroupHelp(ctx context.Context, event groupMessage) {
 	title := botText(i18n.MsgQQBotHelp)
 	var hints []string
-	if b.gateway != nil && b.commandEnabled(false, "status") {
+	if b.gateway != nil && b.commandEnabled("status") {
 		if b.canChat(event) {
 			hints = append(hints, botText(i18n.MsgQQBotHelpStatusChat))
 		} else {
 			hints = append(hints, botText(i18n.MsgQQBotHelpStatusExamples))
 		}
 	}
-	if b.commandEnabled(false, "bind") {
+	if b.commandEnabled("bind") {
 		hints = append(hints, botText(i18n.MsgQQBotMenuBinding))
 	}
 	if b.chatModel != "" {
@@ -375,7 +355,7 @@ func (b *Bot) replyGroupHelp(ctx context.Context, event groupMessage) {
 		var buttons []commandButton
 		var examples []string
 		for _, item := range section {
-			if !b.commandEnabled(false, item.name) {
+			if !b.commandEnabled(item.name) {
 				continue
 			}
 			usage := botText(item.usageKey)
@@ -424,6 +404,22 @@ func (b *Bot) replyWithCommands(ctx context.Context, event groupMessage, text, m
 	}
 
 	b.replyMessage(ctx, event, botMessage{text: text, markdown: markdown, keyboard: keyboard})
+}
+
+func (b *Bot) groupImagePayload(ctx context.Context, event groupMessage, msg botMessage) map[string]any {
+	info, err := b.uploadGroupImage(ctx, event.GroupID, msg.filename, msg.image)
+	if err != nil {
+		logger.LogWarn(ctx, common.LogText("QQ bot image upload failed: %v", err))
+		return nil
+	}
+	payload := map[string]any{"msg_type": 7, "media": map[string]string{"file_info": info}}
+	if msg.caption != "" {
+		if event.ID != "" {
+			msg.caption = "\n" + msg.caption
+		}
+		payload["content"] = msg.caption
+	}
+	return payload
 }
 
 func (b *Bot) uploadGroupImage(ctx context.Context, group, filename string, png []byte) (string, error) {

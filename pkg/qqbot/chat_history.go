@@ -93,7 +93,7 @@ func (b *Bot) conversation(event groupMessage) conversation {
 // Keep only bounded, plain dialogue. Images, QQ URLs, account commands,
 // tool payloads and raw logs are never part of the transcript.
 func (b *Bot) remember(ctx context.Context, event groupMessage, turn chatTurn, id string, delivered bool) {
-	if event.Private || event.Author.OpenID == "" || b.chatModel == "" || (!event.Mentioned && id == "") {
+	if event.GroupID == "" || event.Author.OpenID == "" || b.chatModel == "" || (!event.Mentioned && id == "") {
 		return
 	}
 	if _, ok := b.groups[event.GroupID]; !ok {

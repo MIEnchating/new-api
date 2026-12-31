@@ -82,6 +82,10 @@ type AccountBindingContext struct {
 	Code     string `json:"code,omitempty"`
 }
 
+type QQBotUnbindingContext struct {
+	BindingID int64 `json:"binding_id,string"`
+}
+
 type AccountUnbindingContext struct {
 	ProviderID int `json:"provider_id"`
 }
@@ -217,6 +221,12 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 			}
 		}
 		normalized = context
+	case VerificationScopeQQBotUnbind:
+		var context QQBotUnbindingContext
+		if len(fields) != 1 || common.Unmarshal(operation.Context, &context) != nil || context.BindingID <= 0 {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
 	case VerificationScopeAccountUnbind:
 		var context AccountUnbindingContext
 		if len(fields) != 1 || common.Unmarshal(fields["provider_id"], &context.ProviderID) != nil || context.ProviderID <= 0 {
@@ -286,7 +296,7 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 		normalized = context
 	case VerificationScopePasskeyRegister, VerificationScopePasskeyDelete, VerificationScopeTwoFASetup,
 		VerificationScopeTwoFADisable, VerificationScopeTwoFABackupCodes,
-		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete, VerificationScopeQQBotUnbind:
+		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete:
 		if len(fields) != 0 {
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}

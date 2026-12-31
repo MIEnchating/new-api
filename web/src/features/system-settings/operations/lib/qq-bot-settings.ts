@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+const delayError = 'Enter a whole number from 0 to 25.'
+
 export const qqBotSettingsSchema = z.object({
   enabled: z.boolean(),
   disabled_commands: z.array(z.string()),
@@ -35,6 +37,11 @@ export const qqBotSettingsSchema = z.object({
   chat_source: z.enum(['disabled', 'builtin', 'external']),
   chat_protocol: z.enum(['chat_completions', 'responses', 'messages']),
   chat_reasoning_effort: z.enum(['low', 'medium', 'high']),
+  chat_progress_delay_seconds: z
+    .number()
+    .int(delayError)
+    .min(0, delayError)
+    .max(25, delayError),
   chat_base_url: z.string().trim().max(2048),
   chat_token_id: z.number().int().nonnegative(),
 })

@@ -322,16 +322,23 @@ func TestQQBotBindingRequiresSessionProofAndSingleUse(t *testing.T) {
 	identity, err := service.ParseAccessToken(bundle.AccessToken)
 	require.NoError(t, err)
 
-	runtime := qqbot.NewRuntime("", "3001", nil, func() string { return "" })
+	t.Setenv("SESSION_SECRET", "qq-binding-settings-test")
+	var saved string
+	runtime := qqbot.NewRuntime("", "3001", nil, func() string { return saved })
 	t.Cleanup(runtime.Close)
 	handler := QQBotBinding{Runtime: runtime}
 	router := gin.New()
 	group := router.Group("/qqbot", middleware.UserAuth(), middleware.DisableCache())
 	group.GET("", handler.Get)
 	group.POST("", handler.Bind)
+	group.POST("/group-command", handler.GroupCommand)
 	group.DELETE("", handler.Unbind)
 	request := func(method, code, proof string, authenticated bool) *httptest.ResponseRecorder {
-		raw, err := common.Marshal(map[string]string{"code": code})
+		field := "code"
+		if method == http.MethodDelete {
+			field = "binding_id"
+		}
+		raw, err := common.Marshal(map[string]string{field: code})
 		require.NoError(t, err)
 		req := httptest.NewRequest(method, "/qqbot", strings.NewReader(string(raw)))
 		if authenticated {
@@ -348,65 +355,98 @@ func TestQQBotBindingRequiresSessionProofAndSingleUse(t *testing.T) {
 		require.NoError(t, err)
 		return issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopeAccountBind, Context: ctx}, service.VerificationMethodPassword)
 	}
-	code, err := model.CreateQQBotBindingCode("123456", "private-openid")
+	// Previously issued private binding credentials cannot be redeemed.
+	legacyCode, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose: "qq_bot_bind", Provider: "legacy", Intent: model.AuthFlowIntentBind,
+		Payload: "private-openid", ExpiresAt: time.Now().Add(time.Minute),
+	})
 	require.NoError(t, err)
-	other, err := model.CreateQQBotBindingCode("123456", "another-openid")
-	require.NoError(t, err)
-	wrongBot, err := model.CreateQQBotBindingCode("other-app", "private-openid")
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusUnauthorized, request(http.MethodPost, code, "", false).Code)
+	assert.Equal(t, http.StatusUnauthorized, request(http.MethodPost, legacyCode, "", false).Code)
+	assert.Contains(t, request(http.MethodPost, legacyCode, bindProof(legacyCode), true).Body.String(), "AUTH_FLOW_INVALID")
 	assert.Contains(t, request(http.MethodGet, "", "", true).Body.String(), `"bound":false`)
-	assert.Contains(t, request(http.MethodPost, code, "", true).Body.String(), "SECURITY_PROOF_REQUIRED")
-	assert.Contains(t, request(http.MethodPost, code, bindProof(other), true).Body.String(), "SECURITY_PROOF_CONTEXT_MISMATCH")
-	assert.Contains(t, request(http.MethodPost, wrongBot, bindProof(wrongBot), true).Body.String(), "AUTH_FLOW_INVALID")
+	require.NoError(t, model.ClaimQQBotAccountAction("123456", "group:allowed:via-web", "event-id"))
+	require.Error(t, model.ClaimQQBotAccountAction("123456", "group:allowed:via-web", "event-id"))
 
-	response := request(http.MethodPost, code, bindProof(code), true)
-	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	assert.Contains(t, response.Body.String(), `"bound":true`)
-	assert.NotContains(t, response.Body.String(), code)
-	assert.Contains(t, request(http.MethodGet, "", "", true).Body.String(), `"bound":true`)
-	owner, err := model.GetQQBotUser("123456", "private-openid")
+	commandRequest := httptest.NewRequest(http.MethodPost, "/qqbot/group-command", nil)
+	unauthenticated := httptest.NewRecorder()
+	router.ServeHTTP(unauthenticated, commandRequest)
+	require.Equal(t, http.StatusUnauthorized, unauthenticated.Code)
+	assert.Contains(t, request(http.MethodGet, "", "", true).Body.String(), `"group_enabled":true`)
+	commandRequest.Header.Set("Authorization", "Bearer "+bundle.AccessToken)
+	commandRequest.Header.Set("New-Api-User", strconv.Itoa(user.Id))
+	issued := httptest.NewRecorder()
+	router.ServeHTTP(issued, commandRequest)
+	require.Equal(t, http.StatusOK, issued.Code)
+	var issuedCommand struct{ Data struct{ Command string } }
+	require.NoError(t, common.Unmarshal(issued.Body.Bytes(), &issuedCommand))
+	challenge, ok := strings.CutPrefix(issuedCommand.Data.Command, "绑定 "+qqbot.GroupBindingPrefix)
+	require.True(t, ok)
+	receipt, err := model.ReceiveQQBotGroupLink(challenge, "123456", "allowed", "via-web")
 	require.NoError(t, err)
-	assert.Equal(t, user.Id, owner.Id)
-	_, err = model.GetQQBotUser("other-app", "private-openid")
+	assert.Contains(t, request(http.MethodPost, receipt, "", true).Body.String(), "SECURITY_PROOF_REQUIRED")
+	assert.Contains(t, request(http.MethodPost, receipt, bindProof(legacyCode), true).Body.String(), "SECURITY_PROOF_CONTEXT_MISMATCH")
+	settings, err := runtime.Settings("")
+	require.NoError(t, err)
+	settings.DisabledCommands = []string{"bind"}
+	saved, err = runtime.PrepareUpdate("", qqbot.SettingsUpdate{PublicSettingsFields: settings.PublicSettingsFields, Revision: settings.Revision}, user.Id)
+	require.NoError(t, err)
+	assert.Contains(t, request(http.MethodGet, "", "", true).Body.String(), `"group_enabled":false`)
+	blocked := httptest.NewRecorder()
+	router.ServeHTTP(blocked, commandRequest)
+	assert.Contains(t, blocked.Body.String(), "AUTH_FLOW_INVALID")
+	assert.Contains(t, request(http.MethodPost, receipt, bindProof(receipt), true).Body.String(), "AUTH_FLOW_INVALID")
+	disabledSettings := saved
+	saved = ""
+	result := request(http.MethodPost, receipt, bindProof(receipt), true)
+	require.Equal(t, http.StatusOK, result.Code, result.Body.String())
+	assert.Contains(t, result.Body.String(), `"bound":true`)
+	assert.NotContains(t, result.Body.String(), receipt)
+	assert.NotContains(t, result.Body.String(), "via-web")
+	assert.NotContains(t, result.Body.String(), "allowed")
+	var status struct {
+		Data struct{ Links []model.QQBotAccountLink }
+	}
+	require.NoError(t, common.Unmarshal(result.Body.Bytes(), &status))
+	require.Len(t, status.Data.Links, 1)
+	link := status.Data.Links[0]
+	assert.Equal(t, model.QQBotGroupLabel("123456", "allowed"), link.Group)
+	assert.Contains(t, request(http.MethodPost, receipt, bindProof(receipt), true).Body.String(), "AUTH_FLOW_INVALID")
+	linked, err := model.GetQQBotGroupUser("123456", "allowed", "via-web")
+	require.NoError(t, err)
+	assert.Equal(t, user.Id, linked.Id)
+	otherToken, err := model.StartQQBotGroupLink("123456", identity)
+	require.NoError(t, err)
+	otherReceipt, err := model.ReceiveQQBotGroupLink(otherToken, "123456", "allowed", "different-member")
+	require.NoError(t, err)
+	assert.Contains(t, request(http.MethodPost, otherReceipt, bindProof(otherReceipt), true).Body.String(), "ACCOUNT_ALREADY_BOUND")
+	// Disabling new bindings must not prevent the owner from unlinking.
+	saved = disabledSettings
+	legacy := model.ExternalIdentityClaim{UserId: user.Id, Provider: model.QQBotIdentityProvider, Subject: "private-openid"}
+	require.NoError(t, model.DB.Create(&legacy).Error)
+	unbind := func(id int64) string {
+		ctx, err := common.Marshal(service.QQBotUnbindingContext{BindingID: id})
+		require.NoError(t, err)
+		return issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopeQQBotUnbind, Context: ctx}, service.VerificationMethodPassword)
+	}
+	linkID := strconv.FormatInt(link.ID, 10)
+	assert.Contains(t, request(http.MethodDelete, "", "", true).Body.String(), "AUTH_FLOW_INVALID")
+	assert.Contains(t, request(http.MethodDelete, linkID, "", true).Body.String(), "SECURITY_PROOF_REQUIRED")
+	assert.Contains(t, request(http.MethodDelete, linkID, unbind(legacy.Id), true).Body.String(), "SECURITY_PROOF_CONTEXT_MISMATCH")
+	unbindProof := unbind(link.ID)
+	assert.Contains(t, request(http.MethodDelete, linkID, unbindProof, true).Body.String(), `"bound":true`)
+	assert.NotEqual(t, http.StatusOK, request(http.MethodDelete, linkID, unbindProof, true).Code)
+	_, err = model.GetQQBotGroupUser("123456", "allowed", "via-web")
 	require.Error(t, err)
-	assert.Contains(t, request(http.MethodPost, other, bindProof(other), true).Body.String(), "ACCOUNT_ALREADY_BOUND")
-	assert.Contains(t, request(http.MethodPost, code, bindProof(code), true).Body.String(), "AUTH_FLOW_INVALID")
-
-	targetedCode, err := model.BeginQQBotBinding("123456", "private-openid", "name:"+user.Username, false)
-	require.NoError(t, err)
-	assert.Contains(t, request(http.MethodPost, targetedCode, "", true).Body.String(), "SECURITY_PROOF_REQUIRED")
-	assert.Contains(t, request(http.MethodPost, targetedCode, bindProof(targetedCode), true).Body.String(), `"bound":true`)
-	assert.Contains(t, request(http.MethodPost, targetedCode, bindProof(targetedCode), true).Body.String(), "AUTH_FLOW_INVALID")
-
-	groupCode, err := model.CreateQQBotGroupBindingCode("123456", "allowed", "group-member", user)
-	require.NoError(t, err)
-	assert.Contains(t, request(http.MethodPost, groupCode, "", true).Body.String(), "SECURITY_PROOF_REQUIRED")
-	assert.Contains(t, request(http.MethodPost, groupCode, bindProof(groupCode), true).Body.String(), `"bound":true`)
-	groupOwner, err := model.GetQQBotGroupUser("123456", "allowed", "group-member")
-	require.NoError(t, err)
-	assert.Equal(t, user.Id, groupOwner.Id)
-	assert.Contains(t, request(http.MethodPost, groupCode, bindProof(groupCode), true).Body.String(), "AUTH_FLOW_INVALID")
-
-	assert.Contains(t, request(http.MethodDelete, "", "", true).Body.String(), "SECURITY_PROOF_REQUIRED")
-	unbindProof := issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopeQQBotUnbind}, service.VerificationMethodPassword)
-	assert.Contains(t, request(http.MethodDelete, "", unbindProof, true).Body.String(), `"bound":false`)
-	_, err = model.GetQQBotUser("123456", "private-openid")
-	require.Error(t, err)
-	_, err = model.GetQQBotGroupUser("123456", "allowed", "group-member")
-	require.Error(t, err)
-	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ? AND consumed_at IS NULL", "qq_bot_bind").
-		Update("expires_at", time.Now().Add(-time.Minute)).Error)
-	assert.Contains(t, request(http.MethodPost, other, bindProof(other), true).Body.String(), "AUTH_FLOW_INVALID")
-	require.NoError(t, model.ClaimQQBotAccountAction("123456", "private-openid", "event-id"))
-	require.Error(t, model.ClaimQQBotAccountAction("123456", "private-openid", "event-id"))
+	assert.Contains(t, request(http.MethodDelete, strconv.FormatInt(legacy.Id, 10), unbind(legacy.Id), true).Body.String(), `"bound":false`)
 
 	var audits []model.AuditLog
 	require.NoError(t, model.LOG_DB.Find(&audits).Error)
 	payload, err := common.Marshal(audits)
 	require.NoError(t, err)
-	assert.NotContains(t, string(payload), code)
-	assert.NotContains(t, string(payload), groupCode)
+	assert.NotContains(t, string(payload), legacyCode)
+	assert.NotContains(t, string(payload), otherReceipt)
+	assert.NotContains(t, string(payload), challenge)
+	assert.NotContains(t, string(payload), receipt)
 	assert.NotContains(t, string(payload), "private-openid")
 	assert.NotContains(t, string(payload), unbindProof)
 }

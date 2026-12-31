@@ -21,7 +21,6 @@ const (
 	groupAtMessageCreate = "GROUP_AT_MESSAGE_CREATE"
 	groupMessageCreate   = "GROUP_MESSAGE_CREATE"
 	groupAddRobot        = "GROUP_ADD_ROBOT"
-	privateMessageCreate = "C2C_MESSAGE_CREATE"
 	groupJoinRequestType = "GROUP_JOIN_REQUEST"
 )
 
@@ -37,12 +36,10 @@ type groupMessage struct {
 		URL         string `json:"url"`
 	} `json:"attachments"`
 	Mentioned bool              `json:"-"`
-	Private   bool              `json:"-"`
 	Admission *groupJoinRequest `json:"-"`
 	Author    struct {
-		OpenID     string `json:"member_openid"`
-		UserOpenID string `json:"user_openid"`
-		Bot        bool   `json:"bot"`
+		OpenID string `json:"member_openid"`
+		Bot    bool   `json:"bot"`
 	} `json:"author"`
 }
 
@@ -120,24 +117,6 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if *payload.Op == 0 && payload.Type == privateMessageCreate {
-		var event groupMessage
-		if common.Unmarshal(payload.Data, &event) != nil || event.ID == "" || len(event.ID) > 512 ||
-			!groupOpenID.MatchString(event.Author.UserOpenID) {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		if !event.Author.Bot {
-			event.Private = true
-			event.GroupID = ""
-			ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-			defer cancel()
-			if err = b.accept(ctx, event); err != nil {
-				w.WriteHeader(http.StatusServiceUnavailable)
-				return
-			}
-		}
-	}
 	if *payload.Op == 0 && (payload.Type == groupAtMessageCreate || payload.Type == groupMessageCreate || payload.Type == groupAddRobot) {
 		var event groupMessage
 		if common.Unmarshal(payload.Data, &event) != nil || !groupOpenID.MatchString(event.GroupID) {
@@ -147,7 +126,8 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !event.Author.Bot {
 			command, argument := accountCommand(event.Content)
 			plainCommand := payload.Type == groupMessageCreate &&
-				((command != "" && command != "confirm-bind" && command != "admission" && (command == "bind" || command == "lottery" || argument == "")) || isGroupCommand(event.Content))
+				!(command == "bind" && strings.HasPrefix(argument, GroupBindingPrefix)) &&
+				((command != "" && (command == "bind" || command == "lottery" || argument == "")) || isGroupCommand(event.Content))
 			if (payload.Type == groupAtMessageCreate || plainCommand) &&
 				(event.ID == "" || len(event.ID) > 512 || !groupOpenID.MatchString(event.Author.OpenID)) {
 				w.WriteHeader(http.StatusBadRequest)
@@ -213,11 +193,7 @@ func (b *Bot) accept(ctx context.Context, event groupMessage) error {
 	}
 	// Use the message ID, since QQ can deliver the same message with a
 	// different callback event ID.
-	messageScope := event.GroupID
-	if event.Private {
-		messageScope = "user:" + event.Author.UserOpenID
-	}
-	first, err := b.claim(ctx, "message:"+messageScope+":"+event.ID, 10*time.Minute)
+	first, err := b.claim(ctx, "message:"+event.GroupID+":"+event.Author.OpenID+":"+event.ID, 10*time.Minute)
 	if err != nil || !first {
 		<-b.slots
 		return err

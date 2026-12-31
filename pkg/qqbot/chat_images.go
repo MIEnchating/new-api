@@ -88,7 +88,7 @@ func (b *Bot) multimodalContent(ctx context.Context, text string, urls []string)
 		}
 	}
 	if text == "" {
-		text = "请简要说明图片内容。如果有报错，请解释原因和可行的排查步骤。"
+		text = "仅排查本站 API 接入、调用报错或分组状态截图。无关图片只回复 OUT_OF_SCOPE。"
 	}
 	textType := "text"
 	if b.chatProtocol == ChatProtocolResponses {

@@ -161,7 +161,7 @@ var cardFont = sync.OnceValues(func() (*opentype.Font, error) {
 })
 
 var (
-	cardLine  = color.RGBA{226, 233, 231, 255}
+	cardIdle  = color.RGBA{204, 242, 218, 255}
 	cardGreen = color.RGBA{36, 163, 144, 255}
 	cardGold  = color.RGBA{246, 187, 64, 255}
 	cardRed   = color.RGBA{218, 100, 84, 255}

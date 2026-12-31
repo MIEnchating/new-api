@@ -565,6 +565,7 @@ export interface ModelGroupSelectorProps {
   groups: GroupOption[]
   onGroupChange: (value: string) => void
   // Common props
+  triggerRef?: React.Ref<HTMLButtonElement>
   className?: string
   disabled?: boolean
 }
@@ -580,6 +581,7 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
   selectedGroup,
   groups,
   onGroupChange,
+  triggerRef,
   className,
   disabled = false,
 }) => {
@@ -663,6 +665,8 @@ export const ModelGroupSelector: React.FC<ModelGroupSelectorProps> = ({
 
   const renderTrigger = () => (
     <Button
+      ref={triggerRef}
+      type='button'
       aria-expanded={open}
       className={cn(
         'group/model-group-trigger h-8 max-w-[15rem] justify-start gap-2 border px-2.5 font-medium shadow-none',

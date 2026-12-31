@@ -24,7 +24,10 @@ import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/lib/api'
-import { requireServerSuccess } from '@/lib/server-error-message'
+import {
+  getServerErrorMessage,
+  requireServerSuccess,
+} from '@/lib/server-error-message'
 
 import { animationProject } from '../lib/animation-project'
 import type { AnimationWork } from '../types'
@@ -42,6 +45,7 @@ export function PublishDialog(props: {
   const client = useQueryClient()
   const publish = useMutation({
     retry: false,
+    meta: { errorToast: false },
     mutationFn: async () => {
       const form = new FormData()
       form.set('title', title.trim())
@@ -126,7 +130,10 @@ export function PublishDialog(props: {
         <AnimationSettings work={props.work} />
         {publish.isError ? (
           <p role='alert' className='text-destructive text-sm'>
-            {t('Could not publish the animation.')}
+            {getServerErrorMessage(
+              publish.error,
+              t('Could not publish the animation.')
+            )}
           </p>
         ) : null}
       </div>

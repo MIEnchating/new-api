@@ -35,16 +35,65 @@ func TestModelAvailabilityIsScopedToGroupAndFinalOutcome(t *testing.T) {
 	for _, row := range []model.RelayRequestSample{
 		{RequestId: "one", Group: "a", ModelName: "v1", Type: model.LogTypeConsume, CreatedAt: 10000},
 		{RequestId: "one", Group: "a", ModelName: "v1", Type: model.LogTypeError, CreatedAt: 9999},
-		{RequestId: "two", Group: "a", ModelName: "v2", Type: model.LogTypeConsume, UseTime: 11, CreatedAt: 9999},
+		{RequestId: "two", Group: "a", ModelName: "v2", Type: model.LogTypeConsume, UseTime: 12, CreatedAt: 9999},
 		{RequestId: "three", Group: "b", ModelName: "v1", Type: model.LogTypeError, CreatedAt: 9998},
 		{RequestId: "four", Group: "a", ModelName: "v1", Type: model.LogTypeError, CreatedAt: 9930},
 	} {
 		acc.add(row)
 	}
 	group := acc.stats.ByGroup["a"]
-	assert.Equal(t, AvailabilitySummary{HasData: true, SuccessRate: 50, Minutes: [30]uint8{28: MinuteFailed, 29: MinuteSuccess}}, group.ModelAvailability("v1"))
-	assert.Equal(t, AvailabilitySummary{HasData: true, SuccessRate: 100, Minutes: [30]uint8{29: MinuteSlow}}, group.ModelAvailability("v2"))
+	assert.Equal(t, AvailabilitySummary{HasData: true, SuccessRate: 50, LatencyMs: new(int64(0)), Minutes: [30]uint8{28: MinuteFailed, 29: MinuteSuccess}}, group.ModelAvailability("v1"))
+	assert.Equal(t, AvailabilitySummary{HasData: true, SuccessRate: 100, LatencyMs: new(int64(12000)), Minutes: [30]uint8{29: MinuteSlow}}, group.ModelAvailability("v2"))
 	assert.Equal(t, AvailabilitySummary{}, group.ModelAvailability("V1"))
+}
+
+func TestAvailabilityMinutesUseFirstTokenAndShareOfSlowResponses(t *testing.T) {
+	const now = 10000
+	acc := newRequestStatusAccumulator(now)
+	for i, row := range []model.RelayRequestSample{
+		{CreatedAt: now, UseTime: 60, TTFTMs: 450},
+		{CreatedAt: now, UseTime: 12, TTFTMs: 11999},
+		{CreatedAt: now, UseTime: 20, TTFTMs: 12000},
+		{CreatedAt: now - 60, UseTime: 55, TTFTMs: 950},
+		{CreatedAt: now - 60, UseTime: 12},
+		{CreatedAt: now - 120, UseTime: 12, TTFTMs: 12000},
+		{CreatedAt: now - 180, UseTime: 9},
+		{CreatedAt: now - 240, UseTime: 15, TTFTMs: 11999},
+		{CreatedAt: now - 300, UseTime: 11},
+	} {
+		row.RequestId, row.Group, row.ModelName, row.Type = strconv.Itoa(i), "a", "v1", model.LogTypeConsume
+		acc.add(row)
+	}
+	acc.add(model.RelayRequestSample{CreatedAt: now - 180, RequestId: "fail", Group: "a", ModelName: "v1", Type: model.LogTypeError})
+	expected := [30]uint8{24: MinuteSuccess, 25: MinuteSuccess, 26: MinuteFailed, 27: MinuteSlow, 28: MinuteSlow, 29: MinuteSuccess}
+	group := acc.stats.ByGroup["a"]
+	assert.Equal(t, expected, acc.stats.AvailabilitySummary().Minutes)
+	assert.Equal(t, expected, group.AvailabilitySummary().Minutes)
+	assert.Equal(t, expected, group.ModelAvailability("v1").Minutes)
+}
+
+func TestStatusCacheUsesSameFinalRequestsAsMinutes(t *testing.T) {
+	const now = 3660
+	acc := newRequestStatusAccumulator(now)
+	acc.cacheGroups = []string{"a"}
+	for _, row := range []model.RelayRequestSample{
+		{CreatedAt: now, RequestId: "latest", Group: "a", ModelName: "v1", Type: model.LogTypeConsume, TTFTMs: 800, UseTime: 35, CacheReadTokens: 80, CacheInputTokens: 100},
+		{CreatedAt: now - 1, RequestId: "latest", Group: "a", ModelName: "v1", Type: model.LogTypeConsume, CacheReadTokens: 999, CacheInputTokens: 999},
+		{CreatedAt: now - 2, RequestId: "fail", Group: "a", ModelName: "v2", Type: model.LogTypeError, CacheReadTokens: 900, CacheInputTokens: 900},
+		{CreatedAt: now - 3, RequestId: "disabled", Group: "b", ModelName: "v1", Type: model.LogTypeConsume, CacheReadTokens: 50, CacheInputTokens: 100},
+		{CreatedAt: now - 120, RequestId: "before-hour", Group: "a", ModelName: "v1", Type: model.LogTypeConsume, UseTime: 12, CacheReadTokens: 20, CacheInputTokens: 300},
+		{CreatedAt: now - 1799, RequestId: "first", Group: "a", ModelName: "v3", Type: model.LogTypeConsume, UseTime: 1, CacheInputTokens: 100},
+	} {
+		acc.add(row)
+	}
+	a := acc.stats.ByGroup["a"]
+	assert.Equal(t, new(20.0), a.GroupAvailability().CacheHitRate)
+	assert.Equal(t, AvailabilitySummary{HasData: true, SuccessRate: 100, Minutes: [30]uint8{27: MinuteSlow, 29: MinuteSuccess}, CacheHitRate: new(25.0), LatencyMs: new(int64(6400))}, a.ModelAvailability("v1"))
+	assert.Nil(t, a.ModelAvailability("v2").CacheHitRate)
+	assert.Equal(t, new(0.0), a.ModelAvailability("v3").CacheHitRate)
+	assert.Nil(t, acc.stats.ByGroup["b"].GroupAvailability().CacheHitRate)
+	assert.Nil(t, acc.stats.ByGroup["b"].ModelAvailability("v1").CacheHitRate)
+	assert.Nil(t, a.AvailabilitySummary().CacheHitRate)
 }
 
 func TestAvailabilityMinutesPreserveWorstOutcomeBeyondSampleLimit(t *testing.T) {
@@ -54,8 +103,8 @@ func TestAvailabilityMinutesPreserveWorstOutcomeBeyondSampleLimit(t *testing.T) 
 		acc.add(model.RelayRequestSample{CreatedAt: now, RequestId: strconv.Itoa(i), Type: model.LogTypeConsume})
 	}
 	acc.add(model.RelayRequestSample{CreatedAt: now - 30, RequestId: "fail", Type: model.LogTypeError})
-	acc.add(model.RelayRequestSample{CreatedAt: now - 40, RequestId: "slow", Type: model.LogTypeConsume, UseTime: 10})
-	acc.add(model.RelayRequestSample{CreatedAt: now - 60, RequestId: "slow2", Type: model.LogTypeConsume, UseTime: 10})
+	acc.add(model.RelayRequestSample{CreatedAt: now - 40, RequestId: "slow", Type: model.LogTypeConsume, UseTime: 12})
+	acc.add(model.RelayRequestSample{CreatedAt: now - 60, RequestId: "slow2", Type: model.LogTypeConsume, UseTime: 12})
 	acc.add(model.RelayRequestSample{CreatedAt: now - 1800, RequestId: "first", Type: model.LogTypeConsume, UseTime: 9})
 	var minutes [30]uint8
 	minutes[0], minutes[28], minutes[29] = MinuteSuccess, MinuteSlow, MinuteFailed

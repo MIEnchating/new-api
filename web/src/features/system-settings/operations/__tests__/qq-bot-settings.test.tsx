@@ -238,7 +238,7 @@ it('saves QQ bot settings and credentials without requesting password verificati
     )
     await user.keyboard('{Escape}')
     expect(
-      screen.getByText(/C2C_MESSAGE_CREATE for private account linking/)
+      screen.getByText(/GROUP_AT_MESSAGE_CREATE for group chat and binding/)
     ).toBeVisible()
     const secret = screen.getByLabelText(
       'QQ Bot App Secret'
@@ -535,6 +535,10 @@ it('loads models directly from the key and clears them when switching to externa
     await user.click(await screen.findByRole('option', { name: 'bot-model' }))
     const effort = screen.getByLabelText('Reasoning Effort')
     expect(effort).toHaveTextContent('Low')
+    const delay = screen.getByRole('spinbutton', {
+      name: 'Waiting message delay (seconds)',
+    })
+    fireEvent.change(delay, { target: { value: '8' } })
     await user.click(effort)
     expect(
       (await screen.findAllByRole('option')).map((item) => item.textContent)
@@ -548,6 +552,7 @@ it('loads models directly from the key and clears them when switching to externa
           chat_source: 'builtin',
           chat_token_id: 34,
           chat_reasoning_effort: 'high',
+          chat_progress_delay_seconds: 8,
           chat_model: 'bot-model',
           chat_key: '',
         })
@@ -563,6 +568,11 @@ it('loads models directly from the key and clears them when switching to externa
     expect(chat).toHaveAttribute('aria-selected', 'true')
     await user.click(screen.getByRole('button', { name: 'External' }))
     expect(screen.getByLabelText('Reasoning Effort')).toHaveTextContent('Low')
+    expect(
+      screen.getByRole('spinbutton', {
+        name: 'Waiting message delay (seconds)',
+      })
+    ).toHaveValue(8)
     expect(screen.queryByRole('combobox', { name: 'Group' })).toBeNull()
     expect(
       (screen.getByLabelText('API Base URL') as HTMLInputElement).value
@@ -571,6 +581,52 @@ it('loads models directly from the key and clears them when switching to externa
     expect((screen.getByLabelText('API Key') as HTMLInputElement).value).toBe(
       ''
     )
+  } finally {
+    cleanup()
+  }
+})
+
+it('defaults the progress delay to five seconds and saves zero to disable it', async () => {
+  const external = { ...settings, chat_source: 'external' }
+  get.mockResolvedValue({ data: { success: true, data: external } })
+  put.mockImplementation(
+    async (_url: string, values: Record<string, unknown>) => ({
+      data: {
+        success: true,
+        data: { ...external, ...values, revision: 'saved' },
+      },
+    })
+  )
+  const user = userEvent.setup()
+  const cleanup = renderSettings()
+  try {
+    await user.click(await screen.findByRole('tab', { name: 'AI Chat' }))
+    const label = 'Waiting message delay (seconds)'
+    const delay = screen.getByRole('spinbutton', { name: label })
+    const save = screen.getByRole('button', { name: /save changes/i })
+    expect(delay).toHaveValue(5)
+    for (const value of ['-1', '26', '2.5']) {
+      fireEvent.change(delay, { target: { value } })
+      await user.click(save)
+      expect(
+        await screen.findByText('Enter a whole number from 0 to 25.')
+      ).toBeVisible()
+      expect(put).not.toHaveBeenCalled()
+    }
+    fireEvent.change(delay, { target: { value: '0' } })
+    await user.click(save)
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/option/qqbot',
+        expect.objectContaining({ chat_progress_delay_seconds: 0 })
+      )
+    )
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /save changes/i })
+      ).toBeDisabled()
+    )
+    expect(screen.getByRole('spinbutton', { name: label })).toHaveValue(0)
   } finally {
     cleanup()
   }
@@ -822,14 +878,14 @@ it('removes group-specific settings when an allowed group is removed', async () 
   }
 })
 
-it('keeps group and private switches independent and stays on the commands tab after saving', async () => {
+it('only offers group and account commands and stays on the commands tab after saving', async () => {
   get.mockResolvedValue({ data: { success: true, data: settings } })
   put.mockResolvedValue({
     data: {
       success: true,
       data: {
         ...settings,
-        disabled_commands: ['group.balance', 'group.diagnose'],
+        disabled_commands: ['bind', 'group.balance', 'group.diagnose'],
         revision: 'saved',
       },
     },
@@ -843,17 +899,25 @@ it('keeps group and private switches independent and stays on the commands tab a
       within(screen.getByRole('region', { name: scope })).getByRole('switch', {
         name: /Account balance/,
       })
-    expect(balance('Group commands')).toBeChecked()
-    await user.click(balance('Group commands'))
-    expect(balance('Group commands')).not.toBeChecked()
-    expect(balance('Private commands')).toBeChecked()
+    const bind = within(
+      screen.getByRole('region', { name: 'Account commands' })
+    ).getByRole('switch', { name: /Account binding/ })
+    expect(bind).toBeChecked()
+    await user.click(bind)
+    expect(bind).not.toBeChecked()
+    expect(balance('Account commands')).toBeChecked()
+    await user.click(balance('Account commands'))
+    expect(balance('Account commands')).not.toBeChecked()
+    expect(
+      screen.queryByRole('region', { name: 'Private commands' })
+    ).toBeNull()
     const diagnostics = screen.getByRole('switch', {
       name: /Request diagnostics/,
     })
     expect(diagnostics).toBeChecked()
     expect(
       within(
-        screen.getByRole('region', { name: 'Private commands' })
+        screen.getByRole('region', { name: 'Account commands' })
       ).queryByRole('switch', { name: /Request diagnostics/ })
     ).toBeNull()
     await user.click(diagnostics)
@@ -863,13 +927,13 @@ it('keeps group and private switches independent and stays on the commands tab a
       screen.getByRole('switch', { name: 'Enable QQ Bot' })
     ).not.toBeChecked()
     await user.click(tab)
-    expect(balance('Group commands')).not.toBeChecked()
+    expect(balance('Account commands')).not.toBeChecked()
     await user.click(screen.getByRole('button', { name: /save changes/i }))
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(
         '/api/option/qqbot',
         expect.objectContaining({
-          disabled_commands: ['group.balance', 'group.diagnose'],
+          disabled_commands: ['bind', 'group.balance', 'group.diagnose'],
           groups: settings.groups,
           revision: 'original',
         })
@@ -879,7 +943,7 @@ it('keeps group and private switches independent and stays on the commands tab a
       expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
     )
     expect(tab).toHaveAttribute('aria-selected', 'true')
-    expect(balance('Group commands')).not.toBeChecked()
+    expect(balance('Account commands')).not.toBeChecked()
   } finally {
     cleanup()
   }
@@ -889,7 +953,7 @@ it('restores saved command switches on reset and sends an empty list when re-ena
   get.mockResolvedValue({
     data: {
       success: true,
-      data: { ...settings, disabled_commands: ['private.checkin'] },
+      data: { ...settings, disabled_commands: ['group.checkin'] },
     },
   })
   put.mockResolvedValue({
@@ -901,14 +965,14 @@ it('restores saved command switches on reset and sends an empty list when re-ena
     await user.click(
       await screen.findByRole('tab', { name: 'Command control' })
     )
-    const privateCommands = screen.getByRole('region', {
-      name: 'Private commands',
+    const accountCommands = screen.getByRole('region', {
+      name: 'Account commands',
     })
-    expect(privateCommands.parentElement).toHaveClass(
+    expect(accountCommands.parentElement).toHaveClass(
       'grid-cols-1',
       '@min-[48rem]:grid-cols-2'
     )
-    const checkin = within(privateCommands).getByRole('switch', {
+    const checkin = within(accountCommands).getByRole('switch', {
       name: /Daily Check-in/,
     })
     expect(checkin).not.toBeChecked()

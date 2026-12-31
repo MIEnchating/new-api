@@ -52,6 +52,7 @@ import {
 } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { safeNumberFieldProps } from '../utils/numeric-field'
 import type { QQBotFormValues, QQBotSettings } from './lib/qq-bot-settings'
 
 type TextFieldName =
@@ -153,6 +154,9 @@ export function QQBotChatFields(props: { settings: QQBotSettings }) {
                     | undefined
                   if (!next || next === field.value) return
                   field.onChange(next)
+                  if (next === 'disabled') {
+                    form.resetField('chat_progress_delay_seconds')
+                  }
                   form.setValue('ai_admission_enabled', false, change)
                   form.setValue('chat_reasoning_effort', 'low', change)
                   form.setValue('chat_token_id', 0, change)
@@ -260,6 +264,34 @@ export function QQBotChatFields(props: { settings: QQBotSettings }) {
       {source === 'builtin' && <QQBotBuiltinFields settings={props.settings} />}
       {source === 'external' && (
         <QQBotExternalFields settings={props.settings} />
+      )}
+      {source !== 'disabled' && (
+        <FormField
+          control={form.control}
+          name='chat_progress_delay_seconds'
+          render={({ field }) => (
+            <FormItem className='col-span-full min-w-0 content-start'>
+              <FormLabel>{t('Waiting message delay (seconds)')}</FormLabel>
+              <FormControl>
+                <Input
+                  type='number'
+                  min={0}
+                  max={25}
+                  step={1}
+                  className='w-full max-w-40'
+                  {...safeNumberFieldProps(field)}
+                  disabled={submitting}
+                />
+              </FormControl>
+              <FormDescription className='text-xs leading-5 wrap-anywhere'>
+                {t(
+                  'Send one message if the AI is still working after this delay. Set to 0 to turn it off.'
+                )}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
       )}
     </>
   )

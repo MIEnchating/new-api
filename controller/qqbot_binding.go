@@ -2,7 +2,6 @@ package controller
 
 import (
 	"encoding/base64"
-	"errors"
 	"net/http"
 	"strings"
 
@@ -22,12 +21,33 @@ func (h QQBotBinding) Get(c *gin.Context) {
 		c.Status(http.StatusForbidden)
 		return
 	}
-	bound, err := model.HasQQBotIdentity(identity.UserID)
+	links, err := model.QQBotAccountLinks(identity.UserID)
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
-	common.ApiSuccess(c, gin.H{"enabled": h.Runtime.ActiveAppID() != "", "bound": bound})
+	appID := h.Runtime.BindingAppID()
+	enabled := appID != "" && len(h.Runtime.ActiveGroups(appID)) > 0
+	common.ApiSuccess(c, gin.H{"enabled": enabled, "group_enabled": enabled, "bound": len(links) > 0, "links": links})
+}
+
+func (h QQBotBinding) GroupCommand(c *gin.Context) {
+	identity, ok := middleware.GetSessionAuthIdentity(c)
+	if !ok {
+		c.Status(http.StatusForbidden)
+		return
+	}
+	appID := h.Runtime.BindingAppID()
+	if appID == "" || len(h.Runtime.ActiveGroups(appID)) == 0 {
+		writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
+		return
+	}
+	code, err := model.StartQQBotGroupLink(appID, identity)
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"command": "绑定 " + qqbot.GroupBindingPrefix + code})
 }
 
 func (h QQBotBinding) Bind(c *gin.Context) {
@@ -53,7 +73,7 @@ func (h QQBotBinding) Bind(c *gin.Context) {
 		writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
 		return
 	}
-	appID := h.Runtime.ActiveAppID()
+	appID := h.Runtime.BindingAppID()
 	if appID == "" {
 		writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
 		return
@@ -67,23 +87,17 @@ func (h QQBotBinding) Bind(c *gin.Context) {
 	if proof == nil {
 		return
 	}
-	if appID != h.Runtime.ActiveAppID() {
+	if appID != h.Runtime.BindingAppID() {
 		writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
 		return
 	}
-	err = model.BindQQBotIdentity(code, appID, proof.AuthSessionIdentity)
-	if errors.Is(err, model.ErrAuthFlowInvalid) {
-		err = model.BindQQBotTargetIdentity(code, appID, proof.AuthSessionIdentity, h.Runtime.ActiveGroups(appID))
-	}
-	if errors.Is(err, model.ErrAuthFlowInvalid) {
-		err = model.BindQQBotGroupIdentity(code, appID, proof.AuthSessionIdentity, h.Runtime.ActiveGroups(appID))
-	}
+	err = model.ConfirmQQBotGroupLink(code, appID, proof.AuthSessionIdentity, h.Runtime.ActiveGroups(appID))
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
 	success = true
-	common.ApiSuccess(c, gin.H{"bound": true})
+	h.Get(c)
 }
 
 func (h QQBotBinding) Unbind(c *gin.Context) {
@@ -96,14 +110,24 @@ func (h QQBotBinding) Unbind(c *gin.Context) {
 	defer func() {
 		recordUserSecurityAudit(c, identity.UserID, "user.binding_unbind", map[string]any{"provider": model.QQBotIdentityProvider, "success": success})
 	}()
-	proof := middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeQQBotUnbind})
+	var target service.QQBotUnbindingContext
+	if common.DecodeJsonBody(http.MaxBytesReader(c.Writer, c.Request.Body, 1024), &target) != nil || target.BindingID <= 0 {
+		writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
+		return
+	}
+	intent, err := common.Marshal(target)
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	proof := middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeQQBotUnbind, Context: intent})
 	if proof == nil {
 		return
 	}
-	if err := model.UnbindQQBotIdentity(proof.AuthSessionIdentity); err != nil {
+	if err := model.UnbindQQBotIdentity(proof.AuthSessionIdentity, target.BindingID); err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
 	success = true
-	common.ApiSuccess(c, gin.H{"bound": false})
+	h.Get(c)
 }

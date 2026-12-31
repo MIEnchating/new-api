@@ -33,11 +33,16 @@ import {
   within,
 } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { buildMessagesPayload } from '../../playground/lib/streaming/stream-utils'
+import {
+  buildMessagesPayload,
+  parseResponsesStreamEvent,
+} from '../../playground/lib/streaming/stream-utils'
 import { AnimationDetails } from '../components/animation-details'
 import { AnimationGallery, MyAnimations } from '../components/animation-gallery'
+import { PublishDialog } from '../components/publish-dialog'
 import { VideoStudio } from '../index'
 import type { PublishedAnimation } from '../types'
 
@@ -65,9 +70,6 @@ vi.mock('../../playground/hooks/use-stream-request', () => ({
     streamProtocol(protocol)
     return playgroundApi
   },
-}))
-vi.mock('@/components/model-group-selector', () => ({
-  ModelGroupSelector: () => <div aria-label='Selected model' role='group' />,
 }))
 
 afterEach(() => vi.unstubAllGlobals())
@@ -127,6 +129,130 @@ function renderStudio(autoGuide = false) {
   const view = render(studio())
   return { view, studio, queryClient }
 }
+
+it('keeps a rendered video available for retry and displays the gallery processing error', async () => {
+  const message =
+    'Gallery video processing is unavailable. Keep this tab open and try again later.'
+  galleryApi.post.mockResolvedValueOnce({ data: { success: false, message } })
+  const user = userEvent.setup()
+  const onSubmitted = vi.fn()
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PublishDialog
+        work={{
+          prompt: 'Coins',
+          group: 'codex-pro-旗舰',
+          model: 'gpt-6.3-astra',
+          effort: 'high',
+          program: {
+            spec: {
+              durationSeconds: 42,
+              width: 1920,
+              height: 1080,
+              fps: 30,
+              audio: true,
+              scenes: [{ start: 0, title: 'Coins' }],
+            },
+            code: 'function renderFrame(){}',
+          },
+        }}
+        video={new Blob(['clip'], { type: 'video/mp4' })}
+        url='blob:coins'
+        onSubmitted={onSubmitted}
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>
+  )
+  const button = screen.getByRole('button', { name: 'Submit for review' })
+  await user.click(button)
+  expect(await screen.findByRole('alert')).toHaveTextContent(message)
+  expect(button).toBeEnabled()
+  expect(onSubmitted).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('Generated video')).toHaveAttribute(
+    'src',
+    'blob:coins'
+  )
+})
+
+it('excludes video from the picker and rejects dropped and pasted video references', async () => {
+  renderStudio()
+  const input = screen.getByLabelText('Upload files')
+  expect(input.getAttribute('accept')).not.toContain('video/')
+  expect(input.getAttribute('accept')).toContain('image/png')
+  expect(input.getAttribute('accept')).toContain('audio/wav')
+  const prompt = screen.getByRole('textbox')
+  const files = [new File(['clip'], 'clip.mp4', { type: 'video/mp4' })]
+  const error = vi.spyOn(toast, 'error')
+  try {
+    fireEvent.drop(prompt, { dataTransfer: { files } })
+    await waitFor(() => expect(error).toHaveBeenCalledTimes(1))
+    fireEvent.paste(prompt, { clipboardData: { files } })
+    await waitFor(() => expect(error).toHaveBeenCalledTimes(2))
+    expect(screen.queryByText('clip.mp4')).toBeNull()
+    expect(playgroundApi.sendStreamRequest).not.toHaveBeenCalled()
+  } finally {
+    error.mockRestore()
+  }
+})
+
+it('waits for reference decoding, keeps the preview across navigation and discards the old retry after removal', async () => {
+  const user = userEvent.setup()
+  let finish!: (bitmap: ImageBitmap) => void
+  vi.stubGlobal(
+    'createImageBitmap',
+    () =>
+      new Promise<ImageBitmap>((resolve) => {
+        finish = resolve
+      })
+  )
+  const canvas = document.createElement('canvas')
+  const url = 'data:image/jpeg;base64,YQ=='
+  vi.spyOn(canvas, 'toDataURL').mockReturnValue(url)
+  const context = { canvas, fillRect: vi.fn(), drawImage: vi.fn() }
+  const getContext = vi
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue(context as unknown as CanvasRenderingContext2D)
+  playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
+  const { view, studio } = renderStudio()
+  try {
+    await user.type(screen.getByRole('textbox'), 'Dawn')
+    await user.upload(
+      screen.getByLabelText('Upload files'),
+      new File(['x'], 'art.png', { type: 'image/png' })
+    )
+    expect(
+      screen.getByRole('button', { name: 'Generate preview' })
+    ).toBeDisabled()
+    expect(playgroundApi.sendStreamRequest).not.toHaveBeenCalled()
+    await act(async () =>
+      finish({ width: 300, height: 200, close: vi.fn() } as ImageBitmap)
+    )
+    view.rerender(<div>Gallery</div>)
+    view.rerender(studio())
+    expect(screen.getByText('art.png')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+    const [payload, , , fail] = playgroundApi.sendStreamRequest.mock.calls[0]
+    expect(payload.messages.at(-1).content).toContainEqual({
+      type: 'image_url',
+      image_url: { url },
+    })
+    expect(
+      screen.getByRole('button', { name: 'Remove art.png' })
+    ).toBeDisabled()
+    await act(async () => fail('Rejected', 'invalid_request_error'))
+    expect(
+      await screen.findByRole('button', { name: /Retry from/ })
+    ).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Remove art.png' }))
+    expect(screen.queryByText('art.png')).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+    expect(
+      JSON.stringify(playgroundApi.sendStreamRequest.mock.calls[1][0])
+    ).not.toContain('data:image')
+  } finally {
+    getContext.mockRestore()
+  }
+})
 
 it('walks through the studio without generating anything and remembers completion per user', async () => {
   localStorage.clear()
@@ -1240,20 +1366,69 @@ it('keeps split leading think tags out of generated code and preserves literal t
   ).toBeVisible()
 })
 
-it('does not infer a timeout from an unrelated number in a stream error', async () => {
-  const user = userEvent.setup()
-  playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
-  renderStudio()
-  await user.click(screen.getByRole('button', { name: 'Try an example' }))
-  await user.click(screen.getByRole('button', { name: 'Generate preview' }))
-  const fail = playgroundApi.sendStreamRequest.mock.calls[0][3]
-  await act(async () =>
-    fail('Input exceeds 504 tokens', 'invalid_request_error')
-  )
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'Upstream reported a stream error'
-  )
-})
+it.each([
+  [
+    'No available accounts: this group only allows Claude Code clients (request id: req-group)',
+    undefined,
+  ],
+  [
+    'This group is restricted to Claude Code clients (/v1/messages only)',
+    '503',
+  ],
+])(
+  'offers a group change without resending a client-restricted request: %s',
+  async (message, code) => {
+    const user = userEvent.setup()
+    playgroundApi.getUserGroups.mockResolvedValue([
+      { label: 'CLI', value: 'CLI' },
+      { label: 'Standard', value: 'Standard' },
+    ])
+    playgroundApi.sendStreamRequest.mockImplementationOnce(
+      (_request, _update, _complete, fail) => fail(message, code, 'req-group')
+    )
+    renderStudio()
+    await user.type(screen.getByRole('textbox'), 'Fibonacci')
+    await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Claude Code')
+    expect(alert).toHaveTextContent('req-group')
+    expect(alert).not.toHaveTextContent('shared.js')
+    await user.click(screen.getByRole('button', { name: 'Select group' }))
+    await user.click(await screen.findByRole('button', { name: 'Standard' }))
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toHaveValue('Fibonacci')
+    expect(playgroundApi.sendStreamRequest).toHaveBeenCalledOnce()
+    const generate = screen.getByRole('button', { name: 'Generate preview' })
+    await waitFor(() => expect(generate).toBeEnabled())
+    await user.click(generate)
+    expect(playgroundApi.sendStreamRequest.mock.calls[1][0].group).toBe(
+      'Standard'
+    )
+    await screen.findByRole('group', { name: 'Video player' })
+  }
+)
+
+it.each([
+  ['Input exceeds 504 tokens', 'invalid_request_error'],
+  ['Upstream response stream was interrupted', 'invalid_request_error'],
+  ['The request was rejected', 'response_failed'],
+])(
+  'does not retry a non-transport stream failure: %s',
+  async (message, code) => {
+    const user = userEvent.setup()
+    playgroundApi.sendStreamRequest.mockResolvedValueOnce(undefined)
+    renderStudio()
+    await user.click(screen.getByRole('button', { name: 'Try an example' }))
+    await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+    const fail = playgroundApi.sendStreamRequest.mock.calls[0][3]
+    await act(async () => fail(message, code, 'req-rejected'))
+    const error = await screen.findByRole('alert')
+    expect(error).toHaveTextContent('Upstream reported a stream error')
+    expect(error).toHaveTextContent('req-rejected')
+    expect(playgroundApi.sendStreamRequest).toHaveBeenCalledOnce()
+  }
+)
 
 it('distinguishes a thinking-only timeout from a retry without any model output', async () => {
   const user = userEvent.setup()
@@ -1689,6 +1864,96 @@ it('resumes a truncated fourth scene and writes the score without repeating the 
   ).toContain('audio.js')
   expect(streamProtocol).toHaveBeenCalledExactlyOnceWith('responses')
 })
+
+it.each([
+  {
+    event: 'response.failed',
+    data: {
+      response: {
+        status: 'failed',
+        error: {
+          code: 'upstream_stream_read_error',
+          message: 'Upstream response stream was interrupted',
+        },
+      },
+    },
+    partial: '',
+  },
+  {
+    event: 'error',
+    data: { type: 'error', code: 'upstream_stream_truncated' },
+    partial: 'function renderScene(ctx){\n  ctx.fillSty',
+  },
+  {
+    event: 'message',
+    data: {
+      type: 'response.failed',
+      response: {
+        error: { message: 'Upstream response stream was interrupted' },
+      },
+    },
+    partial: '',
+  },
+])(
+  'recovers only the interrupted scene after a Responses $event event',
+  async ({ event, data, partial }) => {
+    const user = userEvent.setup()
+    playgroundApi.getUserModels.mockResolvedValue([
+      { label: 'gpt-6.3-astra', value: 'gpt-6.3-astra' },
+    ])
+    const plan =
+      '// video-spec: {"width":960,"height":540,"durationSeconds":15,"fps":24,"audio":true,"scenes":[{"start":0,"title":"A"},{"start":3,"title":"B"},{"start":7,"title":"C"}]}'
+    const scene = streamCode('function renderScene(ctx){ctx.fill()}')
+    playgroundApi.sendStreamRequest
+      .mockImplementationOnce(streamCode(plan))
+      .mockImplementationOnce(scene)
+      .mockImplementationOnce(scene)
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(
+        partial ? streamCode('ctx.fillStyle = "red";\n}') : scene
+      )
+      .mockImplementationOnce(streamCode('function composeAudio(note){}'))
+    renderStudio()
+    await user.type(screen.getByRole('textbox'), 'Dawn')
+    await user.click(screen.getByRole('button', { name: 'Generate preview' }))
+    await screen.findByText('scenes/03.js')
+    const calls = playgroundApi.sendStreamRequest.mock.calls
+    const [request, write, , fail] = calls[3]
+    const result = parseResponsesStreamEvent(event, JSON.stringify(data))
+    if (!result || !('error' in result)) {
+      throw new Error('Expected stream error')
+    }
+    vi.useFakeTimers()
+    try {
+      await act(async () => {
+        if (partial) write('content', partial)
+        fail(
+          result.error.errorMessage,
+          result.error.errorCode,
+          'req-interrupted'
+        )
+      })
+      expect(calls).toHaveLength(4)
+      await act(async () => vi.advanceTimersByTimeAsync(1000))
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(calls).toHaveLength(6)
+    expect(request.messages.at(-1).content).toContain('scenes/03.js')
+    if (partial) {
+      expect(calls[4][0].messages.at(-2)).toEqual({
+        role: 'assistant',
+        content: partial,
+      })
+    } else {
+      expect(calls[4][0]).toEqual(request)
+    }
+    expect(calls[5][0].messages.at(-1).content).toContain('audio.js')
+    expect(
+      await screen.findByRole('group', { name: 'Video player' })
+    ).toBeVisible()
+  }
+)
 
 it('backs off on a gateway timeout and stops at two extra requests, keeping the last request ID', async () => {
   playgroundApi.sendStreamRequest.mockResolvedValue(undefined)

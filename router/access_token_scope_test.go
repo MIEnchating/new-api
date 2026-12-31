@@ -83,6 +83,10 @@ var accessTokenExemptRoutes = []string{
 	// Signed QQ Open Platform callback.
 	"POST " + qqbot.WebhookPath,
 
+	// Temporary public status images fetched by QQ.
+	"GET " + qqbot.StatusCardPath + ":filename",
+	"HEAD " + qqbot.StatusCardPath + ":filename",
+
 	// Dedicated backend SSO credential; dashboard tokens are never accepted.
 	"POST /api/sso/chatgpt2api/exchange",
 	"POST /api/sso/chatgpt2api/session",

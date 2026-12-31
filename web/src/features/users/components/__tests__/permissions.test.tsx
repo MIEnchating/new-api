@@ -71,7 +71,7 @@ function renderPermissions(viewerRole: number, allowed?: boolean) {
         },
       }
     }
-    if (url === '/api/group/') {
+    if (url === '/api/user/group_names') {
       return { data: { success: true, data: ['default'] } }
     }
     if (url === '/api/verify/methods') {

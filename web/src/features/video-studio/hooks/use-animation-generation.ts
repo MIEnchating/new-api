@@ -35,6 +35,11 @@ import {
   type ProjectCheckpoint,
   type ProjectRequest,
 } from '../lib/generate-project'
+import {
+  MAX_REFERENCES,
+  readMediaReference,
+  type MediaReference,
+} from '../lib/media-reference'
 import { applyStoryboardTiming } from '../lib/storyboard'
 import {
   AnimationSourceError,
@@ -48,11 +53,37 @@ import {
 
 export const ADAPTIVE_THINKING_REQUIRED =
   'This model requires adaptive thinking. The provider rejected the reasoning setting.'
+export const CLAUDE_CODE_ONLY =
+  'This group only accepts Claude Code clients. Select another group to generate animations in your browser.'
 const CONTEXT_WINDOW_EXCEEDED =
   'The model ran out of context window space. Shorten the input or use a model with a larger context window.'
 
+const RETRYABLE_STREAM_CODES = new Set([
+  'network_error',
+  'overloaded_error',
+  'upstream_stream_read_error',
+  'upstream_http2_stream_error',
+  'upstream_stream_truncated',
+  'upstream_stream_incomplete',
+  'upstream_empty_response',
+])
+
+// A Responses stream can report a disconnect after HTTP 200. Some relays
+// retain only the message. A generic response.failed alone must not spend a retry.
+function isStreamInterruption(message: string, code?: string) {
+  if (message === 'Connection closed') return true
+  if (code && RETRYABLE_STREAM_CODES.has(code)) return true
+  if (code && code !== 'response_failed' && code !== 'server_error') {
+    return false
+  }
+  return /^Upstream response stream (?:was interrupted|ended before completion)\.?$/iu.test(
+    message.trim()
+  )
+}
+
 const ANIMATION_CODE_ERROR_MESSAGES = new Set([
   ADAPTIVE_THINKING_REQUIRED,
+  CLAUDE_CODE_ONLY,
   'Could not render the keyframes. The original animation was kept.',
   'Upstream connection timed out',
   'Upstream stream timed out while waiting for data',
@@ -84,6 +115,8 @@ export function animationProtocolForModel(model: string): PlaygroundProtocol {
 }
 
 interface StudioState extends StudioDraft {
+  references: MediaReference[]
+  readingReferences: boolean
   protocol: AnimationProtocol
   autoRecover: boolean
   recovery: RecoveryProgress | null
@@ -128,6 +161,8 @@ function createStudioWorkspace() {
   return createStore<StudioState>(() => ({
     ...idle,
     prompt: '',
+    references: [],
+    readingReferences: false,
     selectedGroup: '',
     selectedModel: '',
     protocol: 'auto',
@@ -155,6 +190,39 @@ export function useAnimationGeneration(userId: number) {
   })
   const state = useStore(store)
   const update = store.setState
+  const addReferences = async (files: File[]) => {
+    const current = store.getState()
+    if (
+      current.cancelGeneration ||
+      current.readingReferences ||
+      !files.length
+    ) {
+      return
+    }
+    if (files.length + current.references.length > MAX_REFERENCES) {
+      toast.error(t('Add up to 4 reference files.'))
+      return
+    }
+    update({ readingReferences: true })
+    try {
+      // Decode one file at a time to limit peak memory use.
+      for (const file of files) {
+        try {
+          const reference = await readMediaReference(file)
+          update((draft) => ({ references: [...draft.references, reference] }))
+        } catch {
+          toast.error(
+            t(
+              'Cannot read {{file}}. Choose an image or audio file up to 100 MB. Audio must be 10 minutes or shorter.',
+              { file: file.name }
+            )
+          )
+        }
+      }
+    } finally {
+      update({ readingReferences: false })
+    }
+  }
   const generate = async (
     request: GenerationRequest,
     checkpoint: ProjectCheckpoint = { scenes: [] }
@@ -304,6 +372,15 @@ export function useAnimationGeneration(userId: number) {
               },
               (message, code, id) => {
                 requestId = id
+                // Some providers report this client policy as a transient 503.
+                if (
+                  /\bthis group (?:only allows|is restricted to) Claude Code clients\b/iu.test(
+                    message
+                  )
+                ) {
+                  reject(new Error(CLAUDE_CODE_ONLY))
+                  return
+                }
                 status =
                   /^(502|503|504|524)$/u.exec(code ?? '')?.[1] ??
                   /\b(?:HTTP|status code)\s*:?\s*(502|503|504|524)\b/iu.exec(
@@ -329,12 +406,7 @@ export function useAnimationGeneration(userId: number) {
                   /thinking\.type\.adaptive/i.test(message)
                 ) {
                   reject(new Error(ADAPTIVE_THINKING_REQUIRED))
-                } else if (
-                  status ||
-                  message === 'Connection closed' ||
-                  code === 'overloaded_error' ||
-                  code === 'network_error'
-                ) {
+                } else if (status || isStreamInterruption(message, code)) {
                   reject(
                     new FileInterruption(
                       'Generation was interrupted',
@@ -439,5 +511,5 @@ export function useAnimationGeneration(userId: number) {
       unsubscribe()
     }
   }
-  return { state, update, generate }
+  return { state, update, generate, addReferences }
 }

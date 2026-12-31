@@ -165,11 +165,13 @@ type RequestWindowStats struct {
 }
 
 // AvailabilitySummary is the count-free view used by QQ. Minute buckets
-// run oldest to newest, with the worst observed state in each bucket.
+// run oldest to newest. Failures take priority over slow responses.
 type AvailabilitySummary struct {
-	HasData     bool      `json:"has_data"`
-	SuccessRate float64   `json:"success_rate"`
-	Minutes     [30]uint8 `json:"minutes"`
+	HasData      bool      `json:"has_data"`
+	SuccessRate  float64   `json:"success_rate"`
+	Minutes      [30]uint8 `json:"minutes"`
+	CacheHitRate *float64  `json:"cache_hit_rate,omitempty"`
+	LatencyMs    *int64    `json:"latency_ms,omitempty"`
 }
 
 const (
@@ -185,15 +187,17 @@ type RecentRequestStats struct {
 	OneHour       RequestWindowStats            `json:"1h"`
 	ByGroup       map[string]RecentRequestStats `json:"by_group,omitempty"`
 	// Samples are internal, bounded timeline data; never expose request IDs.
-	Samples []RequestSample `json:"-"`
-	minutes [30]uint8
+	Samples      []RequestSample `json:"-"`
+	availability availabilityWindow
 	// Populated during the existing log scan and immutable once cached.
-	byModel map[string]modelAvailability
+	byModel map[string]*availabilityWindow
 }
 
-type modelAvailability struct {
-	minutes           [30]uint8
-	total, successful int64
+type availabilityWindow struct {
+	minutes                 availabilityMinutes
+	total, successful       int64
+	meanResponseMs          float64
+	cacheReads, cacheInputs float64
 }
 
 type RequestSample struct {

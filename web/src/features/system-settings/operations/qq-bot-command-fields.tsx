@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   Activity,
   Boxes,
-  MessageCircle,
+  UserRound,
   Users,
   type LucideIcon,
 } from 'lucide-react'
@@ -41,17 +41,6 @@ type QQBotSwitch = {
 
 export function QQBotCommandFields() {
   const { t } = useTranslation()
-  const common = [
-    { id: 'balance', label: t('Account balance'), example: '余额' },
-    { id: 'checkin', label: t('Daily Check-in'), example: '签到' },
-    { id: 'lottery', label: t('Lottery draw'), example: '抽奖 3' },
-    {
-      id: 'usage',
-      label: t('Usage reminder'),
-      example: '今日用量',
-      description: t('Directs users to the website to view usage.'),
-    },
-  ]
   const menu = { id: 'menu', label: t('Help menu'), example: '菜单' }
   const sections = [
     {
@@ -60,7 +49,6 @@ export function QQBotCommandFields() {
       icon: Users,
       items: [
         menu,
-        ...common,
         { id: 'status', label: t('Site status'), example: '状态 default' },
         { id: 'models', label: t('Model List'), example: '模型 gpt' },
         { id: 'price', label: t('Model Pricing'), example: '价格 gpt-4o' },
@@ -83,25 +71,26 @@ export function QQBotCommandFields() {
       ],
     },
     {
-      scope: 'private',
-      title: t('Private commands'),
-      icon: MessageCircle,
+      scope: 'account',
+      title: t('Account commands'),
+      icon: UserRound,
       items: [
-        menu,
-        ...common,
         {
           id: 'bind',
           label: t('Account binding'),
           example: '绑定',
           description: t(
-            'Controls both private and group binding. Existing links are kept.'
+            'Allow new group bindings. Users can still unbind existing groups when this is off.'
           ),
         },
+        { id: 'balance', label: t('Account balance'), example: '余额' },
+        { id: 'checkin', label: t('Daily Check-in'), example: '签到' },
+        { id: 'lottery', label: t('Lottery draw'), example: '抽奖 3' },
         {
-          id: 'admission',
-          label: t('Group join instructions'),
-          example: '入群',
-          description: t('Does not change automatic group approval.'),
+          id: 'usage',
+          label: t('Usage reminder'),
+          example: '今日用量',
+          description: t('Directs users to the website to view usage.'),
         },
       ],
     },
@@ -195,7 +184,7 @@ function QQBotSwitchGroups(props: {
               {section.items.map((command: QQBotSwitch) => {
                 const key =
                   props.name === 'disabled_commands' && command.id !== 'bind'
-                    ? `${section.scope}.${command.id}`
+                    ? `group.${command.id}`
                     : command.id
                 return (
                   <SettingsSwitchField

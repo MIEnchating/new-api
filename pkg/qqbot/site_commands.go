@@ -233,7 +233,7 @@ func (b *Bot) modelPrice(ctx context.Context, name string) botMessage {
 		}
 		return msg
 	}
-	if !b.commandEnabled(false, "models") {
+	if !b.commandEnabled("models") {
 		return botMessage{text: botText(i18n.MsgQQBotNoModels)}
 	}
 	return botMessage{text: botText(i18n.MsgQQBotPriceModelMissing)}
@@ -252,7 +252,6 @@ const (
 type statusGroup struct {
 	name    string
 	stats   perfmetrics.AvailabilitySummary
-	cache   *float64
 	detail  string
 	latency string
 }
@@ -274,10 +273,10 @@ func SelectedStatusModels(ctx context.Context) (string, []string) {
 	return selected.group, selected.names
 }
 
-// SelectedStatusGroups limits a model comparison to its public groups.
+// SelectedStatusGroups limits an overview or a model comparison to public groups.
 func SelectedStatusGroups(ctx context.Context) (string, []string) {
 	selected, _ := ctx.Value(statusSelectionKey{}).(statusSelection)
-	if selected.model == "" {
+	if selected.group != "" {
 		return "", nil
 	}
 	return selected.model, selected.names
@@ -362,7 +361,7 @@ func (b *Bot) replyChannelStatus(ctx context.Context, event groupMessage, comman
 			}
 		}
 		if command == "model-health" || (!exactGroup && len(matches) > 0) {
-			if !b.commandEnabled(false, "status") {
+			if !b.commandEnabled("status") {
 				return true
 			}
 			msg := b.modelStatus(ctx, pricing, matches, page)
@@ -409,10 +408,17 @@ func (b *Bot) groupStatus(ctx context.Context, pricing sitePricing, models map[s
 			start := (page - 1) * statusRowsPerPage
 			if len(items) > 0 {
 				selection = statusSelection{group: group, names: items[start:min(start+statusRowsPerPage, len(items))], page: page, pages: pages}
-				ctx = context.WithValue(ctx, statusSelectionKey{}, selection)
 			}
 		}
 	}
+	if len(selection.names) == 0 {
+		for name := range pricing.GroupRatios {
+			if name != "all" && publicMetricName(name) && (group == "" || name == group) {
+				selection.names = append(selection.names, name)
+			}
+		}
+	}
+	ctx = context.WithValue(ctx, statusSelectionKey{}, selection)
 	var status struct {
 		Success bool
 		Overall perfmetrics.AvailabilitySummary
@@ -465,31 +471,14 @@ func (b *Bot) groupStatus(ctx context.Context, pricing sitePricing, models map[s
 		start := (page - 1) * maxStatusGroups
 		visible = names[start:min(start+maxStatusGroups, len(names))]
 	}
-	var healthGroups []string
-	for _, name := range visible {
-		if _, ok := pricing.GroupRatios[name]; ok {
-			healthGroups = append(healthGroups, name)
-		}
-	}
-	// Read hourly metrics only for groups exposed by the guest catalog.
-	// A missing/disabled cache monitor is different from a measured 0%.
-	health, err := b.queryHealth(ctx, healthGroups, "")
-	if err != nil {
-		health = nil
-	}
-	caption := formatSiteStatus(botText(i18n.MsgQQBotStatusWindow), status.Overall, nil)
+	caption := formatSiteStatus(botText(i18n.MsgQQBotStatusWindow), status.Overall)
 	if group != "" {
-		caption = botText(i18n.MsgQQBotStatusWindow) + " · " + formatSiteStatus(group, status.Groups[group], health[group].CacheHitRate)
+		caption = botText(i18n.MsgQQBotStatusWindow) + " · " + formatSiteStatus(group, status.Groups[group])
 	}
 	lines := []string{caption}
-	latency := "—"
-	if current, ok := health[group]; group != "" && ok {
-		latency = strconv.FormatInt(current.LatencyMs, 10) + " ms"
-		lines = append(lines, botText(i18n.MsgQQBotStatusGroupLatency)+" "+latency)
-	}
 	rows := make([]statusGroup, 0, len(visible))
 	for _, name := range visible {
-		row := statusRow(name, status.Groups[name], health)
+		row := statusRow(name, status.Groups[name])
 		var detail []string
 		if ratio, ok := pricing.GroupRatios[name]; ok {
 			detail = append(detail, botText(i18n.MsgQQBotStatusRatio, map[string]any{"Ratio": strconv.FormatFloat(ratio, 'f', -1, 64)}))
@@ -506,18 +495,11 @@ func (b *Bot) groupStatus(ctx context.Context, pricing sitePricing, models map[s
 		row.detail = strings.Join(detail, " · ")
 		rows = append(rows, row)
 		if group == "" {
-			lines = append(lines, "• "+formatSiteStatus(name, row.stats, row.cache)+" · "+botText(i18n.MsgQQBotStatusGroupLatency)+" "+row.latency)
+			lines = append(lines, "• "+formatSiteStatus(name, row.stats)+" · "+botText(i18n.MsgQQBotStatusGroupLatency)+" "+row.latency)
 		}
 	}
-	if len(selection.names) > 0 {
-		var hourly map[string]perfmetrics.GroupHealth
-		if _, ok := pricing.GroupRatios[group]; ok {
-			hourly, err = b.queryModelHealth(ctx, group, selection.names)
-			if err != nil {
-				hourly = nil
-			}
-		}
-		msg := selection.message(b.now(), rows[0], caption, status.Models, hourly)
+	if selection.group != "" {
+		msg := selection.message(b.now(), rows[0], caption, status.Models)
 		msg.turn = chatTurn{question: "分组状态 " + group, answer: caption, subject: statusSubject{group: group, page: page}}
 		return msg
 	}
@@ -530,20 +512,24 @@ func (b *Bot) groupStatus(ctx context.Context, pricing sitePricing, models map[s
 	} else if len(names) > 1 {
 		caption += "\n" + botText(i18n.MsgQQBotStatusHint)
 	}
+	if group != "" && len(rows) > 0 && rows[0].stats.LatencyMs != nil {
+		lines = append(lines, botText(i18n.MsgQQBotStatusGroupLatency)+" "+rows[0].latency)
+	}
 	msg := groupAnswer(withSiteLink(strings.Join(lines, "\n"), "site-status"))
 	if len(rows) > 0 {
+		var err error
 		if group != "" {
-			msg.image, err = renderGroupStatusCard(b.now(), rows[0], latency)
+			msg.image, err = renderGroupStatusCard(b.now(), rows[0])
 		} else {
 			msg.image, err = renderStatusCard(b.now(), rows, nil, "")
 		}
 		if err != nil {
 			msg.image = nil
 		}
-		msg.filename = "status.png"
+		msg.filename = statusCardFilename
 		msg.caption = withSiteLink(caption, "site-status")
 	}
-	if group == "" && len(healthGroups) > 0 {
+	if group == "" && len(selection.names) > 0 {
 		msg.turn = chatTurn{question: "分组状态", answer: lines[0], subject: statusSubject{overview: true, page: page}}
 	} else if _, ok := pricing.GroupRatios[group]; group != "" && ok {
 		msg.turn = chatTurn{question: "分组状态 " + group, answer: lines[0], subject: statusSubject{group: group}}
@@ -551,7 +537,7 @@ func (b *Bot) groupStatus(ctx context.Context, pricing sitePricing, models map[s
 	return msg
 }
 
-func (selection statusSelection) message(now time.Time, detail statusGroup, caption string, stats map[string]perfmetrics.AvailabilitySummary, hourly map[string]perfmetrics.GroupHealth) botMessage {
+func (selection statusSelection) message(now time.Time, detail statusGroup, caption string, stats map[string]perfmetrics.AvailabilitySummary) botMessage {
 	page, pages := selection.page, selection.pages
 	if pages > 1 {
 		pageLabel := strconv.Itoa(page) + "/" + strconv.Itoa(pages)
@@ -564,28 +550,32 @@ func (selection statusSelection) message(now time.Time, detail statusGroup, capt
 	lines := []string{caption}
 	modelRows := make([]statusGroup, 0, len(selection.names))
 	for _, name := range selection.names {
-		m := statusRow(name, stats[name], hourly)
+		m := statusRow(name, stats[name])
 		modelRows = append(modelRows, m)
 		lines = append(lines, m.summary())
 	}
 	msg := groupAnswer(withSiteLink(strings.Join(lines, "\n"), "site-status"))
 	if data, err := renderStatusCard(now, modelRows, &detail, ""); err == nil {
-		msg.image, msg.filename, msg.caption = data, "status.png", withSiteLink(caption, "site-status")
+		msg.image, msg.filename, msg.caption = data, statusCardFilename, withSiteLink(caption, "site-status")
 	}
 	return msg
 }
 
-func statusRow(name string, stats perfmetrics.AvailabilitySummary, hourly map[string]perfmetrics.GroupHealth) statusGroup {
+func statusRow(name string, stats perfmetrics.AvailabilitySummary) statusGroup {
 	row := statusGroup{name: name, stats: stats, latency: "—"}
-	if h, ok := hourly[name]; ok {
-		row.cache = h.CacheHitRate
-		row.latency = strconv.FormatInt(h.LatencyMs, 10) + " ms"
+	if !stats.HasData {
+		row.stats.CacheHitRate, row.stats.LatencyMs = nil, nil
+	} else if stats.LatencyMs != nil {
+		row.latency = strconv.FormatInt(*stats.LatencyMs, 10) + " ms"
+		if *stats.LatencyMs == 0 {
+			row.latency = "<1 s"
+		}
 	}
 	return row
 }
 
 func (row statusGroup) summary() string {
-	return "• " + qqLabel(row.name) + " · " + botText(i18n.MsgQQBotStatusModelLine, map[string]any{"Rate": row.availability(), "Cache": formatCacheRate(row.cache), "Latency": row.latency})
+	return "• " + qqLabel(row.name) + " · " + botText(i18n.MsgQQBotStatusModelLine, map[string]any{"Rate": row.availability(), "Cache": formatCacheRate(row.stats.CacheHitRate), "Latency": row.latency})
 }
 
 func formatCacheRate(rate *float64) string {
@@ -595,7 +585,7 @@ func formatCacheRate(rate *float64) string {
 	return strconv.FormatFloat(*rate, 'f', 1, 64) + "%"
 }
 
-func formatSiteStatus(name string, stats perfmetrics.AvailabilitySummary, cache *float64) string {
+func formatSiteStatus(name string, stats perfmetrics.AvailabilitySummary) string {
 	name = qqLabel(name)
 	line := name + " · " + botText(i18n.MsgQQBotNoChannelSamples)
 	if stats.HasData {
@@ -603,21 +593,29 @@ func formatSiteStatus(name string, stats perfmetrics.AvailabilitySummary, cache 
 			"Name": name, "Rate": strconv.FormatFloat(stats.SuccessRate, 'f', 1, 64),
 		})
 	}
-	if cache != nil {
-		line += " · " + botText(i18n.MsgQQBotCacheRate, map[string]any{"Rate": formatCacheRate(cache)})
+	if stats.HasData && stats.CacheHitRate != nil {
+		line += " · " + botText(i18n.MsgQQBotCacheRate, map[string]any{"Rate": formatCacheRate(stats.CacheHitRate)})
 	}
 	return line
 }
 
-func withSiteLink(text, path string) string {
+func siteBaseURL() string {
 	common.OptionMapRWMutex.RLock()
 	address := common.OptionMap["ServerAddress"]
 	common.OptionMapRWMutex.RUnlock()
 	base, err := url.Parse(strings.TrimSpace(address))
-	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+	if err != nil || base.Scheme != "https" || base.Hostname() == "" || base.User != nil || base.ForceQuery || base.RawQuery != "" || base.Fragment != "" {
+		return ""
+	}
+	return strings.TrimRight(base.String(), "/")
+}
+
+func withSiteLink(text, path string) string {
+	base := siteBaseURL()
+	if base == "" {
 		return text
 	}
-	link := strings.TrimRight(base.String(), "/") + "/" + path
+	link := base + "/" + path
 	if utf8.RuneCountInString(text)+utf8.RuneCountInString(link)+2 > qqTextLimit {
 		return text
 	}

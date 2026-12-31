@@ -174,6 +174,10 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
       chat_reasoning_effort: qqBotSettingsSchema.shape.chat_reasoning_effort
         .catch('low')
         .parse(props.settings.chat_reasoning_effort),
+      chat_progress_delay_seconds:
+        qqBotSettingsSchema.shape.chat_progress_delay_seconds
+          .catch(5)
+          .parse(props.settings.chat_progress_delay_seconds),
       chat_base_url: props.settings.chat_base_url ?? '',
       chat_token_id: props.settings.chat_token_id ?? 0,
     },
@@ -280,7 +284,7 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
                 </div>
                 <p className='text-muted-foreground text-xs leading-5 wrap-anywhere'>
                   {t(
-                    'Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and C2C_MESSAGE_CREATE for private account linking.'
+                    'Register the HTTPS webhook in QQ Open Platform. Subscribe to GROUP_AT_MESSAGE_CREATE for group chat and binding.'
                   )}
                 </p>
               </div>
