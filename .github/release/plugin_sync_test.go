@@ -50,8 +50,8 @@ func checkIndexedFile(t *testing.T, repo *os.Root, file indexedFile, wantPath st
 // to either side require review, including a return to the vendor source.
 var forkSources = map[string]struct{ upstream, local string }{
 	"doubao": {
-		"73c3c8c1b9bba9d45ef88d5184602f9c602e6becfa988b02d38bd44c91577306",
-		"0e2736824a1ac1cc0ba092928b86eaa7307f88f1fa0400de67d9d9aeaf84c3ea",
+		"fa17c743332339f81441a7b0789cbde11cd6bda897c8b7d7899fb4e78ce93f31",
+		"5567d0585ff335ae5477129285d6450b777b33a0c07ddd9075946c3968c6f74a",
 	},
 	"kling": {
 		"050cb857bea1b03141ab2053e7d963a679217f5b32af5032604f2d3ec6c72097",
@@ -70,8 +70,8 @@ var forkSources = map[string]struct{ upstream, local string }{
 		"1911396fb21b79803824f87e687caabb5d3d22133bdcdc66eadab61126f737b9",
 	},
 	"v1.md": {
-		"e4a3ba198cc995be57407077945a225b32101351556ac816b4dd45aaaa130ecd",
-		"63c4c0fe66d6276eeca9fa46d7fdd57ae29c0eb3971189f5a4dcb01d7980d147",
+		"509b35c42c2df1391ef87caad2ec155d34b13b4029b67b7fb1a4001a356529ff",
+		"2031424632daf3d6747a6039ee911744ee182e27f2a64bd187e3c227668018d6",
 	},
 }
 

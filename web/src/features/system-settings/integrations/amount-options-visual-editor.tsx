@@ -49,8 +49,8 @@ export function AmountOptionsVisualEditor({
     })
 
     return parsed
-      .filter((item) => typeof item === 'number' || !Number.isNaN(Number(item)))
       .map(Number)
+      .filter((amount) => !Number.isNaN(amount))
       .sort((a, b) => a - b)
   }, [value, t])
 

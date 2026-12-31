@@ -431,13 +431,19 @@ func UpdateChannelOtherInfo(channelID int, update func(channel *Channel) (map[st
 		if err := DB.First(&channel, "id = ?", channelID).Error; err != nil {
 			return false, err
 		}
-		read := channel.OtherInfo
+		read, readStatus := channel.OtherInfo, channel.Status
 		updates, err := update(&channel)
 		if err != nil || updates == nil {
 			return false, err
 		}
 		updates["other_info"] = channel.OtherInfo
 		query := DB.Model(&Channel{}).Where("id = ?", channelID)
+		// A status-only edit can leave other_info unchanged. Re-evaluate the
+		// transition if another node changed the status after our read.
+		_, writesStatus := updates["status"]
+		if writesStatus {
+			query = query.Where("status = ?", readStatus)
+		}
 		if read == "" {
 			query = query.Where("(other_info IS NULL OR other_info = ?)", "")
 		} else {
@@ -450,14 +456,13 @@ func UpdateChannelOtherInfo(channelID int, update func(channel *Channel) (map[st
 		if result.RowsAffected > 0 {
 			return true, nil
 		}
-		// MySQL counts changed rows only: when other_info is still the one
-		// read, the row matched and already held every value written.
-		if common.UsingMainDatabase(common.DatabaseTypeMySQL) && channel.OtherInfo == read {
+		// MySQL only counts changed rows. A real transition cannot be a no-op.
+		if common.UsingMainDatabase(common.DatabaseTypeMySQL) && channel.OtherInfo == read && channel.Status == readStatus {
 			var stored Channel
-			if err := DB.Select("other_info").First(&stored, "id = ?", channelID).Error; err != nil {
+			if err := DB.Select("other_info", "status").First(&stored, "id = ?", channelID).Error; err != nil {
 				return false, err
 			}
-			if stored.OtherInfo == read {
+			if stored.OtherInfo == read && (!writesStatus || stored.Status == readStatus) {
 				return true, nil
 			}
 		}
@@ -825,51 +830,55 @@ func handlerMultiKeyUpdate(channel *Channel, usingKey string, status int, reason
 	keys := channel.GetKeys()
 	if len(keys) == 0 {
 		channel.Status = status
-	} else {
-		keyIndex := -1
-		for i, key := range keys {
-			if key == usingKey {
-				keyIndex = i
-				break
-			}
+		return
+	}
+	keyIndex := -1
+	for i, key := range keys {
+		if key == usingKey {
+			keyIndex = i
+			break
 		}
-		if keyIndex < 0 {
-			if usingKey != "" {
-				common.SysLog(common.LogText("failed to update multi-key status: channel_id=%d, using key not found", channel.Id))
-				return
-			}
-			channel.Status = status
-			info := channel.GetOtherInfo()
-			info["status_reason"] = reason
-			info["status_time"] = common.GetTimestamp()
-			channel.SetOtherInfo(info)
+	}
+	if keyIndex < 0 {
+		if usingKey != "" {
+			common.SysLog(common.LogText("failed to update multi-key status: channel_id=%d, using key not found", channel.Id))
 			return
 		}
-		if channel.ChannelInfo.MultiKeyStatusList == nil {
-			channel.ChannelInfo.MultiKeyStatusList = make(map[int]int)
+		channel.Status = status
+		info := channel.GetOtherInfo()
+		info["status_reason"] = reason
+		info["status_time"] = common.GetTimestamp()
+		channel.SetOtherInfo(info)
+		return
+	}
+	applyMultiKeyStatusAtIndex(channel, keys, keyIndex, status, reason)
+}
+
+func applyMultiKeyStatusAtIndex(channel *Channel, keys []string, keyIndex, status int, reason string) {
+	if channel.ChannelInfo.MultiKeyStatusList == nil {
+		channel.ChannelInfo.MultiKeyStatusList = make(map[int]int)
+	}
+	if status == common.ChannelStatusEnabled {
+		delete(channel.ChannelInfo.MultiKeyStatusList, keyIndex)
+	} else {
+		channel.ChannelInfo.MultiKeyStatusList[keyIndex] = status
+		if channel.ChannelInfo.MultiKeyDisabledReason == nil {
+			channel.ChannelInfo.MultiKeyDisabledReason = make(map[int]string)
 		}
-		if status == common.ChannelStatusEnabled {
-			delete(channel.ChannelInfo.MultiKeyStatusList, keyIndex)
-		} else {
-			channel.ChannelInfo.MultiKeyStatusList[keyIndex] = status
-			if channel.ChannelInfo.MultiKeyDisabledReason == nil {
-				channel.ChannelInfo.MultiKeyDisabledReason = make(map[int]string)
-			}
-			if channel.ChannelInfo.MultiKeyDisabledTime == nil {
-				channel.ChannelInfo.MultiKeyDisabledTime = make(map[int]int64)
-			}
-			channel.ChannelInfo.MultiKeyDisabledReason[keyIndex] = reason
-			channel.ChannelInfo.MultiKeyDisabledTime[keyIndex] = common.GetTimestamp()
+		if channel.ChannelInfo.MultiKeyDisabledTime == nil {
+			channel.ChannelInfo.MultiKeyDisabledTime = make(map[int]int64)
 		}
-		if !hasEnabledMultiKey(keys, channel.ChannelInfo.MultiKeyStatusList) {
-			channel.Status = common.ChannelStatusAutoDisabled
-			info := channel.GetOtherInfo()
-			info["status_reason"] = ChannelStatusReasonAllKeysDisabled
-			info["status_time"] = common.GetTimestamp()
-			channel.SetOtherInfo(info)
-		} else if status == common.ChannelStatusEnabled {
-			channel.Status = common.ChannelStatusEnabled
-		}
+		channel.ChannelInfo.MultiKeyDisabledReason[keyIndex] = reason
+		channel.ChannelInfo.MultiKeyDisabledTime[keyIndex] = common.GetTimestamp()
+	}
+	if !hasEnabledMultiKey(keys, channel.ChannelInfo.MultiKeyStatusList) {
+		channel.Status = common.ChannelStatusAutoDisabled
+		info := channel.GetOtherInfo()
+		info["status_reason"] = ChannelStatusReasonAllKeysDisabled
+		info["status_time"] = common.GetTimestamp()
+		channel.SetOtherInfo(info)
+	} else if status == common.ChannelStatusEnabled {
+		channel.Status = common.ChannelStatusEnabled
 	}
 }
 
@@ -894,6 +903,16 @@ func UpdateChannelStatus(channelId int, usingKey string, status int, reason stri
 // UpdateChannelStatusWithTransition also returns the previous and current
 // whole-channel status when the status write commits.
 func UpdateChannelStatusWithTransition(channelId int, usingKey string, status int, reason string) (changed bool, previous int, current int) {
+	return updateChannelStatus(channelId, usingKey, status, reason, false)
+}
+
+// Only recover a channel that is still auto-disabled when the write commits.
+func RecoverAutoDisabledChannel(channelId int, usingKey string) bool {
+	changed, _, _ := updateChannelStatus(channelId, usingKey, common.ChannelStatusEnabled, "", true)
+	return changed
+}
+
+func updateChannelStatus(channelId int, usingKey string, status int, reason string, recovery bool) (changed bool, previous int, current int) {
 	// A status set by hand names no key and is never an automatic disable; it
 	// reaches every node within seconds. An automatic change, a disable after a
 	// failure or the re-enable after a test of the key it used, is left to the
@@ -918,7 +937,7 @@ func UpdateChannelStatusWithTransition(channelId int, usingKey string, status in
 	pollingLock.Lock()
 	defer pollingLock.Unlock()
 
-	if common.MemoryCacheEnabled {
+	if common.MemoryCacheEnabled && !recovery {
 		channelCache, _ := CacheGetChannel(channelId)
 		if channelCache == nil {
 			return false, 0, 0
@@ -959,6 +978,9 @@ func UpdateChannelStatusWithTransition(channelId int, usingKey string, status in
 		shouldUpdateAbilities = false
 		previous = channel.Status
 		// Check the stored row too, since this node's cache may be stale.
+		if recovery && channel.Status != common.ChannelStatusAutoDisabled {
+			return nil, nil
+		}
 		if status == common.ChannelStatusAutoDisabled && channel.Status == common.ChannelStatusManuallyDisabled {
 			return nil, nil
 		}
@@ -979,6 +1001,9 @@ func UpdateChannelStatusWithTransition(channelId int, usingKey string, status in
 		if channel.ChannelInfo.IsMultiKey {
 			beforeStatus := channel.Status
 			handlerMultiKeyUpdate(channel, usingKey, status, reason)
+			if recovery && channel.Status != common.ChannelStatusEnabled {
+				return nil, nil
+			}
 			shouldUpdateAbilities = beforeStatus != channel.Status
 		} else {
 			info := channel.GetOtherInfo()
@@ -996,6 +1021,14 @@ func UpdateChannelStatusWithTransition(channelId int, usingKey string, status in
 		return updates, nil
 	})
 	shouldUpdateAbilities = shouldUpdateAbilities && written
+	if recovery && written && common.MemoryCacheEnabled {
+		if cached, _ := CacheGetChannel(channelId); cached != nil {
+			if cached.ChannelInfo.IsMultiKey {
+				handlerMultiKeyUpdate(cached, usingKey, status, reason)
+			}
+			CacheUpdateChannelStatus(channelId, status)
+		}
+	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		common.SysLog(common.LogText("failed to update channel status: channel_id=%d, status=%d, error=%v", channelId, status, err))
 	}

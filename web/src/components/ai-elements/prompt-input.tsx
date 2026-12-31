@@ -126,7 +126,7 @@ export type PromptInputProps = Omit<
   maxFiles?: number
   maxFileSize?: number // bytes
   onError?: (err: {
-    code: 'max_files' | 'max_file_size' | 'accept'
+    code: 'max_files' | 'max_file_size' | 'accept' | 'file_read'
     message: string
   }) => void
   onSubmit: (
@@ -378,8 +378,9 @@ export const PromptInput = ({
     const blob = await response.blob()
     return new Promise((resolve, reject) => {
       const reader = new FileReader()
-      reader.addEventListener('loadend', () => resolve(reader.result as string))
+      reader.addEventListener('load', () => resolve(reader.result as string))
       reader.addEventListener('error', () => reject(reader.error))
+      reader.addEventListener('abort', () => reject(reader.error))
       reader.readAsDataURL(blob)
     })
   }
@@ -396,7 +397,7 @@ export const PromptInput = ({
     [files, add, remove, clear, openFileDialog]
   )
 
-  const handleSubmit: FormEventHandler<HTMLFormElement> = (event) => {
+  const handleSubmit: FormEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault()
 
     const form = event.currentTarget
@@ -407,52 +408,35 @@ export const PromptInput = ({
           return (formData.get('message') as string) || ''
         })()
 
-    // Reset form immediately after capturing text to avoid race condition
-    // where user input during async blob conversion would be lost
-    if (!usingProvider) {
-      form.reset()
+    let convertedFiles: FileUIPart[]
+    try {
+      convertedFiles = await Promise.all(
+        files.map(async ({ id, ...item }) => {
+          if (!item.url?.startsWith('blob:')) return item
+          return { ...item, url: await convertBlobUrlToDataUrl(item.url) }
+        })
+      )
+    } catch {
+      onError?.({
+        code: 'file_read',
+        message: t('The file could not be opened'),
+      })
+      return
     }
 
-    // Convert blob URLs to data URLs asynchronously
-    void Promise.all(
-      files.map(async ({ id, ...item }) => {
-        if (item.url && item.url.startsWith('blob:')) {
-          return {
-            ...item,
-            url: await convertBlobUrlToDataUrl(item.url),
-          }
-        }
-        return item
-      })
-    )
-      .then((convertedFiles: FileUIPart[]) => {
-        try {
-          const result = onSubmit({ text, files: convertedFiles }, event)
-
-          // Handle both sync and async onSubmit
-          if (result instanceof Promise) {
-            result
-              .then(() => {
-                clear()
-                if (usingProvider) {
-                  controller.textInput.clear()
-                }
-              })
-              .catch(() => {
-                // Don't clear on error - user may want to retry
-              })
-          } else {
-            // Sync function completed without throwing, clear attachments
-            clear()
-            if (usingProvider) {
-              controller.textInput.clear()
-            }
-          }
-        } catch {
-          // Don't clear on error - user may want to retry
-        }
-      })
-      .catch(() => undefined)
+    try {
+      await onSubmit({ text, files: convertedFiles }, event)
+    } catch {
+      // Leave the attachments in place for a retry.
+      return
+    }
+    clear()
+    if (usingProvider) {
+      controller.textInput.clear()
+    } else if (new FormData(form).get('message') === text) {
+      // Keep any new draft typed while files were being read.
+      form.reset()
+    }
   }
 
   // Render with or without local provider
@@ -520,8 +504,7 @@ export const PromptInputTextarea = ({
       attachments.files.length > 0
     ) {
       e.preventDefault()
-      const lastAttachment =
-        attachments.files.length > 0 ? attachments.files.at(-1) : undefined
+      const lastAttachment = attachments.files.at(-1)
       if (lastAttachment) {
         attachments.remove(lastAttachment.id)
       }
@@ -641,9 +624,6 @@ interface SpeechRecognition extends EventTarget {
   onresult:
     | ((this: SpeechRecognition, ev: SpeechRecognitionEvent) => void)
     | null
-  onerror:
-    | ((this: SpeechRecognition, ev: SpeechRecognitionErrorEvent) => void)
-    | null
 }
 
 interface SpeechRecognitionEvent extends Event {
@@ -666,10 +646,6 @@ type SpeechRecognitionResult = {
 type SpeechRecognitionAlternative = {
   transcript: string
   confidence: number
-}
-
-interface SpeechRecognitionErrorEvent extends Event {
-  error: string
 }
 
 declare global {

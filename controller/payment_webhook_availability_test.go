@@ -357,6 +357,7 @@ func TestEpayCallbacksVerifyBeforeSettlement(t *testing.T) {
 	// Both ambiguous maps below had this same valid signing string in v0.0.4.
 	// This must fail because of parameter ambiguity, not a mismatched signature.
 	ambiguousSign := epay.MD5String("money=1.00&name=item&out_trade_no=other&out_trade_no=order&pid=epay_id&trade_status=TRADE_SUCCESS&type=alipay", "test-key")
+	paidSign := epay.MD5String("money=1.00&name=item&out_trade_no=order&pid=epay_id&trade_status=TRADE_SUCCESS&type=alipay", "test-key")
 	pendingSign := epay.MD5String("money=1.00&name=item%26other&out_trade_no=order&pid=epay_id&trade_status=WAIT_BUYER_PAY&type=alipay", "test-key")
 	cases := []struct {
 		name         string
@@ -365,12 +366,15 @@ func TestEpayCallbacksVerifyBeforeSettlement(t *testing.T) {
 		status       string
 		sign         string
 		validPending bool
+		disable      func()
 	}{
-		{"separator in product name", "item&out_trade_no=other", "order", epay.StatusTradeSuccess, ambiguousSign, false},
-		{"separator in order number", "item", "other&out_trade_no=order", epay.StatusTradeSuccess, ambiguousSign, false},
-		{"invalid signature", "item", "order", epay.StatusTradeSuccess, "invalid", false},
-		{"missing signature", "item", "order", epay.StatusTradeSuccess, "", false},
-		{"valid pending with literal percent escape", "item%26other", "order", "WAIT_BUYER_PAY", pendingSign, true},
+		{"separator in product name", "item&out_trade_no=other", "order", epay.StatusTradeSuccess, ambiguousSign, false, nil},
+		{"separator in order number", "item", "other&out_trade_no=order", epay.StatusTradeSuccess, ambiguousSign, false, nil},
+		{"invalid signature", "item", "order", epay.StatusTradeSuccess, "invalid", false, nil},
+		{"missing signature", "item", "order", epay.StatusTradeSuccess, "", false, nil},
+		{"valid pending with literal percent escape", "item%26other", "order", "WAIT_BUYER_PAY", pendingSign, true, nil},
+		{"methods cleared", "item", "order", epay.StatusTradeSuccess, paidSign, false, func() { operation_setting.PayMethods = nil }},
+		{"compliance unconfirmed", "item", "order", epay.StatusTradeSuccess, paidSign, false, func() { operation_setting.GetPaymentSetting().ComplianceConfirmed = false }},
 	}
 	endpoints := []struct {
 		name             string
@@ -405,6 +409,16 @@ func TestEpayCallbacksVerifyBeforeSettlement(t *testing.T) {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {
 			for _, tc := range cases {
 				t.Run(endpoint.name+"/"+method+"/"+tc.name, func(t *testing.T) {
+					if tc.disable != nil {
+						methods := operation_setting.PayMethods
+						confirmed := operation_setting.GetPaymentSetting().ComplianceConfirmed
+						t.Cleanup(func() {
+							operation_setting.PayMethods = methods
+							operation_setting.GetPaymentSetting().ComplianceConfirmed = confirmed
+						})
+						tc.disable()
+						require.False(t, isEpayWebhookEnabled())
+					}
 					params := url.Values{
 						"pid": {"epay_id"}, "type": {"alipay"}, "money": {"1.00"},
 						"name": {tc.productName}, "out_trade_no": {tc.tradeNo},

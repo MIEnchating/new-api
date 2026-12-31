@@ -36,7 +36,7 @@ interface JsonErrorPosition {
   position?: number
 }
 
-function extractErrorPosition(
+export function extractJsonErrorPosition(
   error: unknown,
   jsonString: string
 ): JsonErrorPosition {
@@ -82,7 +82,7 @@ function formatErrorDescription(
 ): string | undefined {
   if (!(error instanceof Error)) return undefined
 
-  const position = extractErrorPosition(error, jsonString)
+  const position = extractJsonErrorPosition(error, jsonString)
   const message = error.message
 
   // Check if it's a "missing comma" type error

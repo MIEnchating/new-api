@@ -36,12 +36,14 @@ type SystemTaskHandler interface {
 	Run(ctx context.Context, task *model.SystemTask, runnerID string)
 }
 
-// ScheduledSystemTaskHandler is a SystemTaskHandler that the scheduler also
-// creates periodically when enabled and the configured interval has elapsed
-// since the last run.
-type ScheduledSystemTaskHandler interface {
+type periodicSystemTaskHandler interface {
 	SystemTaskHandler
 	Enabled() bool
+}
+
+// ScheduledSystemTaskHandler waits a fixed interval after the last run finishes.
+type ScheduledSystemTaskHandler interface {
+	periodicSystemTaskHandler
 	Interval() time.Duration
 	NewPayload() any
 }
@@ -50,6 +52,13 @@ type ScheduledSystemTaskHandler interface {
 type CalendarSystemTaskHandler interface {
 	SystemTaskHandler
 	ScheduledPayload(now time.Time) (any, bool, error)
+}
+
+// A handler with multiple schedules can combine due work under one task lease.
+// The latest row is shared by all schedulers and survives history cleanup.
+type plannedSystemTaskHandler interface {
+	periodicSystemTaskHandler
+	NextRun(latest *model.SystemTask, now int64) (payload any, due bool)
 }
 
 var (
@@ -331,7 +340,7 @@ func runSystemTaskScheduler() {
 	scheduledHandlers := make([]SystemTaskHandler, 0, len(handlers))
 	taskTypes := make([]string, 0, len(handlers))
 	for _, handler := range handlers {
-		scheduled, periodic := handler.(ScheduledSystemTaskHandler)
+		scheduled, periodic := handler.(periodicSystemTaskHandler)
 		_, calendar := handler.(CalendarSystemTaskHandler)
 		if !calendar && (!periodic || !scheduled.Enabled()) {
 			continue
@@ -351,9 +360,10 @@ func runSystemTaskScheduler() {
 				continue // an active row already exists
 			}
 		}
-		var payload any
-		if calendar, ok := scheduled.(CalendarSystemTaskHandler); ok {
-			value, due, err := calendar.ScheduledPayload(time.Unix(now, 0))
+		var createErr error
+		switch handler := scheduled.(type) {
+		case CalendarSystemTaskHandler:
+			payload, due, err := handler.ScheduledPayload(time.Unix(now, 0))
 			if err != nil {
 				logger.LogWarn(context.Background(), common.LogText("system task scheduler query failed: %v", err))
 				continue
@@ -361,15 +371,25 @@ func runSystemTaskScheduler() {
 			if !due {
 				continue
 			}
-			payload = value
-		} else {
-			periodic := scheduled.(ScheduledSystemTaskHandler)
-			if latest != nil && now-latest.UpdatedAt < int64(periodic.Interval().Seconds()) {
+			_, createErr = model.CreateSystemTask(handler.Type(), payload, nil)
+		case plannedSystemTaskHandler:
+			payload, due := handler.NextRun(latest, now)
+			if !due {
 				continue
 			}
-			payload = periodic.NewPayload()
+			createErr = model.CreatePlannedSystemTask(handler.Type(), payload, latest)
+			if errors.Is(createErr, model.ErrSystemTaskPlanStale) {
+				continue // replan from the newer run on the next pass
+			}
+		case ScheduledSystemTaskHandler:
+			if latest != nil && now-latest.UpdatedAt < int64(handler.Interval().Seconds()) {
+				continue
+			}
+			_, createErr = model.CreateSystemTask(handler.Type(), handler.NewPayload(), nil)
+		default:
+			continue
 		}
-		if _, err := model.CreateSystemTask(scheduled.Type(), payload, nil); err != nil {
+		if createErr != nil {
 			activeTask, activeErr := model.GetActiveSystemTask(scheduled.Type())
 			if activeErr == nil && activeTask != nil {
 				continue
@@ -377,7 +397,7 @@ func runSystemTaskScheduler() {
 			if activeErr != nil {
 				logger.LogWarn(context.Background(), common.LogText("system task scheduler active lookup failed: type=%s err=%v", scheduled.Type(), activeErr))
 			}
-			logger.LogWarn(context.Background(), common.LogText("system task scheduler create failed: type=%s err=%v", scheduled.Type(), err))
+			logger.LogWarn(context.Background(), common.LogText("system task scheduler create failed: type=%s err=%v", scheduled.Type(), createErr))
 			continue
 		}
 	}

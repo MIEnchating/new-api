@@ -393,11 +393,12 @@ export function buildRateLimits(model: PricingModel): RateLimit[] {
   const targets = groups.length > 0 ? groups : ['default']
   const cat = apiCategoryOf(model)
   const baseSeed = hashStringToSeed(`${model.model_name}:rl`)
-  const isHeavy = cat === 'image' || cat === 'video'
-  const isLight = cat === 'embedding'
-  const baseRpm = isHeavy ? 60 : isLight ? 5_000 : 500
-  const baseTpm = isHeavy ? 0 : isLight ? 1_000_000 : 200_000
-  const baseRpd = isHeavy ? 1_000 : isLight ? 100_000 : 10_000
+  let base = { rpm: 500, tpm: 200_000, rpd: 10_000 }
+  if (cat === 'image' || cat === 'video') {
+    base = { rpm: 60, tpm: 0, rpd: 1_000 }
+  } else if (cat === 'embedding') {
+    base = { rpm: 5_000, tpm: 1_000_000, rpd: 100_000 }
+  }
 
   return [...targets]
     .sort((a, b) => a.localeCompare(b))
@@ -406,9 +407,9 @@ export function buildRateLimits(model: PricingModel): RateLimit[] {
       const tier = 0.6 + rand() * 1.4
       return {
         group,
-        rpm: Math.round((baseRpm * tier) / 10) * 10,
-        tpm: baseTpm === 0 ? 0 : Math.round((baseTpm * tier) / 1_000) * 1_000,
-        rpd: Math.round((baseRpd * tier) / 100) * 100,
+        rpm: Math.round((base.rpm * tier) / 10) * 10,
+        tpm: Math.round((base.tpm * tier) / 1_000) * 1_000,
+        rpd: Math.round((base.rpd * tier) / 100) * 100,
       }
     })
 }

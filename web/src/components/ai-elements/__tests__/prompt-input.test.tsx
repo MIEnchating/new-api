@@ -16,9 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import { PromptInput, PromptInputTextarea } from '../prompt-input'
 
@@ -46,4 +46,60 @@ test('wraps unbroken prompt text with bounded vertical scrolling and submits the
       expect.anything()
     )
   )
+})
+
+afterEach(() => vi.unstubAllGlobals())
+
+test('keeps the draft and attachment for retry when reading the file fails', async () => {
+  const file = new File(['hello'], 'message.txt', { type: 'text/plain' })
+  const read = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('File unavailable'))
+    .mockResolvedValue({ blob: async () => file })
+  vi.stubGlobal('fetch', read)
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL() {
+        return 'blob:message'
+      }
+      static revokeObjectURL() {}
+    }
+  )
+  const onSubmit = vi.fn()
+  const onError = vi.fn()
+  render(
+    <PromptInput onSubmit={onSubmit} onError={onError}>
+      <PromptInputTextarea />
+    </PromptInput>
+  )
+
+  fireEvent.change(screen.getByLabelText('Upload files'), {
+    target: { files: [file] },
+  })
+  const input = screen.getByRole('textbox')
+  fireEvent.change(input, { target: { value: 'Send this file' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
+
+  await waitFor(() =>
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: 'file_read' })
+    )
+  )
+  expect(onSubmit).not.toHaveBeenCalled()
+  expect(input).toHaveValue('Send this file')
+
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await waitFor(() => expect(input).toHaveValue(''))
+  expect(onSubmit.mock.calls[0][0]).toEqual({
+    text: 'Send this file',
+    files: [
+      {
+        type: 'file',
+        mediaType: 'text/plain',
+        filename: 'message.txt',
+        url: 'data:text/plain;base64,aGVsbG8=',
+      },
+    ],
+  })
 })
