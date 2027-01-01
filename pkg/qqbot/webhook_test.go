@@ -344,7 +344,8 @@ func TestQQBotPublicSiteCommands(t *testing.T) {
 		c.Data(http.StatusOK, "application/json", []byte(`{"success":true,"data":[
 		    {"model_name":"text/model","quota_type":0,"model_ratio":1.5,"completion_ratio":4,"cache_ratio":0.2,"enable_groups":["default"]},
 		    {"model_name":"text-tiers","quota_type":0,"model_ratio":1,"completion_ratio":2,"billing_mode":"tiered_expr"},
-		    {"model_name":"image-fixed","quota_type":1,"model_price":0.04}
+		    {"model_name":"image-fixed","quota_type":1,"model_price":0.04},
+		    {"model_name":"gpt-6.3-astra","quota_type":0,"model_ratio":37.5,"completion_ratio":2,"billing_mode":"tiered_expr","billing_expr":"len <= 272000 ? tier(\"标准\", p * 8 + c * 40 + cr * 0.4 + cc * 10 + cc12h * 20) : tier(\"长上下文\", p * 16 + c * 60 + cr * 0.8 + cc * 20 + cc12h * 40)"}
 		]}`))
 	})
 	gateway.GET("/api/uptime/status", middleware.SiteStatusTabAuth("uptime"), func(c *gin.Context) {
@@ -398,7 +399,8 @@ func TestQQBotPublicSiteCommands(t *testing.T) {
 		{"/价格 text/model", "", []string{"**【模型价格】text/model**\n> 每百万 Token\n- 输入 USD 3\n- 输出 USD 12\n- 缓存读取 USD 0.6", "实际费用随分组而变。\nhttps://dashboard.example/pricing/text%2Fmodel"}, nil},
 		{"/price image-fixed", "", []string{"每次 USD 0.04"}, nil},
 		{"/价格 text-tiers", "", []string{"完整计费规则", "/pricing/text-tiers"}, []string{"USD"}},
-		{"/价格", "", []string{"价格 完整模型名"}, []string{"/价格"}},
+		{"/价格", "", []string{"简称", "GPT 6.3"}, []string{"完整模型名"}},
+		{"Gpt 6.3", "", []string{"gpt-6.3-astra", "输入不超过 272000", "输入 USD 8", "输出 USD 40", "缓存读取 USD 0.4", "输入超过 272000", "输入 USD 16", "输出 USD 60", "缓存读取 USD 0.8", "缓存写入 (12h) USD 40"}, []string{"USD 75", "tier("}},
 		{"/价格 private-model", "", []string{"未找到模型", "模型 关键词"}, []string{"/模型"}},
 		{"渠道状态", "", []string{"近 30 分钟 · 可用率 90.0%", "default · 可用率 87.5%"}, nil},
 		{"/渠道状态 default", "", []string{"default · 可用率 87.5%"}, []string{"全部分组"}},
@@ -902,7 +904,7 @@ https://dashboard.example/pricing`, catalogNotice(testTime, before, after).text)
 func TestQQBotPriceImage(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	bot := newBot(config{appID: testAppID, appSecret: testSecret, gateway: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"success":true,"data":[{"model_name":"text","model_ratio":1.5,"completion_ratio":4,"cache_ratio":0,"create_cache_ratio":1.25},{"model_name":"fixed","quota_type":1,"model_price":0},{"model_name":"tiered","billing_mode":"tiered_expr"}]}`)
+		_, _ = io.WriteString(w, `{"success":true,"data":[{"model_name":"text","model_ratio":1.5,"completion_ratio":4,"cache_ratio":0,"create_cache_ratio":1.25},{"model_name":"fixed","quota_type":1,"model_price":0},{"model_name":"tiered","billing_mode":"tiered_expr","model_ratio":37.5,"completion_ratio":2,"billing_expr":"tier(\"base\", p * 8 + c * 40) * (has(\"fast\") ? 2 : 1)"}]}`)
 	})}, nil)
 	t.Cleanup(bot.Close)
 	for _, tc := range []struct{ name, price string }{
@@ -913,6 +915,7 @@ func TestQQBotPriceImage(t *testing.T) {
 		msg := bot.modelPrice(t.Context(), tc.name)
 		assert.Contains(t, msg.text, tc.price)
 		if tc.name == "tiered" {
+			assert.NotContains(t, msg.text, "USD")
 			assert.Empty(t, msg.image)
 			continue
 		}
@@ -1377,6 +1380,21 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 			empty, err := bot.chat(t.Context(), otherMember, "请再查一下")
 			require.NoError(t, err)
 			assert.Equal(t, botText(i18n.MsgQQBotDiagnoseUsage), empty.text)
+			common.TurnstileCheckEnabled = true
+			send(body(groupAtMessageCreate, "allowed", "alice-member", "captcha", "签到"))
+			require.Len(t, replies, 1)
+			assert.Contains(t, (<-replies).text, "人机验证，请到「个人资料 → 每日签到」")
+			bot.skipCheckinCaptcha = true
+			send(body(groupAtMessageCreate, "allowed", "bob-member", "checkin-unbound", "签到"))
+			require.Len(t, replies, 1)
+			assert.Contains(t, (<-replies).text, "生成群聊指令")
+			send(body(groupAtMessageCreate, "allowed", "alice-member", "count", "抽奖次数"))
+			require.Len(t, replies, 1)
+			assert.Contains(t, (<-replies).text, "还有 2 次抽奖机会")
+			send(body(groupAtMessageCreate, "allowed", "alice-member", "short", "抽奖 3"))
+			require.Len(t, replies, 1)
+			assert.Contains(t, (<-replies).text, "还剩 2 次，不够连抽 3 次。这次没扣次数")
+			now = now.Add(4 * time.Second)
 			balance := body(groupMessageCreate, "allowed", "alice-member", "balance", "我的余额")
 			assert.Equal(t, http.StatusUnauthorized, performCallback(bot, balance, testAppID, "", "").Code)
 			send(body(groupMessageCreate, "blocked", "alice-member", "blocked", "今日用量"))
@@ -1401,6 +1419,19 @@ func TestQQBotGroupAccountCommands(t *testing.T) {
 			assert.Contains(t, (<-replies).text, "发「抽奖」就能抽一次")
 			assert.Contains(t, (<-replies).text, "剩余 0 次")
 
+			now = now.Add(4 * time.Second)
+			require.True(t, common.TurnstileCheckEnabled)
+			send(body(groupAtMessageCreate, "other", "member", "repeat-checkin", "签到"))
+			require.Len(t, replies, 1)
+			assert.Contains(t, (<-replies).text, "今天已经签过到")
+			bot.skipCheckinCaptcha = false
+			send(body(groupAtMessageCreate, "allowed", "alice-member", "already", "签到"))
+			send(body(groupAtMessageCreate, "allowed", "alice-member", "empty", "抽奖"))
+			send(body(groupAtMessageCreate, "allowed", "alice-member", "left", "我还有几次抽奖机会？"))
+			require.Len(t, replies, 3)
+			assert.Contains(t, (<-replies).text, "今天已经签过到")
+			assert.Contains(t, (<-replies).text, "目前可用 0 次")
+			assert.Contains(t, (<-replies).text, "还有 0 次抽奖机会")
 			var checkins int64
 			require.NoError(t, db.Model(&model.Checkin{}).Where("user_id = ?", alice.Id).Count(&checkins).Error)
 			assert.EqualValues(t, 1, checkins)
@@ -2533,7 +2564,21 @@ func TestQQBotCommandSettings(t *testing.T) {
 	settings, err := r.Settings(saved)
 	require.NoError(t, err)
 	assert.Equal(t, disabled, settings.DisabledCommands)
+	assert.False(t, settings.SkipCheckinCaptcha)
 	input.Revision = settings.Revision
+	input.SkipCheckinCaptcha = true
+	input.DisabledCommands = disabled
+	enabled, err := r.PrepareUpdate(saved, input, 1)
+	require.NoError(t, err)
+	updated, err := r.Settings(enabled)
+	require.NoError(t, err)
+	assert.True(t, updated.SkipCheckinCaptcha)
+	input.DisabledCommands = []string{"group.checkin"}
+	off, err := r.PrepareUpdate(saved, input, 1)
+	require.NoError(t, err)
+	updated, err = r.Settings(off)
+	require.NoError(t, err)
+	assert.False(t, updated.SkipCheckinCaptcha)
 	for _, invalid := range [][]string{{"private.status"}, {"group.price", "group.price"}, {"group.unknown"}} {
 		input.DisabledCommands = invalid
 		_, err = r.PrepareUpdate(saved, input, 1)
@@ -2606,7 +2651,7 @@ func TestQQBotDisabledCommands(t *testing.T) {
 		require.Equal(t, http.StatusOK, performCallback(bot, body, testAppID, ts, sig).Code)
 		bot.jobs.Wait()
 	}
-	for _, text := range []string{"<@!bot> /CHANNELS default", "渠道狀態", "/價格 model", "/balance", "我的餘額", "今日用量", "抽奖 3", "绑定 abc"} {
+	for _, text := range []string{"<@!bot> /CHANNELS default", "渠道狀態", "/價格 model", "/balance", "我的餘額", "今日用量", "抽奖 3", "抽奖次数", "Gpt 6.3价格", "绑定 abc"} {
 		send(groupAtMessageCreate, text)
 	}
 	send(groupMessageCreate, "/价格 example")
@@ -2730,7 +2775,7 @@ func TestQQBotConversationalStatus(t *testing.T) {
 	gateway := gin.New()
 	gateway.GET("/api/pricing", func(c *gin.Context) {
 		c.Data(200, "application/json", []byte(`{"success":true,"group_ratio":{"codex":1},"data":[
-   {"model_name":"gpt-6.3-astra","enable_groups":["codex"]},
+   {"model_name":"gpt-6.3-astra","enable_groups":["codex"],"billing_mode":"tiered_expr","billing_expr":"tier(\"base\", p * 8 + c * 40)"},
    {"model_name":"gpt-6.30-sol","enable_groups":["codex"]},
    {"model_name":"gpt-6.3-private","enable_groups":["staff"]},
    {"model_name":"gpt-6.2-sol","enable_groups":["all"]},
@@ -2805,6 +2850,39 @@ func TestQQBotConversationalStatus(t *testing.T) {
 		event.Author.OpenID = member
 		bot.respond(t.Context(), event)
 	}
+	for _, text := range []string{"Gpt 6.3价格", "请问，GPT 6.3 现在多少钱？", "请问 GPT 6.3 的价格是多少？", "gpt6.3 多少钱", "价格 GPT-6.3", "小棉，帮我查一下 GPT 6.3 怎么收费？"} {
+		send("buyer", text)
+		require.Len(t, replies, 1, text)
+		assert.Contains(t, replies[0], "gpt-6.3-astra", text)
+		assert.Contains(t, replies[0], "输入 USD 8", text)
+		assert.NotContains(t, replies[0], "private")
+		assert.Empty(t, queries)
+		assert.Zero(t, chatCalls)
+	}
+	send("buyer", "价格")
+	send("other", "Gpt 6.3")
+	assert.Equal(t, []string{"gpt-6.3-astra"}, queries)
+	send("buyer", "Gpt 6.3")
+	require.Len(t, replies, 1)
+	assert.Contains(t, replies[0], "模型价格")
+	send("buyer", "Gpt 6.3")
+	assert.Equal(t, []string{"gpt-6.3-astra"}, queries)
+	send("buyer", "gpt6.2 价格")
+	require.Len(t, replies, 1)
+	assert.Contains(t, replies[0], "1. gpt-6.2-astra")
+	assert.Contains(t, replies[0], "2. gpt-6.2-sol")
+	send("buyer", "2")
+	require.Len(t, replies, 1)
+	assert.Contains(t, replies[0], "【模型价格】gpt-6.2-sol")
+	assert.Zero(t, chatCalls)
+	send("buyer", "gpt-6.3-private价格")
+	require.Len(t, replies, 1)
+	assert.Contains(t, replies[0], "未找到模型")
+	assert.Zero(t, chatCalls)
+	send("buyer", "价格")
+	now = now.Add(2 * time.Minute)
+	send("buyer", "Gpt 6.3")
+	assert.Equal(t, []string{"gpt-6.3-astra"}, queries)
 	// The status query succeeded locally, but QQ didn't accept the reply.
 	failDelivery = true
 	send("alice", "分组状态")

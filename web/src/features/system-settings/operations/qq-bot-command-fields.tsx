@@ -23,8 +23,11 @@ import {
   Users,
   type LucideIcon,
 } from 'lucide-react'
+import { Fragment } from 'react'
 import { useController, useFormContext } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
+
+import { FormField } from '@/components/ui/form'
 
 import {
   SettingsControlGroup,
@@ -159,6 +162,7 @@ function QQBotSwitchGroups(props: {
     items: QQBotSwitch[]
   }[]
 }) {
+  const { t } = useTranslation()
   const form = useFormContext<QQBotFormValues>()
   const { field } = useController({ control: form.control, name: props.name })
   return (
@@ -186,31 +190,57 @@ function QQBotSwitchGroups(props: {
                   props.name === 'disabled_commands' && command.id !== 'bind'
                     ? `group.${command.id}`
                     : command.id
+                const checked = !field.value.includes(key)
                 return (
-                  <SettingsSwitchField
-                    key={key}
-                    controlId={`qq-${props.name}-${key}`}
-                    label={
-                      <span className='flex flex-wrap items-center gap-2 leading-5'>
-                        {command.label}
-                        {command.example && (
-                          <code className='bg-muted text-muted-foreground rounded px-1.5 text-xs leading-5 font-normal'>
-                            {command.example}
-                          </code>
+                  <Fragment key={key}>
+                    <SettingsSwitchField
+                      controlId={`qq-${props.name}-${key}`}
+                      label={
+                        <span className='flex flex-wrap items-center gap-2 leading-5'>
+                          {command.label}
+                          {command.example && (
+                            <code className='bg-muted text-muted-foreground rounded px-1.5 text-xs leading-5 font-normal'>
+                              {command.example}
+                            </code>
+                          )}
+                        </span>
+                      }
+                      description={command.description}
+                      className='min-h-14 py-3'
+                      checked={checked}
+                      disabled={form.formState.isSubmitting}
+                      onCheckedChange={(enabled) => {
+                        const disabled = enabled
+                          ? field.value.filter((item) => item !== key)
+                          : [...field.value, key]
+                        field.onChange(disabled.sort())
+                        if (key === 'group.checkin' && !enabled) {
+                          form.setValue('skip_checkin_captcha', false, {
+                            shouldDirty: true,
+                          })
+                        }
+                      }}
+                    />
+                    {key === 'group.checkin' && (
+                      <FormField
+                        control={form.control}
+                        name='skip_checkin_captcha'
+                        render={({ field: captcha }) => (
+                          <SettingsSwitchField
+                            controlId='qq-skip-checkin-captcha'
+                            label={t('Skip CAPTCHA for group check-ins')}
+                            description={t(
+                              'Linked members can check in directly in QQ groups. Website verification stays unchanged. Each account can check in once a day across all groups and the website.'
+                            )}
+                            checked={checked && captcha.value}
+                            disabled={!checked || form.formState.isSubmitting}
+                            onCheckedChange={captcha.onChange}
+                            className='py-3 pl-4'
+                          />
                         )}
-                      </span>
-                    }
-                    description={command.description}
-                    className='min-h-14 py-3'
-                    checked={!field.value.includes(key)}
-                    disabled={form.formState.isSubmitting}
-                    onCheckedChange={(enabled) => {
-                      const disabled = enabled
-                        ? field.value.filter((item) => item !== key)
-                        : [...field.value, key]
-                      field.onChange(disabled.sort())
-                    }}
-                  />
+                      />
+                    )}
+                  </Fragment>
                 )
               })}
             </SettingsControlGroup>

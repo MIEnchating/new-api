@@ -73,7 +73,7 @@ func (b *Bot) publicSiteResponse(ctx context.Context, path string, data any) str
 		return i18n.MsgQQBotSiteQueryUnavailable
 	}
 	req.RemoteAddr = "127.0.0.1:0"
-	req.RequestURI = req.URL.RequestURI()
+	req.RequestURI = common.RequestRelativeURL(req.URL)
 	response := &gatewayResponseWriter{header: make(http.Header), limit: 8 << 20}
 	b.gateway.ServeHTTP(response, req)
 	switch response.status {
@@ -107,6 +107,7 @@ type siteModelPrice struct {
 	CacheReadRatio  *float64            `json:"cache_ratio"`
 	CacheWriteRatio *float64            `json:"create_cache_ratio"`
 	BillingMode     string              `json:"billing_mode"`
+	BillingExpr     string              `json:"billing_expr"`
 	PluginVariants  []common.RawMessage `json:"billing_plugin_variants"`
 }
 
@@ -176,13 +177,31 @@ func (b *Bot) modelPrice(ctx context.Context, name string) botMessage {
 	if !pricing.Success {
 		return botMessage{text: botText(i18n.MsgQQBotSiteQueryUnavailable)}
 	}
+	matches := pricing.matchModels(name, true)
+	if len(matches) > 1 {
+		msg, choices := modelChoices(matches, i18n.MsgQQBotPriceChoices)
+		msg.turn.priceChoices = choices
+		return msg
+	}
 	for _, item := range pricing.Data {
-		if item.Name != name {
+		if len(matches) == 0 || item.Name != matches[0] {
 			continue
 		}
 		var base, unit string
 		var rows []tableRow
+		var sections []tableSection
 		switch {
+		case item.BillingMode == "tiered_expr" && len(item.PluginVariants) == 0:
+			sections = tokenPriceTiers(item.BillingExpr)
+			for _, section := range sections {
+				if base != "" {
+					base += "\n"
+				}
+				base += section.title + " · " + section.unit
+				for _, row := range section.rows {
+					base += "\n• " + row.name + " USD " + row.value
+				}
+			}
 		case item.BillingMode != "" && item.BillingMode != "ratio", len(item.PluginVariants) > 0:
 			// The model square renders request-dependent and plugin rules.
 		case item.QuotaType == 1 && isPriceNumber(item.ModelPrice):
@@ -225,11 +244,12 @@ func (b *Bot) modelPrice(ctx context.Context, name string) botMessage {
 		path := "pricing/" + url.PathEscape(item.Name)
 		msg := groupAnswer(withSiteLink(title+"\n"+base, path))
 		if len(rows) > 0 {
+			sections = []tableSection{{title: botText(i18n.MsgQQBotPriceItem), unit: unit, rows: rows, accent: cardGreen}}
+		}
+		if len(sections) > 0 {
 			msg.filename = "price.png"
 			msg.caption = withSiteLink(title, path)
-			msg.image = renderTable(b.now(), botText(i18n.MsgQQBotPriceTable), qqLabel(item.Name), []tableSection{
-				{title: botText(i18n.MsgQQBotPriceItem), unit: unit, rows: rows, accent: cardGreen},
-			}, botText(i18n.MsgQQBotPriceNote))
+			msg.image = renderTable(b.now(), botText(i18n.MsgQQBotPriceTable), qqLabel(item.Name), sections, botText(i18n.MsgQQBotPriceNote))
 		}
 		return msg
 	}

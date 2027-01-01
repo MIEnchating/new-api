@@ -27,9 +27,12 @@ type statusSubject struct {
 type chatTurn struct {
 	question, answer string
 	subject          statusSubject
+	priceChoices     []string // Non-nil while asking for a model, never included in AI history.
 }
 type conversation struct {
 	turns          []chatTurn
+	priceChoices   []string
+	priceUntil     time.Time
 	failedStatus   *statusSubject // Never sent to the model.
 	expires        time.Time
 	request        string // local reference only, never serialized into model input
@@ -93,7 +96,7 @@ func (b *Bot) conversation(event groupMessage) conversation {
 // Keep only bounded, plain dialogue. Images, QQ URLs, account commands,
 // tool payloads and raw logs are never part of the transcript.
 func (b *Bot) remember(ctx context.Context, event groupMessage, turn chatTurn, id string, delivered bool) {
-	if event.GroupID == "" || event.Author.OpenID == "" || b.chatModel == "" || (!event.Mentioned && id == "") {
+	if event.GroupID == "" || event.Author.OpenID == "" || (turn.priceChoices == nil && (b.chatModel == "" || (!event.Mentioned && id == ""))) {
 		return
 	}
 	if _, ok := b.groups[event.GroupID]; !ok {
@@ -102,7 +105,7 @@ func (b *Bot) remember(ctx context.Context, event groupMessage, turn chatTurn, i
 	if !delivered && !turn.subject.overview && turn.subject.group == "" && turn.subject.model == "" {
 		return
 	}
-	if delivered && id == "" && (len(turn.question) > 2048 || len(turn.answer) > 4096 || turn.question == "" || turn.answer == "" || !safeChatText(turn.question) || !safeChatText(turn.answer)) {
+	if delivered && turn.priceChoices == nil && id == "" && (len(turn.question) > 2048 || len(turn.answer) > 4096 || turn.question == "" || turn.answer == "" || !safeChatText(turn.question) || !safeChatText(turn.answer)) {
 		return
 	}
 	h := &b.history
@@ -128,6 +131,12 @@ func (b *Bot) remember(ctx context.Context, event groupMessage, turn chatTurn, i
 		delete(h.entries, oldest)
 	}
 	c.expires = now.Add(conversationTTL)
+	if turn.priceChoices != nil {
+		c.priceChoices = turn.priceChoices
+		c.priceUntil = now.Add(90 * time.Second)
+		h.entries[key] = c
+		return
+	}
 	c.failedStatus = nil
 	c.lastLookup = id != ""
 	if !delivered {

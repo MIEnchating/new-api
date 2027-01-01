@@ -949,6 +949,57 @@ it('only offers group and account commands and stays on the commands tab after s
   }
 })
 
+it('lets admins opt into CAPTCHA-free group check-ins and clears the exemption when check-in is disabled', async () => {
+  get.mockResolvedValue({ data: { success: true, data: settings } })
+  put.mockImplementation(async (_path, values) => ({
+    data: {
+      success: true,
+      data: { ...settings, ...values, revision: 'saved' },
+    },
+  }))
+  const cleanup = renderSettings()
+  try {
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('tab', { name: 'Command control' })
+    )
+    const exemption = () =>
+      screen.getByRole('switch', { name: 'Skip CAPTCHA for group check-ins' })
+    expect(exemption()).not.toBeChecked()
+    exemption().focus()
+    await user.keyboard(' ')
+    expect(exemption()).toBeChecked()
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/option/qqbot',
+        expect.objectContaining({ skip_checkin_captcha: true })
+      )
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    )
+    expect(exemption()).toBeChecked()
+    await user.click(screen.getByRole('switch', { name: /Daily Check-in/ }))
+    expect(exemption()).not.toBeChecked()
+    expect(exemption()).toHaveAttribute('aria-disabled', 'true')
+    await user.click(exemption())
+    expect(exemption()).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() =>
+      expect(put).toHaveBeenLastCalledWith(
+        '/api/option/qqbot',
+        expect.objectContaining({
+          disabled_commands: ['group.checkin'],
+          skip_checkin_captcha: false,
+        })
+      )
+    )
+  } finally {
+    cleanup()
+  }
+})
+
 it('restores saved command switches on reset and sends an empty list when re-enabled', async () => {
   get.mockResolvedValue({
     data: {

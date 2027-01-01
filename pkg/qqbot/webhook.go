@@ -127,7 +127,7 @@ func (b *Bot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			command, argument := accountCommand(event.Content)
 			plainCommand := payload.Type == groupMessageCreate &&
 				!(command == "bind" && strings.HasPrefix(argument, GroupBindingPrefix)) &&
-				((command != "" && (command == "bind" || command == "lottery" || argument == "")) || isGroupCommand(event.Content))
+				((command != "" && (command == "bind" || command == "lottery" || argument == "")) || isGroupCommand(event.Content) || b.priceFollowup(event, strings.TrimSpace(event.Content), false) != "")
 			if (payload.Type == groupAtMessageCreate || plainCommand) &&
 				(event.ID == "" || len(event.ID) > 512 || !groupOpenID.MatchString(event.Author.OpenID)) {
 				w.WriteHeader(http.StatusBadRequest)

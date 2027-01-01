@@ -37,6 +37,7 @@ type config struct {
 	notifyGroups             []string
 	admissionGroups          map[string]struct{}
 	aiAdmissionEnabled       bool
+	skipCheckinCaptcha       bool
 	chatModel                string
 	chatKey                  string
 	chatURL                  string
@@ -167,7 +168,7 @@ func (b *Bot) replyMessage(ctx context.Context, event groupMessage, msg botMessa
 		return
 	}
 	err := b.sendMessage(ctx, event, msg)
-	if msg.turn.question != "" {
+	if msg.turn.question != "" || msg.turn.priceChoices != nil {
 		b.remember(ctx, event, msg.turn, "", err == nil)
 	}
 	if err != nil && ctx.Err() == nil {
@@ -180,6 +181,9 @@ func botText(key string, args ...map[string]any) string {
 }
 
 func (b *Bot) commandEnabled(command string) bool {
+	if command == "lottery-status" {
+		command = "lottery"
+	}
 	if command == "group-health" || command == "model-health" || command == "overview-page" {
 		command = "status"
 	}
@@ -206,6 +210,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		b.reply(ctx, event, botText(i18n.MsgQQBotHistoryCleared))
 		return
 	}
+	priceFollowup := b.priceFollowup(event, text, true)
 	if command, argument := accountCommand(text); command != "" {
 		if b.commandEnabled(command) {
 			b.replyMessage(ctx, event, b.accountReply(ctx, event, command, argument))
@@ -340,6 +345,13 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		}
 	}
 	hasRequestID := requestID.MatchString(text)
+	if !hasRequestID && len(imageURLs) == 0 && (command == "" || command == "price") {
+		if name, ok := priceQuestion(text); ok {
+			command, argument = "price", name
+		} else if command == "" && priceFollowup != "" {
+			command, argument = "price", priceFollowup
+		}
+	}
 	if b.canChat(event) && !hasRequestID && len(imageURLs) == 0 && !strings.HasPrefix(text, "/") && safeChatText(text) {
 		if chatDeliveryQuestion.MatchString(strings.Join(strings.Fields(text), "")) {
 			key := i18n.MsgQQBotChatMissed
@@ -356,7 +368,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		}
 	}
 	// "分组 怎么选" is a question, while "/分组 名称" forces the exact command.
-	if argument != "" && !hasRequestID && !strings.HasPrefix(text, "/") && b.canChat(event) && commandQuestion.MatchString(argument) {
+	if command != "price" && argument != "" && !hasRequestID && !strings.HasPrefix(text, "/") && b.canChat(event) && commandQuestion.MatchString(argument) {
 		if !b.commandEnabled(command) {
 			return
 		}
@@ -416,7 +428,7 @@ func (b *Bot) respond(ctx context.Context, event groupMessage) {
 		b.replyMessage(ctx, event, b.modelList(ctx, argument))
 	case "price":
 		if argument == "" {
-			b.reply(ctx, event, botText(i18n.MsgQQBotPriceUsage))
+			b.replyMessage(ctx, event, botMessage{text: botText(i18n.MsgQQBotPriceUsage), turn: chatTurn{priceChoices: []string{}}})
 		} else {
 			b.replyMessage(ctx, event, b.modelPrice(ctx, argument))
 		}

@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"errors"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -35,8 +36,13 @@ func bindingGuide(text string) botMessage {
 	}
 }
 
+var lotteryBalanceQuestion = regexp.MustCompile(`^/?(?:(?:我(?:的)?|查(?:一下|詢|询)?)?(?:剩[余餘])?抽[奖獎]次[数數]|我?(?:还|還)?(?:有|剩)(?:多少|几|幾)次抽[奖獎](?:[机機][会會])?|我?(?:还|還)?能抽(?:几|幾|多少)次|lottery chances)[？?]?$`)
+
 func accountCommand(text string) (string, string) {
 	text = strings.TrimSpace(text)
+	if lotteryBalanceQuestion.MatchString(text) {
+		return "lottery-status", ""
+	}
 	if text == "绑定教程" || text == "綁定教學" {
 		return "bind", ""
 	}
@@ -138,7 +144,17 @@ func (b *Bot) accountReply(ctx context.Context, event groupMessage, command, arg
 		if !operation_setting.GetCheckinSetting().Enabled {
 			return accountReceipt(botText(i18n.MsgQQBotCheckinDisabled))
 		}
-		if common.TurnstileCheckEnabled {
+		common.OptionMapRWMutex.RLock()
+		needsCaptcha := common.TurnstileCheckEnabled
+		common.OptionMapRWMutex.RUnlock()
+		if needsCaptcha && !b.skipCheckinCaptcha {
+			done, err := model.HasCheckedInToday(user.Id)
+			if err != nil {
+				return unavailable
+			}
+			if done {
+				return accountReceipt(botText(i18n.MsgQQBotAlreadyCheckedIn))
+			}
 			return accountReceipt(withSiteLink(botText(i18n.MsgQQBotCheckinWebsite), "profile"))
 		}
 		if model.ClaimQQBotAccountAction(b.appID, replayID, event.ID) != nil {
@@ -152,9 +168,16 @@ func (b *Bot) accountReply(ctx context.Context, event groupMessage, command, arg
 			return unavailable
 		}
 		return accountReceipt(botText(i18n.MsgQQBotCheckedIn, map[string]any{"Award": logger.FormatQuota(checkin.QuotaAwarded)}))
-	case "lottery":
+	case "lottery", "lottery-status":
 		if !middleware.LotteryFeatureEnabledForUser(user.Id) {
 			return accountReceipt(botText(i18n.MsgQQBotLotteryDisabled))
+		}
+		if command == "lottery-status" {
+			status, err := model.GetLotteryStatus(user.Id)
+			if err != nil {
+				return unavailable
+			}
+			return accountReceipt(botText(i18n.MsgQQBotLotteryRemaining, map[string]any{"Count": status.AvailableChances}))
 		}
 		allowed, _, err := middleware.TakeLotteryDrawBudget(ctx, user.Id)
 		if err != nil {
@@ -168,7 +191,18 @@ func (b *Bot) accountReply(ctx context.Context, event groupMessage, command, arg
 		}
 		draw, err := model.DrawLotteryBatch(user.Id, drawCount)
 		if errors.Is(err, model.ErrNoLotteryChances) {
-			return accountReceipt(botText(i18n.MsgQQBotLotteryNoChances))
+			if drawCount > 1 {
+				status, err := model.GetLotteryStatus(user.Id)
+				if err != nil || status.AvailableChances >= drawCount {
+					return accountReceipt(botText(i18n.MsgQQBotLotteryNotDrawn))
+				}
+				if status.AvailableChances > 0 {
+					return accountReceipt(botText(i18n.MsgQQBotLotteryInsufficient, map[string]any{
+						"Count": status.AvailableChances, "Draws": drawCount,
+					}))
+				}
+			}
+			return accountReceipt(withSiteLink(botText(i18n.MsgQQBotLotteryNoChances), "lottery"))
 		}
 		if err != nil {
 			return unavailable

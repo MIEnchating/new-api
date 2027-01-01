@@ -165,6 +165,7 @@ function QQBotSettingsForm(props: { settings: QQBotSettings }) {
       groups: props.settings.groups,
       notify_groups: props.settings.notify_groups ?? '',
       ai_admission_enabled: props.settings.ai_admission_enabled ?? false,
+      skip_checkin_captcha: props.settings.skip_checkin_captcha ?? false,
       admission_groups: props.settings.admission_groups ?? '',
       group_remarks: props.settings.group_remarks ?? {},
       chat_model: props.settings.chat_model,

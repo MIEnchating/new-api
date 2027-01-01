@@ -26,16 +26,16 @@ func modelSpelling(name string) string {
 // An exact ID wins over a display spelling and a version prefix. Match
 // whole segments so "gpt-6.3" never selects "gpt-6.30".
 func (catalog sitePricing) statusModels(input string) []string {
+	return catalog.matchModels(input, modelVersion.MatchString(input))
+}
+
+func (catalog sitePricing) matchModels(input string, allowPrefix bool) []string {
 	if !publicMetricName(input) {
 		return nil
 	}
 	key := modelSpelling(input)
-	allowPrefix := modelVersion.MatchString(input)
 	var matches, variants []string
 	for _, item := range catalog.Data {
-		if item.Name == input {
-			return []string{input}
-		}
 		name := modelSpelling(item.Name)
 		if name != key && (!allowPrefix || !strings.HasPrefix(name, key+"-")) {
 			continue
@@ -43,12 +43,15 @@ func (catalog sitePricing) statusModels(input string) []string {
 		if !publicMetricName(item.Name) {
 			continue
 		}
-		visible := slices.ContainsFunc(item.Groups, func(group string) bool {
+		visible := catalog.GroupRatios == nil || slices.ContainsFunc(item.Groups, func(group string) bool {
 			_, ok := catalog.GroupRatios[group]
 			return group == "all" || ok && publicMetricName(group)
 		})
 		if !visible {
 			continue
+		}
+		if item.Name == input {
+			return []string{input}
 		}
 		if name == key {
 			matches = append(matches, item.Name)
@@ -63,18 +66,22 @@ func (catalog sitePricing) statusModels(input string) []string {
 	return slices.Compact(matches)
 }
 
+func modelChoices(matches []string, heading string) (botMessage, []string) {
+	choices := matches[:min(len(matches), siteResultLimit)]
+	lines := []string{botText(heading)}
+	for i, name := range choices {
+		lines = append(lines, strconv.Itoa(i+1)+". "+name)
+	}
+	if len(matches) > len(choices) {
+		lines = append(lines, botText(i18n.MsgQQBotModelOverflow, map[string]any{"Count": len(matches) - len(choices)}))
+	}
+	return groupAnswer(strings.Join(lines, "\n")), slices.Clone(choices)
+}
+
 func (b *Bot) modelStatus(ctx context.Context, catalog sitePricing, matches []string, page int) botMessage {
 	if len(matches) > 1 {
-		choices := matches[:min(len(matches), siteResultLimit)]
-		lines := []string{botText(i18n.MsgQQBotChooseModel)}
-		for i, name := range choices {
-			lines = append(lines, strconv.Itoa(i+1)+". "+name)
-		}
-		if len(matches) > len(choices) {
-			lines = append(lines, botText(i18n.MsgQQBotModelOverflow, map[string]any{"Count": len(matches) - len(choices)}))
-		}
-		msg := groupAnswer(strings.Join(lines, "\n"))
-		msg.turn.subject.choices = slices.Clone(choices)
+		msg, choices := modelChoices(matches, i18n.MsgQQBotChooseModel)
+		msg.turn.subject.choices = choices
 		return msg
 	}
 	if len(matches) == 0 {

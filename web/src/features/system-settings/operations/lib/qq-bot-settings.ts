@@ -30,6 +30,7 @@ export const qqBotSettingsSchema = z.object({
   groups: z.string().trim().max(8192),
   notify_groups: z.string().trim().max(2048),
   ai_admission_enabled: z.boolean(),
+  skip_checkin_captcha: z.boolean(),
   admission_groups: z.string().trim().max(2048),
   group_remarks: z.record(z.string(), z.string().trim().max(64)),
   chat_model: z.string().trim().max(256),

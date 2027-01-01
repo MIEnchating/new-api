@@ -49,6 +49,7 @@ type PublicSettingsFields struct {
 	Groups                   string            `json:"groups"`
 	NotifyGroups             string            `json:"notify_groups"`
 	AIAdmissionEnabled       bool              `json:"ai_admission_enabled"`
+	SkipCheckinCaptcha       bool              `json:"skip_checkin_captcha"`
 	AdmissionGroups          string            `json:"admission_groups"`
 	ManagedGroups            []string          `json:"managed_groups,omitempty"`
 	GroupRemarks             map[string]string `json:"group_remarks,omitempty"`
@@ -284,6 +285,7 @@ func (r *Runtime) PrepareUpdate(encoded string, input SettingsUpdate, ownerID in
 		return "", err
 	}
 	input.AIAdmissionEnabled = cfg.aiAdmissionEnabled
+	input.SkipCheckinCaptcha = cfg.skipCheckinCaptcha
 	// Older clients omit remarks. An explicit empty map clears them.
 	remarks := input.GroupRemarks
 	if remarks == nil && previous.AppID == input.AppID {
@@ -432,6 +434,7 @@ func (s SettingsUpdate) compile(host, port string) (config, error) {
 		}
 		cfg.disabledCommands = append(cfg.disabledCommands, key)
 	}
+	cfg.skipCheckinCaptcha = s.SkipCheckinCaptcha && !slices.Contains(cfg.disabledCommands, "group.checkin")
 	if s.ChatTokenID < 0 || len(s.AppSecret) > 1024 || len(s.ChatKey) > 1024 || len(s.Groups) > 8192 || len(s.NotifyGroups) > 2048 || len(s.AdmissionGroups) > 2048 || len(s.ChatModel) > 256 {
 		return config{}, common.NewMessage("Invalid parameters")
 	}
