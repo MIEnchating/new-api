@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { isHttpUrl } from '@/lib/content-format'
-import { formatTimestampToDate } from '@/lib/format'
+import { formatNumber, formatTimestampToDate } from '@/lib/format'
 
 import {
   CHANNEL_TYPES,
@@ -155,6 +155,18 @@ export function getChannelNameHref(
 
   const href = baseUrl?.trim() ?? ''
   return href && isHttpUrl(href) ? href : null
+}
+
+export function getMultiKeyAvailability(
+  channel: Channel,
+  locale: Intl.LocalesArgument
+): string | null {
+  const total = channel.channel_info?.multi_key_size ?? 0
+  if (!isMultiKeyChannel(channel) || total <= 0) return null
+  const disabled = Object.keys(
+    channel.channel_info.multi_key_status_list ?? {}
+  ).length
+  return `${formatNumber(Math.max(0, total - disabled), locale)}/${formatNumber(total, locale)}`
 }
 
 // ============================================================================

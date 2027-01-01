@@ -897,7 +897,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
           ) : (
             <DataTableView
               table={table}
-              containerClassName='min-h-0 flex-1 rounded-md'
+              containerClassName='min-h-0 flex-1'
               tableContainerClassName='h-full'
               tableClassName={cn('table-fixed', {
                 'min-w-[232px]': !showBillingMode && !showPriceSummary,

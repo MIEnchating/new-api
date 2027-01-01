@@ -82,7 +82,7 @@ export function HowItWorks({ docsUrl }: { docsUrl: string }) {
           {steps.map((step, index) => (
             <li key={step.title} className='relative flex gap-4'>
               <span
-                className='home-step-number grid size-9 shrink-0 place-items-center rounded-full border font-mono text-sm'
+                className='home-step-number grid size-9 shrink-0 place-items-center rounded-sm border font-mono text-sm'
                 aria-hidden='true'
               >
                 0{index + 1}

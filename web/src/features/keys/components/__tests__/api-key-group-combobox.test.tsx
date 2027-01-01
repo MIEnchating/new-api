@@ -243,7 +243,7 @@ describe('API key group combobox', () => {
     expect(getTrigger()).toHaveAttribute('aria-expanded', 'false')
   })
 
-  test('uses the compact table capsules in the selected group and dropdown options', () => {
+  test('uses the compact table badges in the selected group and dropdown options', () => {
     setReducedMotion(false)
     render(<Harness initialValue='auto' />)
 
@@ -275,7 +275,7 @@ describe('API key group combobox', () => {
     expect(triggerRatio).toHaveClass(
       'relative',
       'overflow-visible',
-      'rounded-md',
+      'rounded-sm',
       'h-5',
       'min-w-12'
     )
@@ -319,7 +319,7 @@ describe('API key group combobox', () => {
     expect(defaultRatio).toHaveClass(
       'h-5',
       'min-w-12',
-      'rounded-full',
+      'rounded-sm',
       'tabular-nums',
       'border-muted-foreground/30'
     )

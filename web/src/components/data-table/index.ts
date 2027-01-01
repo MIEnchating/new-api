@@ -38,6 +38,7 @@ export {
 
 export { DataTablePage } from './layout/data-table-page'
 export { MobileCardList } from './layout/mobile-card-list'
+export { renderCellContent } from './layout/card-cell-utils'
 
 export { useDataTable } from './hooks/use-data-table'
 export {

@@ -86,7 +86,7 @@ export function Hero(props: HeroProps) {
           <div className='home-hero-copy max-w-xl'>
             <Badge
               variant='outline'
-              className='border-primary/20 bg-primary/5 text-primary mb-5 h-auto max-w-full gap-2 rounded-full px-3 py-1.5 whitespace-normal shadow-xs'
+              className='border-primary/20 bg-primary/5 text-primary mb-5 h-auto max-w-full gap-2 rounded-sm px-3 py-1.5 whitespace-normal shadow-xs'
             >
               <span
                 aria-hidden='true'

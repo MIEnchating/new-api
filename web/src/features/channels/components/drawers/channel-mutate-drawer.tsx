@@ -2669,7 +2669,7 @@ export function ChannelMutateDrawer({
                     triggerProps={{
                       type: 'button',
                       'aria-label': t('How model mapping works'),
-                      className: 'size-4 rounded-full',
+                      className: 'size-4',
                     }}
                     contentProps={{
                       collisionPadding: 16,

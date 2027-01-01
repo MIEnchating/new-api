@@ -18,8 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useEffect, useState } from 'react'
 
-function resolveThemeRadiusPx(cssVariable = '--radius-md'): number | undefined {
-  if (typeof document === 'undefined') return undefined
+export function resolveThemeRadiusPx(
+  cssVariable = '--radius-md'
+): number | undefined {
+  if (typeof document === 'undefined' || !document.body) return undefined
 
   const probe = document.createElement('div')
   probe.style.borderRadius = `var(${cssVariable})`
@@ -27,7 +29,7 @@ function resolveThemeRadiusPx(cssVariable = '--radius-md'): number | undefined {
   probe.style.position = 'absolute'
   probe.style.visibility = 'hidden'
 
-  document.documentElement.appendChild(probe)
+  document.body.appendChild(probe)
   const resolvedRadius = getComputedStyle(probe).borderTopLeftRadius
   probe.remove()
 
@@ -36,14 +38,22 @@ function resolveThemeRadiusPx(cssVariable = '--radius-md'): number | undefined {
 }
 
 export function useThemeRadiusPx(
-  cssVariable = '--radius-md',
-  refreshKey?: string
+  cssVariable = '--radius-md'
 ): number | undefined {
   const [radius, setRadius] = useState<number | undefined>()
 
   useEffect(() => {
-    setRadius(resolveThemeRadiusPx(cssVariable))
-  }, [cssVariable, refreshKey])
+    const update = () => setRadius(resolveThemeRadiusPx(cssVariable))
+    update()
+
+    // The theme provider applies preferences after its children's effects.
+    const observer = new MutationObserver(update)
+    observer.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-theme-preset', 'data-theme-radius'],
+    })
+    return () => observer.disconnect()
+  }, [cssVariable])
 
   return radius
 }

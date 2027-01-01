@@ -21,32 +21,12 @@ import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { getSuccessRateColor } from '@/features/performance-metrics/lib/format'
+import dayjs from '@/lib/dayjs'
 import { useChartTheme } from '@/lib/use-chart-theme'
 import { cn } from '@/lib/utils'
 import { VCHART_OPTION } from '@/lib/vchart'
 
 import type { LatencyTimePoint, UptimeDayPoint } from '../lib/mock-stats'
-
-function formatHourLabel(iso: string): string {
-  const date = new Date(iso)
-  const hours = date.getHours()
-  return `${String(hours).padStart(2, '0')}:00`
-}
-
-function formatDayLabel(date: string): string {
-  const parsed = new Date(date)
-  if (date.includes('T')) {
-    return parsed.toLocaleString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-    })
-  }
-  return parsed.toLocaleDateString(undefined, {
-    month: 'short',
-    day: 'numeric',
-  })
-}
 
 function getChartThemeTokens(resolvedTheme: string) {
   return {
@@ -102,7 +82,7 @@ export function LatencyTrendChart(props: {
   const spec = useMemo(() => {
     if (props.series.length === 0) return null
     const data = props.series.map((point) => ({
-      time: formatHourLabel(point.timestamp),
+      time: dayjs(point.timestamp).format('MM-DD HH:mm'),
       group: point.group,
       ttft: point.ttft_ms,
     }))
@@ -190,7 +170,7 @@ export function LatencyTrendChart(props: {
 // ---------------------------------------------------------------------------
 
 export function UptimeTrendChart(props: {
-  series: UptimeDayPoint[]
+  series: Pick<UptimeDayPoint, 'date' | 'uptime_pct'>[]
   className?: string
 }) {
   const { t } = useTranslation()
@@ -201,10 +181,8 @@ export function UptimeTrendChart(props: {
     if (props.series.length === 0) return null
 
     const rawData = props.series.map((point) => ({
-      date: formatDayLabel(point.date),
+      date: dayjs(point.date).format('MM-DD HH:mm'),
       uptime: toUptimeChartValue(point.uptime_pct),
-      incidents: point.incidents,
-      outage: point.outage_minutes,
     }))
     const data =
       rawData.length === 1
@@ -241,16 +219,8 @@ export function UptimeTrendChart(props: {
           },
           content: [
             {
-              key: t('Uptime'),
+              key: t('Success rate'),
               value: (d: { uptime: number }) => `${d.uptime.toFixed(2)}%`,
-            },
-            {
-              key: t('Incidents'),
-              value: (d: { incidents: number }) => `${d.incidents}`,
-            },
-            {
-              key: t('Outage'),
-              value: (d: { outage: number }) => `${d.outage} ${t('minutes')}`,
             },
           ],
         },

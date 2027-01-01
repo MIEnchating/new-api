@@ -31,14 +31,15 @@ import { handleServerError } from '@/lib/handle-server-error'
 import { cn } from '@/lib/utils'
 
 interface CopyButtonProps {
-  disabled?: boolean
   value?: string
   getValue?: () => Promise<string>
   children?: ReactNode
   className?: string
   iconClassName?: string
   variant?: 'ghost' | 'outline' | 'default' | 'secondary' | 'destructive'
-  size?: 'default' | 'sm' | 'lg' | 'icon'
+  size?: 'default' | 'sm' | 'lg' | 'icon' | 'icon-xs'
+  disabled?: boolean
+  notify?: boolean
   tooltip?: string
   successTooltip?: string
   'aria-label'?: string
@@ -47,18 +48,19 @@ interface CopyButtonProps {
 export function CopyButton({
   value,
   getValue,
-  disabled,
   children,
   className,
   iconClassName,
   variant = 'ghost',
   size = 'icon',
+  disabled,
+  notify = false,
   tooltip,
   successTooltip,
   'aria-label': ariaLabel,
 }: CopyButtonProps) {
   const { t } = useTranslation()
-  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
+  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify })
   const [loading, setLoading] = useState(false)
   const isCopied =
     copiedText !== null && (getValue ? true : copiedText === value)
@@ -69,7 +71,7 @@ export function CopyButton({
       const text = getValue ? await getValue() : value
       if (text === undefined || (getValue && text === '')) return
       const success = await copyToClipboard(text)
-      if (!success) {
+      if (!success && !notify) {
         handleServerError(new Error(t('Failed to copy to clipboard')))
       }
     } catch (error) {

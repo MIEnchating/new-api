@@ -21,6 +21,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import {
   AlertTriangle,
+  Box,
+  KeyRound,
+  RefreshCw,
   ChevronDown,
   ChevronRight,
   ListOrdered,
@@ -31,8 +34,9 @@ import { useState, useMemo, useContext, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
+import { TimestampCell } from '@/components/activity-time-cell'
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { BadgeListCell } from '@/components/data-table'
+import { BadgeListCell, TruncatedCell } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { ProviderBadge } from '@/components/provider-badge'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
@@ -53,17 +57,13 @@ import {
   formatQuotaWithCurrency,
   getCurrencyLabel,
 } from '@/lib/currency'
-import { formatTimestampToDate } from '@/lib/format'
+import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
-import {
-  createServerError,
-  translateServerText,
-} from '@/lib/server-error-message'
-import { truncateText } from '@/lib/utils'
+import { createServerError } from '@/lib/server-error-message'
+import { cn, truncateText } from '@/lib/utils'
 
 import { getCodexUsage, updateChannelBalance } from '../api'
 import {
-  CHANNEL_STATUS_CONFIG,
   CHANNEL_TYPE_TASK_PLUGIN,
   CHANNEL_TYPE_VLLM,
   CHANNEL_TYPE_SGLANG,
@@ -80,6 +80,7 @@ import {
   getChannelTypeIcon,
   getChannelTypeLabel,
   getResponseTimeConfig,
+  getMultiKeyAvailability,
   isMultiKeyChannel,
   parseModelsList,
   parseGroupsList,
@@ -100,6 +101,7 @@ import type { Channel } from '../types'
 import { ChannelBalanceDetails } from './channel-balance-details'
 import { ChannelRouteStatusBadge } from './channel-route-status-badge'
 import { ChannelRowActionsLayoutContext } from './channel-row-actions-context'
+import { ChannelStatusCell } from './channel-status'
 import { TaskPluginChannelBadge } from './channel-type-badge'
 import { useChannels } from './channels-provider'
 import { DataTableRowActions } from './data-table-row-actions'
@@ -194,6 +196,41 @@ function UpstreamUpdateTags({ channel }: { channel: Channel }) {
   )
 }
 
+function ChannelKeyCount(props: {
+  channel: Channel
+  tooltip: string
+  availability: string | null
+}) {
+  const { t } = useTranslation()
+  const { setCurrentRow, setOpen } = useChannels()
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant='ghost'
+            size='xs'
+            className='order-last h-4 gap-1 px-0.5 text-[11px] tabular-nums'
+            aria-label={
+              props.availability
+                ? `${t('Manage Keys')} ${props.availability}`
+                : t('Manage Keys')
+            }
+            onClick={() => {
+              setCurrentRow(props.channel)
+              setOpen('multi-key-manage')
+            }}
+          />
+        }
+      >
+        <KeyRound className='size-3' aria-hidden />
+        {props.availability}
+      </TooltipTrigger>
+      <TooltipContent>{props.tooltip}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 /**
  * Priority cell component with inline editing
  */
@@ -224,6 +261,7 @@ function TagPriorityCell({ channel }: { channel: TagRow }) {
   return (
     <>
       <NumericSpinnerInput
+        ariaLabel={t('Priority')}
         value={priority ?? 0}
         onChange={(value) => {
           setPendingValue(value)
@@ -263,6 +301,7 @@ function ChannelFieldCell({
   min: number
 }) {
   const queryClient = useQueryClient()
+  const { t } = useTranslation()
   const fieldUpdateScheduler = useMemo(
     () =>
       createChannelFieldUpdateScheduler((nextValue) => {
@@ -275,6 +314,7 @@ function ChannelFieldCell({
 
   return (
     <NumericSpinnerInput
+      ariaLabel={field === 'priority' ? t('Priority') : t('Weight')}
       value={value ?? 0}
       onChange={fieldUpdateScheduler.schedule}
       onCommit={fieldUpdateScheduler.flush}
@@ -313,6 +353,7 @@ function TagWeightCell({ channel }: { channel: TagRow }) {
   return (
     <>
       <NumericSpinnerInput
+        ariaLabel={t('Weight')}
         value={weight ?? 0}
         onChange={(value) => {
           setPendingValue(value)
@@ -353,7 +394,7 @@ const SENSITIVE_MASK = '••••'
 export function BalanceCell({ channel }: { channel: Channel }) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
-  const layout = useContext(ChannelRowActionsLayoutContext)
+  const card = useContext(ChannelRowActionsLayoutContext) === 'card'
   const { sensitiveVisible, setCurrentRow, setOpen } = useChannels()
   const isTagRow = isTagAggregateRow(channel)
   const balance = channel.balance || 0
@@ -382,7 +423,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
     digitsLarge: 2,
     digitsSmall: 4,
     abbreviate: false,
-    showSymbol: layout !== 'card',
+    showSymbol: true,
   } as const
   // Precise values are kept for the tooltip; long values are shown compactly inline.
   const usedFull = withSuffix(
@@ -390,7 +431,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
       digitsLarge: 2,
       digitsSmall: 4,
       abbreviate: true,
-      showSymbol: layout !== 'card',
+      showSymbol: true,
     })
   )
   const usedDisplay =
@@ -399,7 +440,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
           formatQuotaWithCurrency(usedQuota, {
             compact: true,
             locale,
-            showSymbol: layout !== 'card',
+            showSymbol: true,
           })
         )
       : usedFull
@@ -412,7 +453,7 @@ export function BalanceCell({ channel }: { channel: Channel }) {
           formatCurrencyFromUSD(balance, {
             compact: true,
             locale,
-            showSymbol: layout !== 'card',
+            showSymbol: true,
           })
         )
       : remainingFull
@@ -460,7 +501,9 @@ export function BalanceCell({ channel }: { channel: Channel }) {
                 size='sm'
                 copyable={false}
                 showDot={false}
-                className='-ml-1.5 cursor-help'
+                className={
+                  card ? 'cursor-help px-0 text-[13px]' : '-ml-1.5 cursor-help'
+                }
               />
             }
           />
@@ -570,62 +613,115 @@ export function BalanceCell({ channel }: { channel: Channel }) {
       size='sm'
       copyable={false}
       showDot={false}
-      className={balanceClickable ? 'cursor-pointer' : 'cursor-help'}
-      onClick={balanceClickable ? handleClickUpdate : undefined}
+      type={card ? 'text' : undefined}
+      className={cn(
+        balanceClickable ? 'cursor-pointer' : 'cursor-help',
+        card && 'text-[13px] font-medium tabular-nums',
+        card &&
+          balanceQueryable &&
+          !detail?.error &&
+          usedPercent === null &&
+          'text-foreground'
+      )}
+      onClick={!card && balanceClickable ? handleClickUpdate : undefined}
     />
   )
   const balanceQueryHint = balanceClickable && channel.type !== 57
 
+  const usedAmount = (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <StatusBadge
+            label={sensitiveVisible ? usedDisplay : SENSITIVE_MASK}
+            variant='neutral'
+            size='sm'
+            copyable={false}
+            showDot={false}
+            type={card ? 'text' : undefined}
+            className={cn(
+              'cursor-help',
+              card && 'text-foreground text-[13px] font-medium tabular-nums'
+            )}
+          />
+        }
+      />
+      <TooltipContent>
+        <p>{sensitiveVisible ? usedLabel : maskedUsedLabel}</p>
+      </TooltipContent>
+    </Tooltip>
+  )
+  const remainingAmount = (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          isInferenceChannel || (card && balanceClickable) ? (
+            <Button
+              variant='ghost'
+              size='sm'
+              className='h-auto max-w-full rounded-sm p-0'
+              aria-haspopup={
+                isInferenceChannel || channel.type === 57 ? 'dialog' : undefined
+              }
+              aria-busy={isUpdating}
+              onClick={handleClickUpdate}
+            >
+              {remainingBadge}
+            </Button>
+          ) : (
+            remainingBadge
+          )
+        }
+      />
+      <TooltipContent className='flex-col items-start'>
+        <p>{remainingTooltipLabel}</p>
+        {sensitiveVisible && balanceQueryHint && (
+          <ChannelBalanceDetails
+            result={detail}
+            updatedTime={channel.balance_updated_time}
+          />
+        )}
+        {balanceQueryHint && <p>{t('Click to update balance')}</p>}
+      </TooltipContent>
+    </Tooltip>
+  )
+
   return (
     <TooltipProvider>
-      <div className='-ml-1.5 flex items-center gap-1'>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <StatusBadge
-                label={sensitiveVisible ? usedDisplay : SENSITIVE_MASK}
-                variant='neutral'
-                size='sm'
-                copyable={false}
-                showDot={false}
-                className='cursor-help'
-              />
-            }
-          />
-          <TooltipContent>
-            <p>{sensitiveVisible ? usedLabel : maskedUsedLabel}</p>
-          </TooltipContent>
-        </Tooltip>
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              isInferenceChannel ? (
+      {card ? (
+        <div className='col-span-2 grid min-w-0 grid-cols-subgrid'>
+          <div className='flex min-w-0 flex-col items-start gap-0.5'>
+            <span className='text-muted-foreground text-xs'>{t('Used')}</span>
+            {usedAmount}
+          </div>
+          <div className='flex min-w-0 flex-col items-start gap-0.5'>
+            <span className='text-muted-foreground flex items-center gap-1 text-xs'>
+              {t('Remaining')}
+              {balanceQueryHint && (
                 <Button
                   variant='ghost'
-                  size='sm'
-                  className='h-auto rounded-full p-0'
-                  aria-haspopup='dialog'
+                  size='icon-xs'
+                  className='size-4'
+                  aria-label={t('Update Balance')}
+                  disabled={isUpdating}
                   onClick={handleClickUpdate}
                 >
-                  {remainingBadge}
+                  <RefreshCw
+                    className={cn('size-3', isUpdating && 'animate-spin')}
+                    aria-hidden
+                  />
                 </Button>
-              ) : (
-                remainingBadge
-              )
-            }
-          />
-          <TooltipContent className='flex-col items-start'>
-            <p>{remainingTooltipLabel}</p>
-            {sensitiveVisible && balanceQueryHint && (
-              <ChannelBalanceDetails
-                result={detail}
-                updatedTime={channel.balance_updated_time}
-              />
-            )}
-            {balanceQueryHint && <p>{t('Click to update balance')}</p>}
-          </TooltipContent>
-        </Tooltip>
-      </div>
+              )}
+            </span>
+            {remainingAmount}
+          </div>
+        </div>
+      ) : (
+        <div className='-ml-1.5 flex items-center gap-1'>
+          {usedAmount}
+          {remainingAmount}
+        </div>
+      )}
 
       <CodexUsageDialog
         open={codexUsageOpen}
@@ -675,16 +771,14 @@ export function BalanceCell({ channel }: { channel: Channel }) {
 export function useChannelsColumns(
   options: {
     enableSelection?: boolean
+    card?: boolean
   } = {}
 ): ColumnDef<Channel>[] {
   const { t, i18n } = useTranslation()
   const { sensitiveVisible } = useChannels()
   const enableSelection = options.enableSelection ?? true
+  const card = options.card ?? false
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  // The column definitions only depend on the translation function, the active
-  // locale, and sensitive-data visibility. Memoizing keeps the array (and every
-  // cell renderer reference) stable across unrelated re-renders, so react-table
-  // does not invalidate the whole row model on each parent render.
   return useMemo<ColumnDef<Channel>[]>(
     () => [
       // Checkbox column
@@ -786,7 +880,7 @@ export function useChannelsColumns(
             channel.has_param_override ??
             Boolean(channel.param_override?.trim())
           const remark = channel.remark?.trim() ?? ''
-          const remarkIsUrl = isHttpUrl(remark)
+          const remarkLabel = card ? remark : truncateText(remark, 40)
           const channelNameHref = getChannelNameHref(
             channel.base_url,
             sensitiveVisible
@@ -795,7 +889,11 @@ export function useChannelsColumns(
           const channelName = (
             <TruncatedText
               text={sensitiveVisible ? name : SENSITIVE_MASK}
-              className='font-medium'
+              className={
+                card
+                  ? 'text-[15px] font-semibold tracking-tight'
+                  : 'font-medium'
+              }
               maxWidth='max-w-full'
             />
           )
@@ -852,31 +950,26 @@ export function useChannelsColumns(
                   )}
                   <UpstreamUpdateTags channel={channel} />
                 </div>
-                {remark && (
-                  <TooltipProvider delay={200}>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          remarkIsUrl ? (
-                            <a
-                              href={remark}
-                              target='_blank'
-                              rel='noopener noreferrer'
-                              className='text-info max-w-full truncate text-xs hover:underline'
-                              onClick={(event) => event.stopPropagation()}
-                            />
-                          ) : (
-                            <span className='text-muted-foreground max-w-full truncate text-xs' />
-                          )
-                        }
+                {remark && sensitiveVisible && (
+                  <TruncatedCell
+                    tooltipContent={remark}
+                    className='text-muted-foreground text-xs'
+                    side='bottom'
+                  >
+                    {isHttpUrl(remark) ? (
+                      <a
+                        href={remark}
+                        target='_blank'
+                        rel='noopener noreferrer'
+                        className='text-info hover:underline'
+                        onClick={(event) => event.stopPropagation()}
                       >
-                        {truncateText(remark, 40)}
-                      </TooltipTrigger>
-                      <TooltipContent side='bottom' className='max-w-xs'>
-                        {remark}
-                      </TooltipContent>
-                    </Tooltip>
-                  </TooltipProvider>
+                        {remarkLabel}
+                      </a>
+                    ) : (
+                      remarkLabel
+                    )}
+                  </TruncatedCell>
                 )}
               </div>
             </div>
@@ -927,13 +1020,19 @@ export function useChannelsColumns(
               : undefined
 
           return (
-            <div className='flex max-w-full min-w-0 items-center gap-2 overflow-hidden'>
-              {isMultiKey && (
+            <div
+              className={
+                card
+                  ? 'contents'
+                  : 'flex max-w-full min-w-0 items-center gap-2 overflow-hidden'
+              }
+            >
+              {isMultiKey && !card && (
                 <TooltipProvider delay={100}>
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <span className='border-border bg-muted text-primary inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border' />
+                        <span className='border-border bg-muted text-primary inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-sm border' />
                       }
                     >
                       <MultiKeyModeIcon className='h-3 w-3' />
@@ -946,6 +1045,7 @@ export function useChannelsColumns(
               )}
               {type === CHANNEL_TYPE_TASK_PLUGIN ? (
                 <TaskPluginChannelBadge
+                  display={card ? 'label' : undefined}
                   pluginKey={
                     parseChannelSettings(channel.setting)?.task_plugin_key
                   }
@@ -959,7 +1059,11 @@ export function useChannelsColumns(
                       }
                     >
                       <ProviderBadge
-                        iconKey={`${iconName}.Color`}
+                        type={card ? 'text' : undefined}
+                        labelClassName={
+                          card ? 'text-[11px] font-normal' : undefined
+                        }
+                        iconKey={card ? undefined : `${iconName}.Color`}
                         iconSize={18}
                         label={typeName}
                         colorText={false}
@@ -971,6 +1075,13 @@ export function useChannelsColumns(
                     <TooltipContent side='top'>{typeName}</TooltipContent>
                   </Tooltip>
                 </TooltipProvider>
+              )}
+              {isMultiKey && card && (
+                <ChannelKeyCount
+                  channel={channel}
+                  tooltip={multiKeyTooltip}
+                  availability={getMultiKeyAvailability(channel, locale)}
+                />
               )}
               {isIonet && (
                 <TooltipProvider delay={100}>
@@ -1052,8 +1163,6 @@ export function useChannelsColumns(
         cell: ({ row }) => {
           const isTagRow = isTagAggregateRow(row.original)
           const status = row.getValue('status') as number
-          const channel = row.original as Channel
-
           // Tag row: show aggregated status
           if (isTagRow) {
             const childrenCount = (row.original as TagRow).children?.length || 0
@@ -1082,82 +1191,7 @@ export function useChannelsColumns(
             }
           }
 
-          // Regular channel row
-          const config =
-            CHANNEL_STATUS_CONFIG[
-              status as keyof typeof CHANNEL_STATUS_CONFIG
-            ] || CHANNEL_STATUS_CONFIG[0]
-
-          const isMultiKey = isMultiKeyChannel(channel)
-          const keySize = channel.channel_info?.multi_key_size ?? 0
-          const disabledCount = channel.channel_info?.multi_key_status_list
-            ? Object.keys(channel.channel_info.multi_key_status_list).length
-            : 0
-          const enabledCount = Math.max(0, keySize - disabledCount)
-          const label =
-            isMultiKey && keySize > 0
-              ? `${t(config.label)} (${enabledCount}/${keySize})`
-              : t(config.label)
-
-          // Auto-disabled: show reason and time tooltip
-          if (status === 3) {
-            let statusReason = ''
-            let statusTime = ''
-            try {
-              const otherInfo = channel.other_info
-                ? JSON.parse(channel.other_info)
-                : null
-              if (otherInfo) {
-                statusReason = otherInfo.status_reason || ''
-                statusTime = otherInfo.status_time
-                  ? formatTimestampToDate(otherInfo.status_time)
-                  : ''
-              }
-            } catch {
-              /* empty */
-            }
-
-            if (statusReason || statusTime) {
-              return (
-                <TooltipProvider delay={100}>
-                  <Tooltip>
-                    <TooltipTrigger render={<span />}>
-                      <StatusBadge
-                        label={label}
-                        variant={config.variant}
-                        size='sm'
-                        copyable={false}
-                      />
-                    </TooltipTrigger>
-                    <TooltipContent side='top' className='max-w-xs'>
-                      <div className='space-y-1 text-xs'>
-                        {statusReason && (
-                          <div className='wrap-anywhere'>
-                            {t('Reason:')}{' '}
-                            {translateServerText(t, statusReason)}
-                          </div>
-                        )}
-                        {statusTime && (
-                          <div>
-                            {t('Time:')} {statusTime}
-                          </div>
-                        )}
-                      </div>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )
-            }
-          }
-
-          return (
-            <StatusBadge
-              label={label}
-              variant={config.variant}
-              size='sm'
-              copyable={false}
-            />
-          )
+          return <ChannelStatusCell channel={row.original} />
         },
         filterFn: (row, id, value) => {
           if (!value || value.length === 0 || value.includes('all')) {
@@ -1186,6 +1220,21 @@ export function useChannelsColumns(
           const modelArray = parseModelsList(models)
           return (
             <BadgeListCell
+              summary={
+                card ? (
+                  <Button
+                    variant='ghost'
+                    size='xs'
+                    disabled={!modelArray.length}
+                    className='text-muted-foreground max-w-full gap-1 px-1 text-xs font-normal'
+                  >
+                    <Box className='size-3.5' aria-hidden />
+                    {t('{{count}} models', {
+                      count: formatNumber(modelArray.length, locale),
+                    })}
+                  </Button>
+                ) : undefined
+              }
               items={modelArray.map((model) => (
                 <StatusBadge
                   key={model}
@@ -1212,10 +1261,14 @@ export function useChannelsColumns(
           const groupArray = parseGroupsList(group)
           return (
             <BadgeListCell
+              alignToHeader={!card}
+              expandable={card}
+              expandLabel={t('Show all groups')}
               items={groupArray.map((g) => (
                 <GroupBadge
                   key={g}
                   group={g}
+                  className={card ? 'bg-current/10 text-xs' : undefined}
                   label={sensitiveVisible ? undefined : SENSITIVE_MASK}
                   size='sm'
                 />
@@ -1292,16 +1345,25 @@ export function useChannelsColumns(
         header: t('Response'),
         meta: { mobileHidden: true },
         cell: ({ row }) => {
-          const responseTime = row.getValue('response_time') as number
+          const responseTime = row.getValue<number>('response_time')
           const config = getResponseTimeConfig(responseTime)
-
+          const tagCard = card && isTagAggregateRow(row.original)
+          const displayTime = tagCard ? Math.round(responseTime) : responseTime
+          const label =
+            tagCard && responseTime > 0 && responseTime < 1
+              ? `<${formatResponseTime(1, t)}`
+              : formatResponseTime(displayTime, t)
           return (
             <StatusBadge
-              label={formatResponseTime(responseTime, t)}
+              label={label}
               variant={config.variant}
               size='sm'
+              type={card ? 'text' : undefined}
+              showDot={card && responseTime > 0}
               copyable={false}
-              className='-ml-1.5'
+              className={
+                card ? 'text-[13px] font-medium tabular-nums' : '-ml-1.5'
+              }
             />
           )
         },
@@ -1316,34 +1378,28 @@ export function useChannelsColumns(
         cell: ({ row }) => {
           const testTime = row.getValue('test_time') as number
 
-          // For invalid timestamps, show "Never" badge
-          if (!testTime || testTime === 0) {
-            return <span className='text-muted-foreground text-xs'>-</span>
+          if (!testTime || testTime === -1) {
+            return (
+              <span className='text-muted-foreground text-xs'>
+                {card ? t('No test history') : '-'}
+              </span>
+            )
           }
-
-          const timeText = formatRelativeTime(testTime, locale)
-          const fullDate = formatTimestampToDate(testTime)
-
-          // For valid timestamps, show tooltip with full date
+          const relative = formatRelativeTime(testTime, locale)
           return (
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <StatusBadge
-                      label={timeText}
-                      variant='neutral'
-                      size='sm'
-                      copyable={false}
-                      className='-ml-1.5 cursor-pointer'
-                    />
-                  }
-                />
-                <TooltipContent side='top'>
-                  <p className='font-mono text-sm'>{fullDate}</p>
-                </TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+            <TimestampCell
+              timestamp={testTime}
+              locale={locale}
+              justNowLabel={t('Just now')}
+              relativeText={
+                card ? t('Tested {{time}}', { time: relative }) : relative
+              }
+              className={
+                card
+                  ? 'min-w-0 text-xs'
+                  : 'text-muted-foreground w-fit cursor-pointer text-sm font-medium'
+              }
+            />
           )
         },
         size: 120,
@@ -1374,6 +1430,6 @@ export function useChannelsColumns(
         meta: { pinned: 'right' as const },
       },
     ],
-    [enableSelection, t, locale, sensitiveVisible]
+    [card, enableSelection, t, locale, sensitiveVisible]
   )
 }

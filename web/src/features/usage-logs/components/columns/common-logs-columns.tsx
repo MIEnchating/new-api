@@ -600,7 +600,7 @@ export function useCommonLogsColumns(
                         showDot={false}
                         copyable={false}
                         variant='neutral'
-                        className='h-5 min-w-5 justify-center rounded-full px-1 font-mono text-xs'
+                        className='h-5 min-w-5 justify-center px-1 font-mono text-xs'
                         aria-label={`${t('Key')} ${multiKeyIndex}`}
                       />
                     )}
@@ -758,7 +758,7 @@ export function useCommonLogsColumns(
                     copyText={sensitiveVisible ? log.token_name : undefined}
                     size='sm'
                     showDot={false}
-                    className='border-border/60 bg-muted/30 text-foreground h-6 max-w-full gap-1.5 overflow-hidden rounded-md border px-2 py-0.5 [font-family:var(--font-body)]'
+                    className='border-border/60 bg-muted/30 text-foreground h-6 max-w-full gap-1.5 overflow-hidden border px-2 py-0.5 [font-family:var(--font-body)]'
                   />
                 </TooltipTrigger>
                 {sensitiveVisible && tokenName.length > 16 && (

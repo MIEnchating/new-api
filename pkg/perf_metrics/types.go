@@ -34,6 +34,7 @@ type QueryParams struct {
 
 // Summary is the request-weighted aggregate over every bucket in the window.
 type Summary struct {
+	AvgTtftMs    *int64  `json:"avg_ttft_ms,omitempty"`
 	AvgLatencyMs int64   `json:"avg_latency_ms"`
 	SuccessRate  float64 `json:"success_rate"`
 	AvgTps       float64 `json:"avg_tps"`
@@ -72,6 +73,7 @@ type SuccessRatePoint struct {
 }
 
 type ModelSummary struct {
+	AvgTtftMs           *int64             `json:"avg_ttft_ms,omitempty"`
 	ModelName           string             `json:"model_name"`
 	AvgLatencyMs        int64              `json:"avg_latency_ms"`
 	SuccessRate         float64            `json:"success_rate"`
@@ -228,6 +230,22 @@ type counters struct {
 	cacheTokenDenominator int64
 }
 
+func (c *counters) merge(other counters) {
+	c.requestCount += other.requestCount
+	c.successCount += other.successCount
+	c.totalLatencyMs += other.totalLatencyMs
+	c.ttftSumMs += other.ttftSumMs
+	c.ttftCount += other.ttftCount
+	c.outputTokens += other.outputTokens
+	c.generationMs += other.generationMs
+	c.cacheRequests += other.cacheRequests
+	c.cacheTokenRequests += other.cacheTokenRequests
+	c.cacheHits += other.cacheHits
+	c.cachedTokens += other.cachedTokens
+	c.cacheTokenReadTokens += other.cacheTokenReadTokens
+	c.cacheTokenDenominator += other.cacheTokenDenominator
+}
+
 // atomicBucket keeps all counters for one sample in a consistent snapshot.
 type atomicBucket struct {
 	mu    sync.Mutex
@@ -282,17 +300,5 @@ func (b *atomicBucket) drain() counters {
 func (b *atomicBucket) addCounters(c counters) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.value.requestCount += c.requestCount
-	b.value.successCount += c.successCount
-	b.value.totalLatencyMs += c.totalLatencyMs
-	b.value.ttftSumMs += c.ttftSumMs
-	b.value.ttftCount += c.ttftCount
-	b.value.outputTokens += c.outputTokens
-	b.value.generationMs += c.generationMs
-	b.value.cacheRequests += c.cacheRequests
-	b.value.cacheTokenRequests += c.cacheTokenRequests
-	b.value.cacheHits += c.cacheHits
-	b.value.cachedTokens += c.cachedTokens
-	b.value.cacheTokenReadTokens += c.cacheTokenReadTokens
-	b.value.cacheTokenDenominator += c.cacheTokenDenominator
+	b.value.merge(c)
 }

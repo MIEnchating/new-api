@@ -49,7 +49,7 @@ func TestQuotaDataCacheUsagePreservesTokenAndUserFilters(t *testing.T) {
 	params := QuotaDataLogParams{
 		UserID: 1, Username: "alice", TokenID: 11, ModelName: "gpt-a",
 		CreatedAt: 3661, TokenUsed: 100, Quota: 10,
-		CacheReadTokens: 20, CacheCreationTokens: 5,
+		InputTokens: 80, CacheReadTokens: 20, CacheCreationTokens: 5,
 	}
 	LogQuotaData(params)
 	LogQuotaData(params)
@@ -58,19 +58,19 @@ func TestQuotaDataCacheUsagePreservesTokenAndUserFilters(t *testing.T) {
 	LogQuotaData(params)
 	saveQuotaDataCache(t.Context())
 	require.NoError(t, DB.Create(&[]QuotaData{
-		{UserID: 1, Username: "alice", TokenID: 12, ModelName: "gpt-a", CreatedAt: 3600, TokenUsed: 1000, CacheReadTokens: 200, CacheCreationTokens: 50},
-		{UserID: 2, Username: "bob", TokenID: 21, ModelName: "gpt-a", CreatedAt: 3600, TokenUsed: 2000, CacheReadTokens: 400, CacheCreationTokens: 100},
+		{UserID: 1, Username: "alice", TokenID: 12, ModelName: "gpt-a", CreatedAt: 3600, TokenUsed: 1000, InputTokens: 800, CacheRateReadTokens: 200, CacheReadTokens: 200, CacheCreationTokens: 50},
+		{UserID: 2, Username: "bob", TokenID: 21, ModelName: "gpt-a", CreatedAt: 3600, TokenUsed: 2000, InputTokens: 1600, CacheRateReadTokens: 400, CacheReadTokens: 400, CacheCreationTokens: 100},
 	}).Error)
 	for _, tc := range []struct {
-		name                string
-		query               func() ([]*QuotaData, error)
-		wantTokens          int
-		wantRead, wantWrite int64
+		name                           string
+		query                          func() ([]*QuotaData, error)
+		wantTokens                     int
+		wantRead, wantWrite, wantInput int64
 	}{
-		{"all users matching token", func() ([]*QuotaData, error) { return GetAllQuotaDates(3600, 7200, "", "mary-we") }, 2300, 460, 115},
-		{"username and token", func() ([]*QuotaData, error) { return GetAllQuotaDates(3600, 7200, "alice", "mary-we") }, 300, 60, 15},
-		{"user ID and token", func() ([]*QuotaData, error) { return GetQuotaDataByUserId(1, 3600, 7200, "mary-we") }, 300, 60, 15},
-		{"all tokens for user", func() ([]*QuotaData, error) { return GetQuotaDataByUserId(1, 3600, 7200, "") }, 1300, 260, 65},
+		{"all users matching token", func() ([]*QuotaData, error) { return GetAllQuotaDates(3600, 7200, "", "mary-we") }, 2300, 460, 115, 1840},
+		{"username and token", func() ([]*QuotaData, error) { return GetAllQuotaDates(3600, 7200, "alice", "mary-we") }, 300, 60, 15, 240},
+		{"user ID and token", func() ([]*QuotaData, error) { return GetQuotaDataByUserId(1, 3600, 7200, "mary-we") }, 300, 60, 15, 240},
+		{"all tokens for user", func() ([]*QuotaData, error) { return GetQuotaDataByUserId(1, 3600, 7200, "") }, 1300, 260, 65, 1040},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rows, err := tc.query()
@@ -79,6 +79,8 @@ func TestQuotaDataCacheUsagePreservesTokenAndUserFilters(t *testing.T) {
 			assert.Equal(t, tc.wantTokens, rows[0].TokenUsed)
 			assert.Equal(t, tc.wantRead, rows[0].CacheReadTokens)
 			assert.Equal(t, tc.wantWrite, rows[0].CacheCreationTokens)
+			assert.Equal(t, tc.wantInput, rows[0].InputTokens)
+			assert.Equal(t, tc.wantRead, rows[0].CacheRateReadTokens)
 		})
 	}
 }
